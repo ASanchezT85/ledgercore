@@ -28,9 +28,12 @@
 #   - only the gateway publishes ports (80/443); no service or DB port,
 #     no Traefik dashboard
 #   - per-IP rate limits + HTTPS via Let's Encrypt (TLS challenge)
+#   - restart: unless-stopped on every long-running service, so a host
+#     reboot (kernel security updates) brings the stack back on its own
 
 services:
   postgres:
+    restart: unless-stopped
     environment:
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set a strong postgres password}"
       # R-003: per-role passwords are REQUIRED on a public host. The base file
@@ -45,9 +48,11 @@ services:
     ports: !override []
 
   nats:
+    restart: unless-stopped
     ports: !override []
 
   gateway:
+    restart: unless-stopped
     command:
       - "--providers.file.filename=/etc/traefik/dynamic.yml"
       - "--providers.file.watch=true"
@@ -69,12 +74,14 @@ services:
       - letsencrypt_data:/letsencrypt
 
   ledger-core:
+    restart: unless-stopped
     environment:
       LEDGERCORE_ENV: "sandbox-public"
       LEDGERCORE_AUTH_DISABLED: "false"
     ports: !override []
 
   identity:
+    restart: unless-stopped
     environment:
       LEDGERCORE_ENV: "sandbox-public"
       LEDGERCORE_AUTH_DISABLED: "false"
@@ -85,12 +92,14 @@ services:
     ports: !override []
 
   reconciliation:
+    restart: unless-stopped
     environment:
       LEDGERCORE_ENV: "sandbox-public"
       LEDGERCORE_AUTH_DISABLED: "false"
     ports: !override []
 
   webhooks:
+    restart: unless-stopped
     environment:
       LEDGERCORE_ENV: "sandbox-public"
       LEDGERCORE_AUTH_DISABLED: "false"
@@ -101,6 +110,7 @@ services:
     ports: !override []
 
   console:
+    restart: unless-stopped
     environment:
       # Server-side fetches go through the internal gateway port; the
       # browser talks to the public domain (same origin, /v1/*).
