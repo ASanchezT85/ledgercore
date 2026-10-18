@@ -35,6 +35,11 @@ breaking change; each one is listed here explicitly.
 
 ### Security
 
+- **The public sandbox no longer exposes the identity admin API.**
+  `traefik-dynamic.sandbox.yml` stopped routing `/v1/tenants` and `/v1/api-keys`
+  to identity; on a public deploy they were reachable from the internet, guarded
+  only by `LEDGERCORE_ADMIN_TOKEN`. Operators call them from inside the docker
+  network (`http://identity:8082`). The dev gateway still publishes them.
 - **Console: patched React2Shell** (CVE-2025-55182 / CVE-2025-66478, unauthenticated
   remote code execution through React Server Components) and the follow-up
   December 2025 advisories (denial of service, Server Function source exposure).
