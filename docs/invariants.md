@@ -210,6 +210,48 @@ hold requests.
 > trial balance. That is a deliberate limitation, stated in the README, not an
 > oversight.
 
+## I-10a · A strict account never goes below zero available
+
+An account with `allow_negative: false` never ends a committed transaction
+with `available` (posted net minus active holds, signed by its normal balance)
+below zero because of a posting that lowered it. The check covers every path
+that moves posted money: creating a posted transaction, posting a draft and
+reversing. A deposit is never rejected. A payment that names a hold
+(`hold_id`) captures it first, so it may spend exactly what the hold reserved.
+
+New `liability` accounts default to strict; every other type, and every account
+that existed before migration `0010`, defaults to permissive.
+
+**Enforced by:** App, under a DB row lock. The balance write
+(`INSERT ... ON CONFLICT DO UPDATE ... RETURNING`) locks each touched
+`account_balances` row, in `(account_id, asset)` order, and the check reads the
+figures it returned — which already include every concurrent writer that
+committed first. A violation rolls the whole transaction back with
+`insufficient_funds`.
+
+**Tests:** `TestCheckOverdraft`, `TestBalanceDeltasAggregatesAndSorts`,
+`TestDefaultAllowNegative`, `TestOverdraftPolicyOnPost`,
+`TestOverdraftPolicyOnDraftPostAndReverse`, `TestOverdraftPolicyRespectsHolds`,
+`TestPaymentSettlesItsHold`, `TestConcurrentSpendsCannotShareABalance` (20
+concurrent spends of 600 against 1000: exactly one wins),
+`TestOppositeTransfersDoNotDeadlock`, and scenarios D and E of
+[`examples/golden-scenarios.sh`](../examples/golden-scenarios.sh).
+
+## I-10b · Only active accounts move
+
+A transaction (created, posted from draft, or reversed) or a hold that touches
+a `frozen` or `closed` account is rejected with `account_inactive`. The touched
+accounts are read `FOR SHARE` in id order inside the same transaction, so a
+status change cannot slip in between the check and the commit.
+
+**Enforced by:** App.
+
+**Tests:** `TestCheckActive`, `TestInactiveAccountsRejectMovements`.
+
+> There is no API to freeze or close an account yet; the status is set in the
+> database. Capture and release of an existing hold stay allowed, since neither
+> moves money.
+
 ## I-11 · Webhook delivery is at-least-once, and signatures are verifiable
 
 Deliveries retry with backoff and are marked dead after a maximum number of

@@ -193,21 +193,21 @@ func (s *Store) CreateAccount(ctx context.Context, a domain.Account) error {
 			return err
 		}
 		_, err = tx.Exec(ctx, `
-			INSERT INTO accounts (id, tenant_id, ledger_id, name, path, type, normal_balance, status, metadata, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			INSERT INTO accounts (id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, metadata, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
 			a.ID, a.TenantID, a.LedgerID, a.Name, a.Path, string(a.Type), string(a.NormalBalance),
-			a.Status, meta(a.Metadata), a.CreatedAt)
+			a.Status, a.AllowNegative, meta(a.Metadata), a.CreatedAt)
 		return err
 	})
 	return mapErr(err)
 }
 
-const accountColumns = `id, tenant_id, ledger_id, name, path, type, normal_balance, status, metadata, created_at`
+const accountColumns = `id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, metadata, created_at`
 
 func scanAccount(row pgx.Row) (domain.Account, error) {
 	var a domain.Account
 	var typ, nb string
-	err := row.Scan(&a.ID, &a.TenantID, &a.LedgerID, &a.Name, &a.Path, &typ, &nb, &a.Status, &a.Metadata, &a.CreatedAt)
+	err := row.Scan(&a.ID, &a.TenantID, &a.LedgerID, &a.Name, &a.Path, &typ, &nb, &a.Status, &a.AllowNegative, &a.Metadata, &a.CreatedAt)
 	a.Type = domain.AccountType(typ)
 	a.NormalBalance = domain.NormalBalance(nb)
 	return a, err
@@ -374,32 +374,128 @@ const movePendingToPosted = `
 		updated_at      = now()
 	WHERE account_id = $3 AND asset = $4`
 
-func debitCredit(p domain.Posting) (debit, credit int64) {
-	if p.Direction == domain.DirectionDebit {
-		return p.Amount.Units, 0
+// applyBalances writes one balance row per (account, asset) delta with the
+// given statement, in BalanceDeltas order, and returns each row as it stands
+// after the write. The UPDATE (or ON CONFLICT DO UPDATE) row-locks every
+// touched balance until COMMIT, so the returned figures already include every
+// concurrent writer that committed first, nobody can change them before the
+// overdraft check reads them, and two writers always lock in the same order.
+func applyBalances(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, deltas []domain.BalanceDelta, stmt string) ([]domain.Balance, error) {
+	batch := &pgx.Batch{}
+	for _, d := range deltas {
+		batch.Queue(stmt+balanceReturning, d.AccountID, tenantID, d.Asset, d.Debits, d.Credits)
 	}
-	return 0, p.Amount.Units
+	return scanBalanceBatch(tx.SendBatch(ctx, batch), deltas)
 }
 
-// applyBalances upserts account_balances for every posting using the given
-// statement (posted or pending columns), inside the business transaction.
-func applyBalances(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, postings []domain.Posting, stmt string) error {
+// promoteBalances moves draft (pending) amounts into posted for every delta,
+// with the same ordering and locking as applyBalances.
+func promoteBalances(ctx context.Context, tx pgx.Tx, deltas []domain.BalanceDelta) ([]domain.Balance, error) {
 	batch := &pgx.Batch{}
-	for _, p := range postings {
-		d, c := debitCredit(p)
-		batch.Queue(stmt, p.AccountID, tenantID, p.Amount.Asset, d, c)
+	for _, d := range deltas {
+		batch.Queue(movePendingToPosted+balanceReturning, d.Debits, d.Credits, d.AccountID, d.Asset)
 	}
-	return tx.SendBatch(ctx, batch).Close()
+	return scanBalanceBatch(tx.SendBatch(ctx, batch), deltas)
 }
 
-// promoteBalances moves draft (pending) amounts into posted for every posting.
-func promoteBalances(ctx context.Context, tx pgx.Tx, postings []domain.Posting) error {
-	batch := &pgx.Batch{}
-	for _, p := range postings {
-		d, c := debitCredit(p)
-		batch.Queue(movePendingToPosted, d, c, p.AccountID, p.Amount.Asset)
+const balanceReturning = ` RETURNING posted_debits, posted_credits, held`
+
+func scanBalanceBatch(br pgx.BatchResults, deltas []domain.BalanceDelta) ([]domain.Balance, error) {
+	out := make([]domain.Balance, len(deltas))
+	for i, d := range deltas {
+		out[i].Asset = d.Asset
+		if err := br.QueryRow().Scan(&out[i].PostedDebits, &out[i].PostedCredits, &out[i].Held); err != nil {
+			_ = br.Close()
+			return nil, err
+		}
 	}
-	return tx.SendBatch(ctx, batch).Close()
+	return out, br.Close()
+}
+
+// checkOverdrafts applies each touched account's overdraft policy to the
+// balances returned by applyBalances/promoteBalances.
+func checkOverdrafts(accounts map[uuid.UUID]domain.Account, deltas []domain.BalanceDelta, after []domain.Balance) error {
+	for i, d := range deltas {
+		if err := domain.CheckOverdraft(accounts[d.AccountID], d, after[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// postBalances applies posted deltas and enforces the overdraft policy under
+// the balance-row locks the write itself took.
+// When settled is set (a hold captured by this transaction), its reservation
+// is released before the check — on a row this transaction already locked —
+// so the payment can spend the funds the hold set aside for it.
+func postBalances(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, accounts map[uuid.UUID]domain.Account, postings []domain.Posting, settled *domain.Hold) error {
+	deltas := domain.BalanceDeltas(postings)
+	after, err := applyBalances(ctx, tx, tenantID, deltas, upsertPostedBalance)
+	if err != nil {
+		return err
+	}
+	if settled != nil {
+		if err := releaseHeld(ctx, tx, *settled); err != nil {
+			return err
+		}
+		for i, d := range deltas {
+			if d.AccountID == settled.AccountID && d.Asset == settled.Amount.Asset {
+				after[i].Held -= settled.Amount.Units
+			}
+		}
+	}
+	return checkOverdrafts(accounts, deltas, after)
+}
+
+// captureHoldForTx locks and captures the hold a posted transaction settles,
+// linking it to the transaction and emitting ledger.hold.captured. The hold
+// must be active, in the same ledger, and the transaction must lower the held
+// account in the held asset; the captured amount is that decrease, capped at
+// the hold, and any remainder is released. The hold row is locked before any
+// balance row, the same order capture and release use.
+func captureHoldForTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, accounts map[uuid.UUID]domain.Account) (domain.Hold, error) {
+	h, err := getHoldTx(ctx, tx, *t.HoldID, true)
+	if err != nil {
+		return domain.Hold{}, err
+	}
+	if h.Status != domain.HoldActive {
+		return domain.Hold{}, fmt.Errorf("%w: hold is already %s", app.ErrInvalidState, h.Status)
+	}
+	if h.LedgerID != t.LedgerID {
+		return domain.Hold{}, fmt.Errorf("%w: hold %s belongs to another ledger", app.ErrValidation, h.ID)
+	}
+	var decrease int64
+	for _, d := range domain.BalanceDeltas(t.Postings) {
+		if d.AccountID == h.AccountID && d.Asset == h.Amount.Asset {
+			decrease = -domain.SignRaw(accounts[d.AccountID].NormalBalance, d.Debits-d.Credits)
+		}
+	}
+	if decrease <= 0 {
+		return domain.Hold{}, fmt.Errorf("%w: transaction does not draw %s from held account %s",
+			app.ErrValidation, h.Amount.Asset, h.AccountID)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE holds SET status = 'captured', captured_transaction_id = $2, updated_at = $3
+		WHERE id = $1`, h.ID, t.ID, t.CreatedAt); err != nil {
+		return domain.Hold{}, err
+	}
+	captured := money.Amount{Asset: h.Amount.Asset, Units: min(decrease, h.Amount.Units)}
+	payload := app.HoldCapturedEvent{
+		HoldID:         h.ID,
+		LedgerID:       h.LedgerID,
+		AccountID:      h.AccountID,
+		CapturedAmount: app.NewEventMoney(captured),
+		TransactionID:  &t.ID,
+		CapturedAt:     t.CreatedAt,
+	}
+	if captured.Units < h.Amount.Units {
+		remainder := app.NewEventMoney(money.Amount{Asset: h.Amount.Asset, Units: h.Amount.Units - captured.Units})
+		payload.ReleasedAmount = &remainder
+	}
+	if err := insertOutbox(ctx, tx, events.TopicHoldCaptured, h.TenantID, payload); err != nil {
+		return domain.Hold{}, err
+	}
+	return h, nil
 }
 
 // ---- transactions ----------------------------------------------------------------
@@ -482,9 +578,12 @@ func insertTransactionTx(ctx context.Context, tx pgx.Tx, t domain.Transaction) e
 	return tx.SendBatch(ctx, batch).Close()
 }
 
-// checkAccountsInLedger verifies that every posting account exists and
-// belongs to the transaction's ledger.
-func checkAccountsInLedger(ctx context.Context, tx pgx.Tx, ledgerID uuid.UUID, postings []domain.Posting) error {
+// lockPostingAccounts loads every account a set of postings touches and
+// verifies that it exists, belongs to the ledger and is active. Rows are read
+// FOR SHARE in id order: a concurrent status change waits for this
+// transaction, so a movement never lands on an account frozen mid-flight,
+// while other postings (which only share-lock too) are not serialised here.
+func lockPostingAccounts(ctx context.Context, tx pgx.Tx, ledgerID uuid.UUID, postings []domain.Posting) (map[uuid.UUID]domain.Account, error) {
 	ids := make([]uuid.UUID, 0, len(postings))
 	seen := make(map[uuid.UUID]bool, len(postings))
 	for _, p := range postings {
@@ -493,32 +592,35 @@ func checkAccountsInLedger(ctx context.Context, tx pgx.Tx, ledgerID uuid.UUID, p
 			ids = append(ids, p.AccountID)
 		}
 	}
-	rows, err := tx.Query(ctx, `SELECT id, ledger_id FROM accounts WHERE id = ANY($1)`, ids)
+	rows, err := tx.Query(ctx, `SELECT `+accountColumns+` FROM accounts WHERE id = ANY($1) ORDER BY id FOR SHARE`, ids)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer rows.Close()
-	found := make(map[uuid.UUID]uuid.UUID, len(ids))
+	found := make(map[uuid.UUID]domain.Account, len(ids))
 	for rows.Next() {
-		var id, lid uuid.UUID
-		if err := rows.Scan(&id, &lid); err != nil {
-			return err
+		a, err := scanAccount(rows)
+		if err != nil {
+			return nil, err
 		}
-		found[id] = lid
+		found[a.ID] = a
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	for _, id := range ids {
-		lid, ok := found[id]
+		a, ok := found[id]
 		if !ok {
-			return fmt.Errorf("account %s: %w", id, app.ErrNotFound)
+			return nil, fmt.Errorf("account %s: %w", id, app.ErrNotFound)
 		}
-		if lid != ledgerID {
-			return fmt.Errorf("%w: account %s belongs to another ledger", app.ErrValidation, id)
+		if a.LedgerID != ledgerID {
+			return nil, fmt.Errorf("%w: account %s belongs to another ledger", app.ErrValidation, id)
+		}
+		if err := a.CheckActive(); err != nil {
+			return nil, err
 		}
 	}
-	return nil
+	return found, nil
 }
 
 // canonicalPosting is a stable, order-independent view of a posting used to
@@ -579,7 +681,11 @@ func transactionFingerprint(t domain.Transaction) []byte {
 		EffectiveAt *string            `json:"effective_at"` // null when the client omitted it
 		Metadata    map[string]string  `json:"metadata"`
 		Postings    []canonicalPosting `json:"postings"`
+		// omitempty keeps the fingerprint of hold-less requests byte-identical
+		// to the ones stored before hold_id existed.
+		HoldID *uuid.UUID `json:"hold_id,omitempty"`
 	}{
+		HoldID:      t.HoldID,
 		LedgerID:    t.LedgerID.String(),
 		Reference:   t.Reference,
 		Description: t.Description,
@@ -685,7 +791,8 @@ func (s *Store) CreateTransaction(ctx context.Context, t domain.Transaction) (do
 		if err != nil {
 			return err
 		}
-		if err := checkAccountsInLedger(ctx, tx, t.LedgerID, t.Postings); err != nil {
+		accounts, err := lockPostingAccounts(ctx, tx, t.LedgerID, t.Postings)
+		if err != nil {
 			return err
 		}
 		// 3. Transaction + postings.
@@ -694,7 +801,15 @@ func (s *Store) CreateTransaction(ctx context.Context, t domain.Transaction) (do
 		}
 		// 4. Balances + outbox when posted; pending when draft.
 		if t.Status == domain.TransactionPosted {
-			if err := applyBalances(ctx, tx, t.TenantID, t.Postings, upsertPostedBalance); err != nil {
+			var settled *domain.Hold
+			if t.HoldID != nil {
+				h, err := captureHoldForTx(ctx, tx, t, accounts)
+				if err != nil {
+					return err
+				}
+				settled = &h
+			}
+			if err := postBalances(ctx, tx, t.TenantID, accounts, t.Postings, settled); err != nil {
 				return err
 			}
 			postedAt := t.CreatedAt
@@ -706,7 +821,7 @@ func (s *Store) CreateTransaction(ctx context.Context, t domain.Transaction) (do
 				return err
 			}
 		} else {
-			if err := applyBalances(ctx, tx, t.TenantID, t.Postings, upsertPendingBalance); err != nil {
+			if _, err := applyBalances(ctx, tx, t.TenantID, domain.BalanceDeltas(t.Postings), upsertPendingBalance); err != nil {
 				return err
 			}
 		}
@@ -823,11 +938,20 @@ func (s *Store) PostTransaction(ctx context.Context, tenantID, id uuid.UUID, now
 		case domain.TransactionReversed:
 			return fmt.Errorf("%w: transaction is reversed and cannot be posted", app.ErrInvalidState)
 		}
+		accounts, err := lockPostingAccounts(ctx, tx, t.LedgerID, t.Postings)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE transactions SET status = 'posted', posted_at = $2 WHERE id = $1`, id, now); err != nil {
 			return err
 		}
-		if err := promoteBalances(ctx, tx, t.Postings); err != nil {
+		deltas := domain.BalanceDeltas(t.Postings)
+		after, err := promoteBalances(ctx, tx, deltas)
+		if err != nil {
+			return err
+		}
+		if err := checkOverdrafts(accounts, deltas, after); err != nil {
 			return err
 		}
 		t.Status = domain.TransactionPosted
@@ -915,10 +1039,14 @@ func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, 
 		if reason != "" {
 			rev.Description += ": " + reason
 		}
+		accounts, err := lockPostingAccounts(ctx, tx, original.LedgerID, rev.Postings)
+		if err != nil {
+			return err
+		}
 		if err := insertTransactionTx(ctx, tx, rev); err != nil {
 			return err
 		}
-		if err := applyBalances(ctx, tx, rev.TenantID, rev.Postings, upsertPostedBalance); err != nil {
+		if err := postBalances(ctx, tx, rev.TenantID, accounts, rev.Postings, nil); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
@@ -1046,6 +1174,9 @@ func (s *Store) CreateHold(ctx context.Context, h domain.Hold) (domain.Hold, boo
 			return fmt.Errorf("%w: account %s belongs to another ledger", app.ErrValidation, h.AccountID)
 		}
 		h.LedgerID = account.LedgerID
+		if err := account.CheckActive(); err != nil {
+			return err
+		}
 
 		// Lock the balance row and check availability.
 		var b domain.Balance

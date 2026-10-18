@@ -57,6 +57,7 @@ export interface Account {
   type: AccountType;
   normal_balance: Direction;
   status: AccountStatus;
+  allow_negative: boolean;
   metadata?: Metadata;
   created_at: string;
 }
@@ -66,6 +67,8 @@ export interface AccountCreateParams {
   name: string;
   type: AccountType;
   normal_balance: Direction;
+  /** Overdraft policy. Defaults to false for liabilities, true otherwise. */
+  allow_negative?: boolean;
   metadata?: Metadata;
 }
 

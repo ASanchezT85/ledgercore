@@ -155,9 +155,13 @@ because ambiguity here is where systems lose money:
 - Creating a hold lowers `available`. It does **not** create postings and does
   not change `posted`.
 - A hold larger than `available` is rejected with `insufficient_funds`.
-- **Capture does not move money.** You post the transaction yourself and pass
-  its id to the capture call, which links the two and frees the reservation. A
-  partial capture releases the remainder.
+- **Capture does not move money.** Either post the payment with `hold_id` —
+  the hold is captured, linked and released in the same commit, before the
+  overdraft check, so the payment may spend exactly what was reserved — or post
+  it yourself and pass its id to the capture call afterwards. A partial capture
+  releases the remainder. On an `allow_negative: false` account only the first
+  form works once the reservation covers the balance: an unlinked payment
+  cannot spend reserved funds.
 - Capturing or releasing a hold twice is a `conflict`.
 - Holds carry an expiry.
 

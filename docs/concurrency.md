@@ -21,6 +21,8 @@ isolation level.
 |---|---|
 | Duplicate request with the same idempotency key | Unique constraint on `(tenant_id, idempotency_key)` + payload fingerprint |
 | Two holds against the same funds | `SELECT ... FOR UPDATE` on the balance row |
+| Two payments against the same funds | Row lock taken by the balance write, checked on the figures it returned |
+| Two transfers between the same accounts in opposite directions | Balance rows always locked in `(account_id, asset)` order |
 | Two reversals of one transaction | Conditional update on `transactions.status` |
 | Unbalanced write from any path | Deferred constraint trigger at `COMMIT` |
 | Event published without its state change | Same-transaction outbox insert |
@@ -82,6 +84,34 @@ Not one cent over-reserved.
 > can both pass the lock. Both then compute an availability of zero and are both
 > rejected, so no over-reservation is possible — but the protection in that
 > instant comes from the account being empty, not from the lock.
+
+## Concurrent payments against the same balance
+
+An account with `allow_negative: false` must not be overdrawn by two payments
+that each saw enough money. There is no separate read-then-write: the balance
+write itself is the lock.
+
+```sql
+INSERT INTO account_balances (...) VALUES (...)
+ON CONFLICT (account_id, asset) DO UPDATE SET posted_debits = ... + EXCLUDED...
+RETURNING posted_debits, posted_credits, held
+```
+
+The second payment's upsert waits on the first one's row lock; under Read
+Committed it then re-applies its delta to the row the first one committed, and
+`RETURNING` hands back that combined result. The overdraft check runs on those
+figures, still holding the lock, and a violation rolls everything back. Unlike
+the hold path, this also covers a brand-new balance row: concurrent first
+inserts collide on the primary key, and the loser takes the update path.
+
+Every transaction aggregates its postings per `(account_id, asset)` and writes
+them in that order, so two transfers between the same accounts in opposite
+directions lock the same rows in the same order and cannot deadlock.
+
+**Tested.** `TestConcurrentSpendsCannotShareABalance` fires 20 payments of 600
+against a balance of 1000 — exactly one is accepted and the wallet ends at 400.
+`TestOppositeTransfersDoNotDeadlock` fires 40 alternating-direction transfers
+between two accounts; all succeed.
 
 ## Concurrent reversals
 
