@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Package pgxutil provides the shared PostgreSQL plumbing: pool construction
 // pinned to a service schema, and transaction helpers that enforce the
 // multi-tenant RLS contract (SET LOCAL app.tenant_id).

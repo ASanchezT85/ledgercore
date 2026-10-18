@@ -1,5 +1,17 @@
 # LICENSE_DECISION
 
+> **Update 2026-10-18 — superseded for releases after 0.1.0.** The monorepo
+> moves to **FSL-1.1-ALv2** (Functional Source License 1.1, Apache 2.0 future
+> license): use, modification and redistribution for any purpose except a
+> competing commercial product or service, and each version becomes Apache-2.0
+> on the second anniversary of its release. The priority changed: the author
+> wants the option that nobody sells LedgerCore as a service without him, and
+> accepts that the project is no longer "open source" under the OSI definition —
+> it is described as source-available (Fair Source) from now on. **0.1.0 and
+> earlier remain Apache-2.0**, a grant that cannot be withdrawn; the SDKs remain
+> MIT. The sole-author prerequisite below is what makes the relicence possible.
+> The rest of this document records the original 0.1.0 decision.
+
 **Date:** 2026-08-31 · **Decision: Apache-2.0** for the monorepo.
 The two SDK repositories keep **MIT**, which they already carry.
 

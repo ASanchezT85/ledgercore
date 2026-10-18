@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Package signature implements the LedgerCore webhook signing scheme and is
 // the reference implementation for client SDKs.
 //

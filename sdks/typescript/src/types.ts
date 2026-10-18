@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: MIT
+
 /**
  * API types mirrored by hand from contracts/openapi/ledger.v1.yaml,
  * identity.v1.yaml and webhooks.v1.yaml. All monetary amounts are int64

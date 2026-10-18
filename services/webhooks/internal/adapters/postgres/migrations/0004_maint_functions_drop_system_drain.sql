@@ -1,3 +1,6 @@
+-- Copyright 2025-2026 Alexander J. Sánchez T.
+-- SPDX-License-Identifier: FSL-1.1-ALv2
+
 -- +goose Up
 -- R-004 (HIGH) — Remove the permissive cross-tenant `system_drain` policy that
 -- was reachable by the API runtime role, and replace the cross-tenant access

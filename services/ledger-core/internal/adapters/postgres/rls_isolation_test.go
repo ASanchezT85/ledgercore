@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 package postgres
 
 // Anti-leak RLS contract test (blueprint §14, Fase 1a — mandatory CI gate).
