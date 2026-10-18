@@ -79,6 +79,8 @@ the verification transcript:
 | `idempotency_conflict` | 409 | Key reused with a different payload |
 | `insufficient_funds` | 422 | Hold exceeds available balance, or a posting would take an `allow_negative: false` account below zero |
 | `account_inactive` | 422 | Transaction or hold touches a frozen or closed account |
+| `account_not_postable` | 422 | Transaction or hold touches a parent account (other accounts live under its `:`-separated name) |
+| `parent_account_has_activity` | 422 | New account would sit under an account that already has postings or active holds |
 | `conflict` | 409 | Already reversed, already captured, already released |
 | `validation_failed` | 422 | Malformed input; the message names the field |
 | `not_found` | 404 | Absent, or belongs to another tenant — indistinguishable on purpose |

@@ -15,6 +15,26 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Parent accounts are aggregates.** Account names form a tree on `:`
+  (`assets:cash:usd` lives under `assets:cash` and `assets`). An account with
+  children cannot receive transactions or holds (new 422
+  `account_not_postable`), and `GET /v1/accounts/{id}/balances` on it returns
+  the sum of its subtree, computed on read, with `"aggregate": true`. Every
+  account now carries a derived, read-only `postable` flag. The trial balance
+  stays leaf-only. Creating an account under one that already has postings
+  (drafts included) or active holds fails with the new 422
+  `parent_account_has_activity`. Account creation under a path and every
+  movement lock the ledger row (`FOR UPDATE` / `FOR KEY SHARE`), so the two
+  checks cannot interleave. Migration `0012_account_tree_index`. OpenAPI, SDK
+  catalogs and types, error guides, invariant I-10c, golden scenario H.
+
+- **A transaction cannot cross ledgers, enforced by PostgreSQL.** `postings`
+  gains `ledger_id` (backfilled from its transaction) with composite foreign
+  keys to `transactions (id, ledger_id)` and `accounts (id, ledger_id)`, so a
+  direct SQL insert that attaches a posting to another ledger's account fails.
+  Migration `0011_postings_same_ledger` refuses to run if existing data already
+  violates it. Invariant I-1a.
+
 - **Overdraft policy per account (`allow_negative`).** A posting that lowers an
   account with `allow_negative: false` may not leave its available balance
   (posted net minus active holds) below zero; it fails with 422
@@ -57,6 +77,13 @@ breaking change; each one is listed here explicitly.
   `"allow_negative": true` to keep the old behaviour. On such accounts, a
   payment against an active hold must carry `hold_id` (or the hold must be
   released first); golden scenario D now does this.
+
+- **Behaviour change for ledgers whose account names nest**: an account whose
+  name prefixes another's plus `:` (e.g. `assets` next to `assets:cash`) now
+  rejects transactions and holds with `account_not_postable`, including one
+  that received postings before this release (its history stays, and is
+  included in its aggregate balance). Direct SQL writers must now set
+  `postings.ledger_id`.
 
 - **Balance writes are aggregated per `(account, asset)` and applied in that
   order**, which removes a deadlock between transfers that touch the same

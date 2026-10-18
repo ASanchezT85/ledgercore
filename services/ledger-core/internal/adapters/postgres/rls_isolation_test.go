@@ -96,7 +96,7 @@ func TestRLSCrossTenantIsolation(t *testing.T) {
 			Type: domain.AccountAsset, NormalBalance: domain.NormalDebit,
 			Status: "active", CreatedAt: time.Now().UTC(),
 		}
-		if err := store.CreateAccount(ctx, alien); !errors.Is(err, app.ErrNotFound) {
+		if _, err := store.CreateAccount(ctx, alien); !errors.Is(err, app.ErrNotFound) {
 			t.Errorf("CreateAccount in foreign ledger: want ErrNotFound, got %v", err)
 		}
 

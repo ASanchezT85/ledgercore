@@ -53,15 +53,15 @@ func TestDoubleEntryConstraintRejectsUnbalancedDirectSQL(t *testing.T) {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO postings (id, tenant_id, transaction_id, account_id, direction, asset, amount, created_at)
-			VALUES ($1, $2, $3, $4, 'DEBIT', 'USD', 100, now())`,
-			uuid.New(), f.tenantID, txID, f.cash.ID); err != nil {
+			INSERT INTO postings (id, tenant_id, ledger_id, transaction_id, account_id, direction, asset, amount, created_at)
+			VALUES ($1, $2, $5, $3, $4, 'DEBIT', 'USD', 100, now())`,
+			uuid.New(), f.tenantID, txID, f.cash.ID, f.ledger.ID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO postings (id, tenant_id, transaction_id, account_id, direction, asset, amount, created_at)
-			VALUES ($1, $2, $3, $4, 'CREDIT', 'USD', 50, now())`,
-			uuid.New(), f.tenantID, txID, f.wallet.ID); err != nil {
+			INSERT INTO postings (id, tenant_id, ledger_id, transaction_id, account_id, direction, asset, amount, created_at)
+			VALUES ($1, $2, $5, $3, $4, 'CREDIT', 'USD', 50, now())`,
+			uuid.New(), f.tenantID, txID, f.wallet.ID, f.ledger.ID); err != nil {
 			return err
 		}
 		return nil // let WithTenantTx COMMIT — the deferred trigger fires here.
@@ -81,15 +81,15 @@ func TestDoubleEntryConstraintRejectsUnbalancedDirectSQL(t *testing.T) {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO postings (id, tenant_id, transaction_id, account_id, direction, asset, amount, created_at)
-			VALUES ($1, $2, $3, $4, 'DEBIT', 'USD', 100, now())`,
-			uuid.New(), f.tenantID, txID, f.cash.ID); err != nil {
+			INSERT INTO postings (id, tenant_id, ledger_id, transaction_id, account_id, direction, asset, amount, created_at)
+			VALUES ($1, $2, $5, $3, $4, 'DEBIT', 'USD', 100, now())`,
+			uuid.New(), f.tenantID, txID, f.cash.ID, f.ledger.ID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO postings (id, tenant_id, transaction_id, account_id, direction, asset, amount, created_at)
-			VALUES ($1, $2, $3, $4, 'CREDIT', 'USD', 100, now())`,
-			uuid.New(), f.tenantID, txID, f.wallet.ID); err != nil {
+			INSERT INTO postings (id, tenant_id, ledger_id, transaction_id, account_id, direction, asset, amount, created_at)
+			VALUES ($1, $2, $5, $3, $4, 'CREDIT', 'USD', 100, now())`,
+			uuid.New(), f.tenantID, txID, f.wallet.ID, f.ledger.ID); err != nil {
 			return err
 		}
 		return nil
@@ -133,15 +133,15 @@ func TestBalanceGuardIsSearchPathIndependent(t *testing.T) {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO ledger.postings (id, tenant_id, transaction_id, account_id, direction, asset, amount, created_at)
-			VALUES ($1, $2, $3, $4, 'DEBIT', 'USD', 100, now())`,
-			uuid.New(), f.tenantID, txID, f.cash.ID); err != nil {
+			INSERT INTO ledger.postings (id, tenant_id, ledger_id, transaction_id, account_id, direction, asset, amount, created_at)
+			VALUES ($1, $2, $5, $3, $4, 'DEBIT', 'USD', 100, now())`,
+			uuid.New(), f.tenantID, txID, f.cash.ID, f.ledger.ID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO ledger.postings (id, tenant_id, transaction_id, account_id, direction, asset, amount, created_at)
-			VALUES ($1, $2, $3, $4, 'CREDIT', 'USD', 50, now())`,
-			uuid.New(), f.tenantID, txID, f.wallet.ID); err != nil {
+			INSERT INTO ledger.postings (id, tenant_id, ledger_id, transaction_id, account_id, direction, asset, amount, created_at)
+			VALUES ($1, $2, $5, $3, $4, 'CREDIT', 'USD', 50, now())`,
+			uuid.New(), f.tenantID, txID, f.wallet.ID, f.ledger.ID); err != nil {
 			return err
 		}
 		return nil // COMMIT — the deferred guard fires here.

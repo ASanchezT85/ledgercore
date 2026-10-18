@@ -44,7 +44,9 @@ type Store interface {
 	GetLedger(ctx context.Context, tenantID, id uuid.UUID) (domain.Ledger, error)
 	ListLedgers(ctx context.Context, tenantID uuid.UUID, page Page) ([]domain.Ledger, error)
 
-	CreateAccount(ctx context.Context, a domain.Account) error
+	// CreateAccount inserts an account and returns it with its derived fields
+	// (Postable) filled in.
+	CreateAccount(ctx context.Context, a domain.Account) (domain.Account, error)
 	GetAccount(ctx context.Context, tenantID, id uuid.UUID) (domain.Account, error)
 	ListAccounts(ctx context.Context, tenantID uuid.UUID, filter AccountFilter, page Page) ([]domain.Account, error)
 	GetBalances(ctx context.Context, tenantID, accountID uuid.UUID) (domain.Account, []domain.Balance, error)

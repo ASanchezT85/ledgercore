@@ -38,6 +38,8 @@ al cliente sólo le llega `internal`.
 | `unbalanced_transaction` | 422 | Los apuntes no cuadran por activo (débitos ≠ créditos) o hay overflow monetario. |
 | `insufficient_funds` | 422 | El saldo disponible no cubre la operación: un hold, o un asiento (al postearse, incluida una reversa) que dejaría en negativo una cuenta con `allow_negative: false`. |
 | `account_inactive` | 422 | La transacción o el hold toca una cuenta `frozen` o `closed`. |
+| `account_not_postable` | 422 | La transacción o el hold toca una cuenta padre (hay cuentas bajo su nombre, separadas por `:`). Postea a una hoja; el saldo del padre es el agregado de su subárbol. |
+| `parent_account_has_activity` | 422 | `POST /v1/accounts`: el nombre pone la cuenta bajo otra que ya tiene apuntes (incluidos drafts) o holds activos. |
 | `rate_limited` | 429 | Se superó un límite de uso (p. ej. cupo diario de signups sandbox). |
 | `internal` | 500 | Error inesperado; el detalle sólo está en los logs, correlacionable por `request_id`. |
 | `service_unavailable` | 503 | Dependencia caída (base de datos) o funcionalidad no configurada (admin token ausente). Reintenta con backoff. |

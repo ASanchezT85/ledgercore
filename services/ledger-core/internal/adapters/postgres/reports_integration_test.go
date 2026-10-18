@@ -191,7 +191,7 @@ func TestProviderAccountBalances(t *testing.T) {
 			Name: name, Path: name, Type: typ, NormalBalance: nb,
 			Status: "active", Metadata: metadata, CreatedAt: now,
 		}
-		if err := s.CreateAccount(ctx, a); err != nil {
+		if _, err := s.CreateAccount(ctx, a); err != nil {
 			t.Fatalf("create account %s: %v", name, err)
 		}
 		return a

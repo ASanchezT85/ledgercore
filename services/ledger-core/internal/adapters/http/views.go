@@ -87,6 +87,7 @@ type accountView struct {
 	NormalBalance string            `json:"normal_balance"`
 	Status        string            `json:"status"`
 	AllowNegative bool              `json:"allow_negative"`
+	Postable      bool              `json:"postable"`
 	Metadata      map[string]string `json:"metadata"`
 	CreatedAt     time.Time         `json:"created_at"`
 }
@@ -100,6 +101,7 @@ func newAccountView(a domain.Account) accountView {
 		NormalBalance: normalBalanceOut(a.NormalBalance),
 		Status:        a.Status,
 		AllowNegative: a.AllowNegative,
+		Postable:      a.Postable,
 		Metadata:      orEmpty(a.Metadata),
 		CreatedAt:     a.CreatedAt,
 	}

@@ -42,6 +42,25 @@ statements, or out of order, are all present when it runs.
 > Balancing is **per asset**. A USD debit against a EUR credit does not balance
 > and is rejected; LedgerCore never converts implicitly. See I-9.
 
+## I-1a · A transaction stays inside one ledger
+
+Every posting's account belongs to the same ledger as its transaction. Value
+never moves between two charts of accounts through a single entry.
+
+**Enforced by:** DB + App.
+`postings.ledger_id` (copied from the transaction, `0011_postings_same_ledger.sql`)
+carries two composite foreign keys, `(transaction_id, ledger_id) →
+transactions (id, ledger_id)` and `(account_id, ledger_id) → accounts (id,
+ledger_id)`: one value cannot match two ledgers, so a cross-ledger posting
+fails on `INSERT`, whoever writes it. The migration refuses to run if existing
+data already violates it. The store rejects it earlier with a 400
+(`validation_failed`).
+
+**Tests:** `TestPostingCannotCrossLedgersInDatabase` — direct SQL with an
+account of another ledger, with the account's ledger instead of the
+transaction's, and without `ledger_id`: all refused; the same-ledger insert
+commits.
+
 ## I-2 · Posted history is append-only
 
 A row in `postings` can never be updated or deleted. A `transactions` row moves
@@ -251,6 +270,39 @@ status change cannot slip in between the check and the commit.
 > There is no API to freeze or close an account yet; the status is set in the
 > database. Capture and release of an existing hold stay allowed, since neither
 > moves money.
+
+## I-10c · Only leaf accounts move; a parent is the sum of its children
+
+Accounts form a tree by name: `:` separates levels, so `assets:cash:usd` lives
+under `assets:cash` and `assets` (intermediate levels need not exist). An
+account with any descendant is a **parent**: transactions and holds on it fail
+with `account_not_postable`, and its balance is the sum of its subtree, read
+from the children's `account_balances` on demand — never stored, so it cannot
+drift. The trial balance stays leaf-only; adding parents would count money
+twice.
+
+The model is derived, not declared: `postable` is computed from the tree on
+every read, so there is no flag that could disagree with the accounts that
+exist. Its one consequence needs a rule: a new account must not turn an
+account with postings (drafts included) or active holds into a parent, because
+those funds could then never move again. That creation fails with
+`parent_account_has_activity`; create a sibling instead.
+
+**Enforced by:** App, serialised by a row lock. Creating an account under a
+path locks its ledger row `FOR UPDATE`; every transaction and hold locks it
+`FOR KEY SHARE` (the lock its foreign key takes anyway, so movements never wait
+on each other) before checking postability. The two checks therefore never
+interleave, including when the parent itself is created concurrently with its
+child. Accounts that already had both postings and children before this rule
+(possible only on data older than it) keep their history; their own rows are
+included in their aggregate.
+
+**Tests:** `TestAncestorPaths`, `TestIsDescendantPathAgreesWithAncestorPaths`,
+`TestCheckPostable`, `TestAggregateBalances`, `TestParentAccountIsAnAggregate`,
+`TestChildUnderAccountWithActivityIsRejected`,
+`TestConcurrentChildAndPostingSerialise` (20 races of a posting against a
+child: never both), and scenario H of
+[`examples/golden-scenarios.sh`](../examples/golden-scenarios.sh).
 
 ## I-11 · Webhook delivery is at-least-once, and signatures are verifiable
 

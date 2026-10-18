@@ -134,9 +134,13 @@ type Account struct {
 	NormalBalance NormalBalance `json:"normal_balance"`
 	Status        string        `json:"status"` // AccountActive | AccountFrozen | AccountClosed
 	// AllowNegative lets a posting take the available balance below zero.
-	AllowNegative bool              `json:"allow_negative"`
-	Metadata      map[string]string `json:"metadata,omitempty"`
-	CreatedAt     time.Time         `json:"created_at"`
+	AllowNegative bool `json:"allow_negative"`
+	// Postable is derived, never stored: false when another account of the
+	// ledger lives under this one's path (see IsDescendantPath). Such an
+	// aggregate account cannot receive postings or holds.
+	Postable  bool              `json:"postable"`
+	Metadata  map[string]string `json:"metadata,omitempty"`
+	CreatedAt time.Time         `json:"created_at"`
 }
 
 // Posting is one leg of a transaction: a signed movement on an account.
@@ -416,7 +420,63 @@ var (
 	ErrAlreadyReversed   = errors.New("domain: transaction is already reversed")
 	ErrAccountInactive   = errors.New("domain: account is not active")
 	ErrOverdraft         = errors.New("domain: available balance would go negative")
+	ErrNotPostable       = errors.New("domain: account has child accounts and cannot receive postings")
+	ErrParentHasActivity = errors.New("domain: parent account already has postings or active holds")
 )
+
+// PathSeparator splits an account path into tree levels.
+const PathSeparator = ":"
+
+// AncestorPaths returns every path the given one lives under, shortest first:
+// "assets:cash:usd" -> ["assets", "assets:cash"]. A root path has none. Only
+// ":" separates levels; other characters ("/", ".") are part of the name.
+func AncestorPaths(path string) []string {
+	var out []string
+	for i := 0; i < len(path); i++ {
+		if path[i] == PathSeparator[0] && i > 0 {
+			out = append(out, path[:i])
+		}
+	}
+	return out
+}
+
+// IsDescendantPath reports whether child lives under parent in the account
+// tree, at any depth.
+func IsDescendantPath(parent, child string) bool {
+	return parent != "" && strings.HasPrefix(child, parent+PathSeparator)
+}
+
+// CheckPostable rejects postings and holds on an aggregate (parent) account.
+func (a Account) CheckPostable() error {
+	if !a.Postable {
+		return fmt.Errorf("%w: account %s (%s) has child accounts; post to one of them", ErrNotPostable, a.ID, a.Path)
+	}
+	return nil
+}
+
+// AggregateBalances sums per-asset balance rows of a subtree into one row per
+// asset, sorted by asset. Version is the sum of the members' versions, so it
+// still grows with every change anywhere in the subtree.
+func AggregateBalances(rows []Balance) []Balance {
+	idx := make(map[string]int, len(rows))
+	var out []Balance
+	for _, r := range rows {
+		i, ok := idx[r.Asset]
+		if !ok {
+			i = len(out)
+			idx[r.Asset] = i
+			out = append(out, Balance{Asset: r.Asset})
+		}
+		out[i].PostedDebits += r.PostedDebits
+		out[i].PostedCredits += r.PostedCredits
+		out[i].PendingDebits += r.PendingDebits
+		out[i].PendingCredits += r.PendingCredits
+		out[i].Held += r.Held
+		out[i].Version += r.Version
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Asset < out[j].Asset })
+	return out
+}
 
 // CheckActive rejects any movement on a frozen or closed account.
 func (a Account) CheckActive() error {

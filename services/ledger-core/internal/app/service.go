@@ -99,7 +99,10 @@ type CreateAccountInput struct {
 }
 
 // CreateAccount creates an account inside an existing ledger. The account
-// name doubles as its unique path within the ledger.
+// name doubles as its unique path within the ledger, and ":" in it places the
+// account in the ledger's tree: creating "assets:cash" turns an existing
+// "assets" into a non-postable aggregate, which is refused while "assets" has
+// postings or active holds (domain.ErrParentHasActivity).
 func (s *Service) CreateAccount(ctx context.Context, tenantID uuid.UUID, in CreateAccountInput) (domain.Account, error) {
 	if in.Name == "" || len(in.Name) > 255 {
 		return domain.Account{}, fmt.Errorf("%w: name must be 1-255 characters", ErrValidation)
@@ -134,10 +137,7 @@ func (s *Service) CreateAccount(ctx context.Context, tenantID uuid.UUID, in Crea
 		Metadata:      in.Metadata,
 		CreatedAt:     s.now(),
 	}
-	if err := s.store.CreateAccount(ctx, a); err != nil {
-		return domain.Account{}, err
-	}
-	return a, nil
+	return s.store.CreateAccount(ctx, a)
 }
 
 // GetAccount fetches one account by id.

@@ -153,19 +153,21 @@ func CORSDev(next http.Handler) http.Handler {
 // Canonical, stable error codes of the platform API. Every 4xx/5xx response
 // of every service uses one of these (documented in docs/errores-api.md).
 const (
-	CodeValidationFailed      = "validation_failed"      // 400: malformed or semantically invalid input
-	CodeInvalidCursor         = "invalid_cursor"         // 400: malformed pagination cursor
-	CodeUnauthorized          = "unauthorized"           // 401: missing/invalid credentials or tenant context
-	CodeForbidden             = "forbidden"              // 403: authenticated but not allowed
-	CodeNotFound              = "not_found"              // 404: resource does not exist within the tenant
-	CodeConflict              = "conflict"               // 409: uniqueness or lifecycle-state conflict
-	CodeIdempotencyConflict   = "idempotency_conflict"   // 409: idempotency key reused with a different payload
-	CodeUnbalancedTransaction = "unbalanced_transaction" // 422: postings do not balance per asset
-	CodeInsufficientFunds     = "insufficient_funds"     // 422: available balance cannot cover the operation
-	CodeAccountInactive       = "account_inactive"       // 422: a frozen or closed account cannot be moved
-	CodeRateLimited           = "rate_limited"           // 429: caller exceeded a rate/usage limit
-	CodeServiceUnavailable    = "service_unavailable"    // 503: dependency (e.g. database) unavailable
-	CodeInternal              = "internal"               // 500: unexpected error, details only in logs
+	CodeValidationFailed      = "validation_failed"           // 400: malformed or semantically invalid input
+	CodeInvalidCursor         = "invalid_cursor"              // 400: malformed pagination cursor
+	CodeUnauthorized          = "unauthorized"                // 401: missing/invalid credentials or tenant context
+	CodeForbidden             = "forbidden"                   // 403: authenticated but not allowed
+	CodeNotFound              = "not_found"                   // 404: resource does not exist within the tenant
+	CodeConflict              = "conflict"                    // 409: uniqueness or lifecycle-state conflict
+	CodeIdempotencyConflict   = "idempotency_conflict"        // 409: idempotency key reused with a different payload
+	CodeUnbalancedTransaction = "unbalanced_transaction"      // 422: postings do not balance per asset
+	CodeInsufficientFunds     = "insufficient_funds"          // 422: available balance cannot cover the operation
+	CodeAccountInactive       = "account_inactive"            // 422: a frozen or closed account cannot be moved
+	CodeAccountNotPostable    = "account_not_postable"        // 422: a parent (aggregate) account cannot be moved
+	CodeParentHasActivity     = "parent_account_has_activity" // 422: a child cannot go under an account with postings or holds
+	CodeRateLimited           = "rate_limited"                // 429: caller exceeded a rate/usage limit
+	CodeServiceUnavailable    = "service_unavailable"         // 503: dependency (e.g. database) unavailable
+	CodeInternal              = "internal"                    // 500: unexpected error, details only in logs
 )
 
 // ---- JSON helpers ---------------------------------------------------------------

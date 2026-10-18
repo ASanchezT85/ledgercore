@@ -181,33 +181,80 @@ func (s *Store) ListLedgers(ctx context.Context, tenantID uuid.UUID, page app.Pa
 
 // ---- accounts -----------------------------------------------------------------
 
+// lockLedger locks the ledger row and reports ErrNotFound when it does not
+// exist. Movements (transactions, holds) take it FOR KEY SHARE — the lock the
+// foreign key from transactions/holds takes anyway, so they never wait on each
+// other — and account creation under a path takes it FOR UPDATE, which
+// conflicts with it. That serialises "is this account a parent?" against
+// "does this parent have activity?" without a lock per ancestor, including an
+// ancestor created concurrently with its own child.
+func lockLedger(ctx context.Context, tx pgx.Tx, ledgerID uuid.UUID, mode string) error {
+	var one int
+	err := tx.QueryRow(ctx, `SELECT 1 FROM ledgers WHERE id = $1 FOR `+mode, ledgerID).Scan(&one)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("ledger %s: %w", ledgerID, app.ErrNotFound)
+	}
+	return err
+}
+
 // CreateAccount inserts an account after checking that its ledger exists.
-func (s *Store) CreateAccount(ctx context.Context, a domain.Account) error {
+// When the path places it under existing accounts, those become aggregates;
+// that is refused if any of them already has postings or active holds, since
+// it could then never move them again.
+func (s *Store) CreateAccount(ctx context.Context, a domain.Account) (domain.Account, error) {
+	var out domain.Account
 	err := pgxutil.WithTenantTx(ctx, s.pool, a.TenantID, func(tx pgx.Tx) error {
-		var one int
-		err := tx.QueryRow(ctx, `SELECT 1 FROM ledgers WHERE id = $1`, a.LedgerID).Scan(&one)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("ledger %s: %w", a.LedgerID, app.ErrNotFound)
+		ancestors := domain.AncestorPaths(a.Path)
+		mode := "KEY SHARE"
+		if len(ancestors) > 0 {
+			mode = "UPDATE"
 		}
-		if err != nil {
+		if err := lockLedger(ctx, tx, a.LedgerID, mode); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `
+		if len(ancestors) > 0 {
+			var busy string
+			err := tx.QueryRow(ctx, `
+				SELECT a.path FROM accounts a
+				WHERE a.ledger_id = $1 AND a.path = ANY($2)
+				  AND (EXISTS (SELECT 1 FROM postings p WHERE p.account_id = a.id)
+				       OR EXISTS (SELECT 1 FROM holds h WHERE h.account_id = a.id AND h.status = 'active'))
+				ORDER BY length(a.path)
+				LIMIT 1`, a.LedgerID, ancestors).Scan(&busy)
+			if err == nil {
+				return fmt.Errorf("%w: %s cannot become a parent of %s", domain.ErrParentHasActivity, busy, a.Path)
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `
 			INSERT INTO accounts (id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, metadata, created_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
 			a.ID, a.TenantID, a.LedgerID, a.Name, a.Path, string(a.Type), string(a.NormalBalance),
-			a.Status, a.AllowNegative, meta(a.Metadata), a.CreatedAt)
+			a.Status, a.AllowNegative, meta(a.Metadata), a.CreatedAt); err != nil {
+			return err
+		}
+		created, err := getAccountTx(ctx, tx, a.ID)
+		out = created
 		return err
 	})
-	return mapErr(err)
+	return out, mapErr(err)
 }
 
-const accountColumns = `id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, metadata, created_at`
+// accountColumns selects an account row from an unaliased `accounts`. The
+// last column derives Postable: no other account of the ledger lives under
+// this path. Descendants of P are the paths in [P || ':', P || ';') under the
+// "C" collation (';' is the byte after ':'), served by
+// accounts_ledger_path_c_idx.
+const accountColumns = `id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, metadata, created_at,
+	NOT EXISTS (SELECT 1 FROM accounts c WHERE c.ledger_id = accounts.ledger_id
+		AND c.path COLLATE "C" >= accounts.path || ':' AND c.path COLLATE "C" < accounts.path || ';') AS postable`
 
 func scanAccount(row pgx.Row) (domain.Account, error) {
 	var a domain.Account
 	var typ, nb string
-	err := row.Scan(&a.ID, &a.TenantID, &a.LedgerID, &a.Name, &a.Path, &typ, &nb, &a.Status, &a.AllowNegative, &a.Metadata, &a.CreatedAt)
+	err := row.Scan(&a.ID, &a.TenantID, &a.LedgerID, &a.Name, &a.Path, &typ, &nb, &a.Status, &a.AllowNegative, &a.Metadata, &a.CreatedAt, &a.Postable)
 	a.Type = domain.AccountType(typ)
 	a.NormalBalance = domain.NormalBalance(nb)
 	return a, err
@@ -281,11 +328,17 @@ func (s *Store) GetBalances(ctx context.Context, tenantID, accountID uuid.UUID) 
 			return err
 		}
 		account = a
+		// A leaf reads its own rows. An aggregate reads its whole subtree —
+		// itself included, which only matters for a parent that had postings
+		// before children existed — and sums it below; nothing is stored twice.
 		rows, err := tx.Query(ctx, `
-			SELECT asset, posted_debits, posted_credits, pending_debits, pending_credits, held, version
-			FROM account_balances
-			WHERE account_id = $1
-			ORDER BY asset`, accountID)
+			SELECT b.asset, b.posted_debits, b.posted_credits, b.pending_debits, b.pending_credits, b.held, b.version
+			FROM account_balances b
+			JOIN accounts c ON c.id = b.account_id
+			WHERE c.id = $1
+			   OR (NOT $2::boolean AND c.ledger_id = $3
+			       AND c.path COLLATE "C" >= $4::text || ':' AND c.path COLLATE "C" < $4::text || ';')
+			ORDER BY b.asset`, a.ID, a.Postable, a.LedgerID, a.Path)
 		if err != nil {
 			return err
 		}
@@ -298,7 +351,13 @@ func (s *Store) GetBalances(ctx context.Context, tenantID, accountID uuid.UUID) 
 			}
 			balances = append(balances, b)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if !a.Postable {
+			balances = domain.AggregateBalances(balances)
+		}
+		return nil
 	})
 	return account, balances, err
 }
@@ -571,9 +630,9 @@ func insertTransactionTx(ctx context.Context, tx pgx.Tx, t domain.Transaction) e
 	batch := &pgx.Batch{}
 	for _, p := range t.Postings {
 		batch.Queue(`
-			INSERT INTO postings (id, tenant_id, transaction_id, account_id, direction, asset, amount, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			p.ID, t.TenantID, t.ID, p.AccountID, string(p.Direction), p.Amount.Asset, p.Amount.Units, t.CreatedAt)
+			INSERT INTO postings (id, tenant_id, ledger_id, transaction_id, account_id, direction, asset, amount, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+			p.ID, t.TenantID, t.LedgerID, t.ID, p.AccountID, string(p.Direction), p.Amount.Asset, p.Amount.Units, t.CreatedAt)
 	}
 	return tx.SendBatch(ctx, batch).Close()
 }
@@ -621,6 +680,19 @@ func lockPostingAccounts(ctx context.Context, tx pgx.Tx, ledgerID uuid.UUID, pos
 		}
 	}
 	return found, nil
+}
+
+// checkPostable rejects a new movement on an aggregate account, in posting
+// order so the error names the first offending leg. Only new movements are
+// judged: posting a draft or reversing a transaction re-touches accounts that
+// already had postings, which can never have gained children since.
+func checkPostable(accounts map[uuid.UUID]domain.Account, postings []domain.Posting) error {
+	for _, p := range postings {
+		if err := accounts[p.AccountID].CheckPostable(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // canonicalPosting is a stable, order-independent view of a posting used to
@@ -782,17 +854,16 @@ func (s *Store) CreateTransaction(ctx context.Context, t domain.Transaction) (do
 			out, replayed = stored, true
 			return nil
 		}
-		// 2. Referential checks.
-		var one int
-		err = tx.QueryRow(ctx, `SELECT 1 FROM ledgers WHERE id = $1`, t.LedgerID).Scan(&one)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("ledger %s: %w", t.LedgerID, app.ErrNotFound)
-		}
-		if err != nil {
+		// 2. Referential checks. The ledger lock comes first so the accounts
+		// read next see every committed child (see lockLedger).
+		if err := lockLedger(ctx, tx, t.LedgerID, "KEY SHARE"); err != nil {
 			return err
 		}
 		accounts, err := lockPostingAccounts(ctx, tx, t.LedgerID, t.Postings)
 		if err != nil {
+			return err
+		}
+		if err := checkPostable(accounts, t.Postings); err != nil {
 			return err
 		}
 		// 3. Transaction + postings.
@@ -1174,7 +1245,18 @@ func (s *Store) CreateHold(ctx context.Context, h domain.Hold) (domain.Hold, boo
 			return fmt.Errorf("%w: account %s belongs to another ledger", app.ErrValidation, h.AccountID)
 		}
 		h.LedgerID = account.LedgerID
+		// Lock the ledger, then re-read the account so Postable reflects every
+		// child committed before the lock (see lockLedger).
+		if err := lockLedger(ctx, tx, h.LedgerID, "KEY SHARE"); err != nil {
+			return err
+		}
+		if account, err = getAccountTx(ctx, tx, h.AccountID); err != nil {
+			return err
+		}
 		if err := account.CheckActive(); err != nil {
+			return err
+		}
+		if err := account.CheckPostable(); err != nil {
 			return err
 		}
 

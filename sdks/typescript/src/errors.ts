@@ -18,6 +18,8 @@ export const ERROR_CODES = [
   "unbalanced_transaction",
   "insufficient_funds",
   "account_inactive",
+  "account_not_postable",
+  "parent_account_has_activity",
   "rate_limited",
   "service_unavailable",
   "internal",
