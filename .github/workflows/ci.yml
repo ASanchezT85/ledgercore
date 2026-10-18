@@ -29,7 +29,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.26'
+          go-version: '1.27'
           cache-dependency-path: ${{ matrix.module }}/go.sum
 
       - name: Build
@@ -91,7 +91,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.26'
+          go-version: '1.27'
           cache-dependency-path: services/${{ matrix.svc.name }}/go.sum
 
       # Unified harness convention (R-009): the service's TestMain provisions the

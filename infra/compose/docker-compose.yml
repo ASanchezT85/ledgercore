@@ -56,7 +56,7 @@ services:
   # The migrator password is the dev-only value seeded by 01-init.sql.     #
   # --------------------------------------------------------------------- #
   migrate:
-    image: golang:1.26-alpine
+    image: golang:1.27-alpine
     working_dir: /repo
     volumes:
       - ../..:/repo:ro

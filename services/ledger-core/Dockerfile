@@ -2,7 +2,7 @@
 # Build context: the REPOSITORY ROOT (it must copy libs/go and this service).
 #   docker build -f services/ledger-core/Dockerfile -t ledgercore/ledger-core .
 
-FROM golang:1.26-alpine AS build
+FROM golang:1.27-alpine AS build
 WORKDIR /src
 
 # Prime the module cache first for better layer reuse.
