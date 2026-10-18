@@ -5,7 +5,7 @@
 COMPOSE := docker compose -f infra/compose/docker-compose.yml
 GO_MODULES := libs/go services/ledger-core services/identity services/reconciliation services/webhooks
 
-.PHONY: dev dev-obs down build-go test-go build-web fmt lint
+.PHONY: dev dev-obs down build-go test-go build-web fmt lint verify hooks
 
 ## dev: start the local stack (postgres, nats, traefik and the four Go services)
 dev:
@@ -58,3 +58,11 @@ lint:
 	else \
 		echo "golangci-lint not installed — skipping (optional)"; \
 	fi
+
+## verify: every ci.yml gate on a clean clone of HEAD (needs Docker running)
+verify:
+	bash scripts/ci-local.sh
+
+## hooks: make `git push` run `make verify` first (.githooks/pre-push)
+hooks:
+	git config core.hooksPath .githooks
