@@ -61,7 +61,7 @@ func extraAccount(t *testing.T, s *Store, f fixture, name string, typ domain.Acc
 		Name: name, Path: name, Type: typ, NormalBalance: nb,
 		Status: domain.AccountActive, AllowNegative: allowNegative, CreatedAt: time.Now().UTC(),
 	}
-	if err := s.CreateAccount(context.Background(), a); err != nil {
+	if _, err := s.CreateAccount(context.Background(), a); err != nil {
 		t.Fatalf("create account %s: %v", name, err)
 	}
 	return a

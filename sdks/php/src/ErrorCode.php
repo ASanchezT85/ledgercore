@@ -23,6 +23,8 @@ final class ErrorCode
     public const UNBALANCED_TRANSACTION = 'unbalanced_transaction';
     public const INSUFFICIENT_FUNDS = 'insufficient_funds';
     public const ACCOUNT_INACTIVE = 'account_inactive';
+    public const ACCOUNT_NOT_POSTABLE = 'account_not_postable';
+    public const PARENT_ACCOUNT_HAS_ACTIVITY = 'parent_account_has_activity';
     public const RATE_LIMITED = 'rate_limited';
     public const SERVICE_UNAVAILABLE = 'service_unavailable';
     public const INTERNAL = 'internal';
@@ -39,6 +41,8 @@ final class ErrorCode
         self::UNBALANCED_TRANSACTION,
         self::INSUFFICIENT_FUNDS,
         self::ACCOUNT_INACTIVE,
+        self::ACCOUNT_NOT_POSTABLE,
+        self::PARENT_ACCOUNT_HAS_ACTIVITY,
         self::RATE_LIMITED,
         self::SERVICE_UNAVAILABLE,
         self::INTERNAL,

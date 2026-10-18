@@ -162,6 +162,20 @@ can be failed by the other's work in flight.
 Since migration `0009`, the guard functions pin their own `search_path`, so the
 check behaves identically no matter which session or role triggers it.
 
+## Creating a child account while its parent is being moved
+
+A posting to `assets:cash` and the creation of `assets:cash:usd` each check a
+fact the other changes (is it a parent? does it have postings?). Both lock the
+ledger row first: account creation under a path takes `FOR UPDATE`, every
+transaction and hold takes `FOR KEY SHARE`. Movements are compatible with each
+other (it is the lock their foreign key to `ledgers` takes anyway), so the
+only cost is that creating a nested account waits for the ledger's in-flight
+movements and briefly holds new ones back. Account creation is rare; posting
+is not, and posting pays nothing extra. A lock on the parent row alone would
+not do: the parent can be created in the same instant as its child, and a row
+that does not exist yet cannot be locked. `TestConcurrentChildAndPostingSerialise`
+races the two 20 times and fails if both ever commit.
+
 ## The outbox poller
 
 Pollers claim rows with:

@@ -94,6 +94,10 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeInsufficientFunds, err.Error())
 	case errors.Is(err, domain.ErrAccountInactive):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeAccountInactive, err.Error())
+	case errors.Is(err, domain.ErrNotPostable):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeAccountNotPostable, err.Error())
+	case errors.Is(err, domain.ErrParentHasActivity):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeParentHasActivity, err.Error())
 	case errors.Is(err, domain.ErrUnbalanced), errors.Is(err, money.ErrOverflow):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeUnbalancedTransaction, err.Error())
 	case errors.Is(err, domain.ErrTooFewPostings),
@@ -310,7 +314,8 @@ func (h *handler) getBalances(w http.ResponseWriter, r *http.Request) {
 	for i, b := range balances {
 		data[i] = newBalanceView(b, account.NormalBalance)
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": data})
+	// aggregate: the rows sum the account's whole subtree (it has children).
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": data, "aggregate": !account.Postable})
 }
 
 func (h *handler) listEntries(w http.ResponseWriter, r *http.Request) {

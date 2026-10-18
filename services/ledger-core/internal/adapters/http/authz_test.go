@@ -48,7 +48,9 @@ func (fakeStore) GetLedger(context.Context, uuid.UUID, uuid.UUID) (domain.Ledger
 func (fakeStore) ListLedgers(context.Context, uuid.UUID, app.Page) ([]domain.Ledger, error) {
 	return nil, nil
 }
-func (fakeStore) CreateAccount(context.Context, domain.Account) error { return nil }
+func (fakeStore) CreateAccount(_ context.Context, a domain.Account) (domain.Account, error) {
+	return a, nil
+}
 func (fakeStore) GetAccount(context.Context, uuid.UUID, uuid.UUID) (domain.Account, error) {
 	return domain.Account{}, nil
 }

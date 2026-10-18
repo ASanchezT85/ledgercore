@@ -235,7 +235,8 @@ export class LedgerCore {
       params: { ledgerId?: string; type?: AccountType; limit?: number } = {},
     ): AsyncGenerator<Account, void, undefined> =>
       this.paginate((cursor) => this.accounts.list({ ...params, cursor })),
-    balances: (id: string): Promise<{ data: Balance[] }> =>
+    /** For a parent account, `aggregate` is true and the rows sum its subtree. */
+    balances: (id: string): Promise<{ data: Balance[]; aggregate: boolean }> =>
       this.request(`/v1/accounts/${encodeURIComponent(id)}/balances`),
   };
 

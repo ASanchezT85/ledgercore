@@ -274,6 +274,30 @@ raise SystemExit(0 if d==c else 1)
 PY
 
 # ---------------------------------------------------------------------------
+head1 "H · Account tree — parents aggregate, only leaves post"
+
+# "assets" arrives after assets:cash: it is born a parent.
+post /v1/accounts "{\"ledger_id\":\"$LEDGER\",\"name\":\"assets\",\"type\":\"asset\",\"normal_balance\":\"DEBIT\"}" \
+  "$TMP/p.json" >/dev/null
+PARENT="$(jget "$TMP/p.json" id)"
+[ -n "$PARENT" ] && [ "$(jget "$TMP/p.json" postable)" = "False" ] \
+  && ok "parent account created, postable=false" || bad "parent account" "$(head -c 200 "$TMP/p.json")"
+curl -s "$API/v1/accounts/$PARENT/balances" -H "$H_TENANT" -o "$TMP/pb.json"
+[ "$(jget "$TMP/pb.json" aggregate)" = "True" ] && [ "$(jget "$TMP/pb.json" data.0.posted)" = "$(balance "$CASH" posted)" ] \
+  && ok "parent balance is the sum of its children ($(jget "$TMP/pb.json" data.0.posted))" \
+  || bad "aggregate balance" "$(head -c 200 "$TMP/pb.json")"
+
+post /v1/transactions "{\"ledger_id\":\"$LEDGER\",\"idempotency_key\":\"to-parent-$RUN\",\"postings\":[
+  {\"account_id\":\"$PARENT\",\"direction\":\"DEBIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"100\"}},
+  {\"account_id\":\"$FEES\",\"direction\":\"CREDIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"100\"}}]}" \
+  "$TMP/e.json" >/dev/null
+expect_code "posting to a parent -> account_not_postable" account_not_postable "$TMP/e.json"
+
+post /v1/accounts "{\"ledger_id\":\"$LEDGER\",\"name\":\"assets:cash:usd\",\"type\":\"asset\",\"normal_balance\":\"DEBIT\"}" \
+  "$TMP/e.json" >/dev/null
+expect_code "child under an account with postings -> parent_account_has_activity" parent_account_has_activity "$TMP/e.json"
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1m%s\033[0m\n' "Result"
 printf '  passed: %d\n  failed: %d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

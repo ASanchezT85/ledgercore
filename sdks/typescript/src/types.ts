@@ -58,6 +58,8 @@ export interface Account {
   normal_balance: Direction;
   status: AccountStatus;
   allow_negative: boolean;
+  /** False for a parent account (others live under its name): it rejects postings and holds. */
+  postable: boolean;
   metadata?: Metadata;
   created_at: string;
 }
