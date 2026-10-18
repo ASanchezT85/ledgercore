@@ -2,13 +2,17 @@
 # Daily Postgres backup: pg_dumpall | gzip | age, kept 7 days locally and 30 days in
 # Backblaze B2 (retention enforced by the bucket lifecycle rule; the B2 key cannot delete).
 set -euo pipefail
-. /etc/ledgercore-backup.env  # B2_BUCKET, AGE_RECIPIENT
+. /etc/ledgercore-backup.env  # B2_BUCKET, AGE_RECIPIENT, HC_BACKUP (healthchecks.io ping URL)
 dir=/var/backups/ledgercore
 name="ledgercore-$(date -u +%Y%m%dT%H%M%SZ).sql.gz.age"
 mkdir -p "$dir"; chmod 700 "$dir"
-trap 'rm -f "$dir/$name.tmp"' EXIT
+ok=0
+# healthchecks.io alerts when this pings /fail or stops pinging for more than a day.
+trap 'rm -f "$dir/$name.tmp"; [ "$ok" = 1 ] || curl -fsS -m 10 --retry 3 "$HC_BACKUP/fail" >/dev/null || true' EXIT
 docker exec ledgercore-postgres-1 pg_dumpall -U postgres | gzip | age -r "$AGE_RECIPIENT" > "$dir/$name.tmp"
 mv "$dir/$name.tmp" "$dir/$name"
 rclone copyto --no-check-dest "$dir/$name" "b2:$B2_BUCKET/$name"
 find "$dir" -name 'ledgercore-*.age' -mtime +6 -delete
+ok=1
+curl -fsS -m 10 --retry 3 "$HC_BACKUP" >/dev/null || true
 echo "$(date -u +%FT%TZ) ok $name $(stat -c %s "$dir/$name") bytes"

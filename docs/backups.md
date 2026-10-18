@@ -7,6 +7,8 @@ The hosted demo takes one encrypted logical backup of the whole Postgres cluster
 - **Where:** `/var/backups/ledgercore` on the server (7 days) and a private Backblaze B2
   bucket in EU Central (30 days, enforced by the bucket lifecycle rule: hide after 30 days,
   delete 1 day later).
+- **Alerts:** every run pings a healthchecks.io check (period 1 day, grace 1 hour); a failed
+  run pings `/fail`, a missing run times out. Either one emails the owner.
 - **Keys:** the server only holds the age *public* key, and its B2 key is bucket-scoped and
   write-only. Someone with root on the server can neither read nor delete the off-site copies.
   The age private key lives off the server, with the owner.
