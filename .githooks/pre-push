@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# pre-push: run the full local CI (scripts/ci-local.sh) on every commit being
+# pushed. A red gate aborts the push. Install: `make hooks`.
+# Emergency bypass (you own the consequences): git push --no-verify
+set -u
+zero=0000000000000000000000000000000000000000
+while read -r _ local_sha _ _; do
+  [ "$local_sha" = "$zero" ] && continue # branch deletion: nothing to verify
+  echo "pre-push: verifying $local_sha (scripts/ci-local.sh)"
+  bash "$(git rev-parse --show-toplevel)/scripts/ci-local.sh" "$local_sha" </dev/null || {
+    echo "pre-push: RED — push aborted. Details in ci-local-evidence.txt"; exit 1; }
+done
