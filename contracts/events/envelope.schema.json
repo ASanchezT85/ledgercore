@@ -19,6 +19,7 @@
         "ledger.hold.created",
         "ledger.hold.captured",
         "ledger.hold.released",
+        "ledger.account.updated",
         "recon.discrepancy.detected"
       ],
       "description": "Topic the event was published to."

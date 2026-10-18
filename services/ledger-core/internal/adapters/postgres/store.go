@@ -261,8 +261,14 @@ func scanAccount(row pgx.Row) (domain.Account, error) {
 }
 
 func getAccountTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (domain.Account, error) {
+	return getAccountLockedTx(ctx, tx, id, "")
+}
+
+// getAccountLockedTx reads one account with an optional row lock clause
+// ("FOR SHARE" for a movement, "FOR UPDATE" for a change of its controls).
+func getAccountLockedTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, lock string) (domain.Account, error) {
 	a, err := scanAccount(tx.QueryRow(ctx,
-		`SELECT `+accountColumns+` FROM accounts WHERE id = $1`, id))
+		`SELECT `+accountColumns+` FROM accounts WHERE id = $1 `+lock, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Account{}, fmt.Errorf("account %s: %w", id, app.ErrNotFound)
 	}
@@ -316,6 +322,82 @@ func (s *Store) ListAccounts(ctx context.Context, tenantID uuid.UUID, filter app
 		return rows.Err()
 	})
 	return out, err
+}
+
+// UpdateAccount changes an account's status and/or overdraft policy.
+//
+// The account row is locked FOR UPDATE. Every movement reads the accounts it
+// touches FOR SHARE (lockPostingAccounts, CreateHold), so this waits for the
+// postings and holds already in flight on the account to commit, and new ones
+// wait for this change: a freeze never lands between a movement's status
+// check and its commit, and the emptiness check of a close reads balances no
+// movement can change until the close commits.
+//
+// Like a movement, it first takes the ledger FOR KEY SHARE and only then
+// reads the account, so Postable is settled against a concurrent child
+// creation (which locks the ledger FOR UPDATE; see lockLedger) and the lock
+// order — ledger, then account — is the same as every movement's.
+func (s *Store) UpdateAccount(ctx context.Context, tenantID, id uuid.UUID, u domain.AccountUpdate, now time.Time) (domain.Account, error) {
+	var out domain.Account
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		peek, err := getAccountTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if err := lockLedger(ctx, tx, peek.LedgerID, "KEY SHARE"); err != nil {
+			return err
+		}
+		before, err := getAccountLockedTx(ctx, tx, id, "FOR UPDATE")
+		if err != nil {
+			return err
+		}
+		// Only a postable (leaf) account can be changed, so its own rows are
+		// all there is to check.
+		balances, err := loadOwnBalancesTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		after, changed, err := before.Apply(u, balances)
+		if err != nil {
+			return err
+		}
+		out = after
+		if !changed {
+			return nil
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE accounts SET status = $2, allow_negative = $3 WHERE id = $1`,
+			id, after.Status, after.AllowNegative); err != nil {
+			return err
+		}
+		return insertOutbox(ctx, tx, events.TopicAccountUpdated, tenantID,
+			app.NewAccountUpdatedEvent(before, after, now))
+	})
+	return out, mapErr(err)
+}
+
+// loadOwnBalancesTx returns one Balance row per asset the account itself has
+// touched; unlike GetBalances it never sums a subtree.
+func loadOwnBalancesTx(ctx context.Context, tx pgx.Tx, accountID uuid.UUID) ([]domain.Balance, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT asset, posted_debits, posted_credits, pending_debits, pending_credits, held, version
+		FROM account_balances
+		WHERE account_id = $1
+		ORDER BY asset`, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var balances []domain.Balance
+	for rows.Next() {
+		var b domain.Balance
+		if err := rows.Scan(&b.Asset, &b.PostedDebits, &b.PostedCredits,
+			&b.PendingDebits, &b.PendingCredits, &b.Held, &b.Version); err != nil {
+			return nil, err
+		}
+		balances = append(balances, b)
+	}
+	return balances, rows.Err()
 }
 
 // GetBalances returns the account plus one Balance row per asset.
@@ -1246,11 +1328,13 @@ func (s *Store) CreateHold(ctx context.Context, h domain.Hold) (domain.Hold, boo
 		}
 		h.LedgerID = account.LedgerID
 		// Lock the ledger, then re-read the account so Postable reflects every
-		// child committed before the lock (see lockLedger).
+		// child committed before the lock (see lockLedger). The re-read is FOR
+		// SHARE, like a posting's: a concurrent freeze or close waits for this
+		// hold, and a hold cannot slip onto an account being frozen or closed.
 		if err := lockLedger(ctx, tx, h.LedgerID, "KEY SHARE"); err != nil {
 			return err
 		}
-		if account, err = getAccountTx(ctx, tx, h.AccountID); err != nil {
+		if account, err = getAccountLockedTx(ctx, tx, h.AccountID, "FOR SHARE"); err != nil {
 			return err
 		}
 		if err := account.CheckActive(); err != nil {

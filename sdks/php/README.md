@@ -72,7 +72,7 @@ Toda respuesta no-2xx lanza `LedgerCore\Exception\LedgerCoreException` con `stat
 
 ### Superficie completa
 
-`ledgers` create/list/listAll/get · `accounts` create/list/listAll/get/balances · `transactions` create/list/listAll/get/post/reverse · `statements->get` · `trialBalance->get($ledgerId, $asOf = null)` · `providerPositions->get` · `webhooks->*`
+`ledgers` create/list/listAll/get · `accounts` create/list/listAll/get/update/balances · `transactions` create/list/listAll/get/post/reverse · `statements->get` · `trialBalance->get($ledgerId, $asOf = null)` · `providerPositions->get` · `webhooks->*`
 
 ## Desarrollo
 

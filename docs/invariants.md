@@ -263,13 +263,27 @@ a `frozen` or `closed` account is rejected with `account_inactive`. The touched
 accounts are read `FOR SHARE` in id order inside the same transaction, so a
 status change cannot slip in between the check and the commit.
 
+The status is changed with `PATCH /v1/accounts/{id}`, which locks the account
+row `FOR UPDATE`: it waits for the movements already in flight on the account,
+and new ones wait for it and then see the new status. `active` and `frozen`
+move freely into each other. `closed` is final — no reopening, no further
+change (409 `conflict`) — and only an empty account can be closed: zero posted
+balance, no active holds and no draft amounts pending in every asset (409
+`conflict` otherwise). The emptiness check reads the balances after the row
+lock, so a deposit in flight cannot land on an account a moment after it was
+judged empty. Only a postable account can be changed: a parent receives no
+movements, so its status would govern nothing (422 `account_not_postable`).
+Every change emits `ledger.account.updated`.
+
 **Enforced by:** App.
 
-**Tests:** `TestCheckActive`, `TestInactiveAccountsRejectMovements`.
+**Tests:** `TestCheckActive`, `TestApplyAccountUpdate`,
+`TestInactiveAccountsRejectMovements`, `TestUpdateAccountFreezeAndPolicy`,
+`TestCloseAccountRequiresAnEmptyAccount`,
+`TestFreezeAndPostingsSerializeOnTheAccountRow`.
 
-> There is no API to freeze or close an account yet; the status is set in the
-> database. Capture and release of an existing hold stay allowed, since neither
-> moves money.
+> Capture and release of an existing hold stay allowed on a frozen account,
+> since neither moves money.
 
 ## I-10c · Only leaf accounts move; a parent is the sum of its children
 

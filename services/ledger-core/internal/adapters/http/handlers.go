@@ -88,6 +88,8 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, "a resource with those unique attributes already exists")
 	case errors.Is(err, app.ErrInvalidState):
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, trimSentinel(err.Error()))
+	case errors.Is(err, domain.ErrAccountClosed), errors.Is(err, domain.ErrAccountNotEmpty):
+		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, err.Error())
 	case errors.Is(err, app.ErrInsufficientFunds):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeInsufficientFunds, trimSentinel(err.Error()))
 	case errors.Is(err, domain.ErrOverdraft):
@@ -289,6 +291,40 @@ func (h *handler) getAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a, err := h.svc.GetAccount(r.Context(), tenantID, id)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newAccountView(a))
+}
+
+type updateAccountRequest struct {
+	Status        *string `json:"status"`
+	AllowNegative *bool   `json:"allow_negative"`
+}
+
+func (h *handler) updateAccount(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req updateAccountRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	if req.Status != nil {
+		status := strings.ToLower(*req.Status)
+		req.Status = &status
+	}
+	a, err := h.svc.UpdateAccount(r.Context(), tenantID, id, app.UpdateAccountInput{
+		Status:        req.Status,
+		AllowNegative: req.AllowNegative,
+	})
 	if err != nil {
 		writeErr(w, r, err)
 		return

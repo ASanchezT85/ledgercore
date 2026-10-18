@@ -57,6 +57,9 @@ func (fakeStore) GetAccount(context.Context, uuid.UUID, uuid.UUID) (domain.Accou
 func (fakeStore) ListAccounts(context.Context, uuid.UUID, app.AccountFilter, app.Page) ([]domain.Account, error) {
 	return nil, nil
 }
+func (fakeStore) UpdateAccount(context.Context, uuid.UUID, uuid.UUID, domain.AccountUpdate, time.Time) (domain.Account, error) {
+	return domain.Account{}, nil
+}
 func (fakeStore) GetBalances(context.Context, uuid.UUID, uuid.UUID) (domain.Account, []domain.Balance, error) {
 	return domain.Account{}, nil, nil
 }
@@ -163,6 +166,13 @@ func TestLedgerAuthorization(t *testing.T) {
 	t.Run("write route with read-only token is 403", func(t *testing.T) {
 		tok := mint([]string{ident.ScopeLedgerRead}, goodAud)
 		if code := call(http.MethodPost, "/v1/ledgers", tok); code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", code)
+		}
+	})
+
+	t.Run("account update with read-only token is 403", func(t *testing.T) {
+		tok := mint([]string{ident.ScopeLedgerRead}, goodAud)
+		if code := call(http.MethodPatch, "/v1/accounts/"+uuid.NewString(), tok); code != http.StatusForbidden {
 			t.Fatalf("status = %d, want 403", code)
 		}
 	})

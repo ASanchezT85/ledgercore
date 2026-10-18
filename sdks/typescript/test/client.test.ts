@@ -243,6 +243,21 @@ describe("pagination", () => {
   });
 });
 
+describe("accounts", () => {
+  it("update sends a PATCH with only the given fields", async () => {
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(200, { id: "a1", status: "frozen", allow_negative: false }),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const account = await lc.accounts.update("a1", { status: "frozen" });
+    expect(account.status).toBe("frozen");
+    expect(calls[1]!.method).toBe("PATCH");
+    expect(calls[1]!.url).toBe("http://api.test/v1/accounts/a1");
+    expect(calls[1]!.body).toEqual({ status: "frozen" });
+  });
+});
+
 describe("webhooks", () => {
   it("rotateSecret returns previous_secret_expires_at typed", async () => {
     const { fetchMock } = makeFetch([

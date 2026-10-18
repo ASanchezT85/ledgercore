@@ -59,6 +59,7 @@ header `X-Tenant-Id` si `LEDGERCORE_AUTH_DISABLED=true`):
 |---|---|
 | `POST /v1/ledgers` · `GET /v1/ledgers` · `GET /v1/ledgers/{id}` | Libros |
 | `POST /v1/accounts` · `GET /v1/accounts` · `GET /v1/accounts/{id}` | Cuentas |
+| `PATCH /v1/accounts/{id}` | Congelar, descongelar o cerrar una cuenta, o cambiar `allow_negative` |
 | `GET /v1/accounts/{id}/balances` | Balances por activo (posted/pending/available/held) |
 | `GET /v1/accounts/{id}/entries` | Postings de la cuenta (paginación keyset) |
 | `POST /v1/transactions` | Crear (posted por defecto, o draft) — idempotente |

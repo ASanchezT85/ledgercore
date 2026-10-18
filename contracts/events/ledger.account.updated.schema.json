@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ledgercore.dev/events/ledger.account.updated.schema.json",
+  "title": "LedgerAccountUpdated",
+  "description": "Payload of ledger.account.updated: an account's status or overdraft policy changed (PATCH /v1/accounts/{id}). Carries the new and the previous values; a request that changes nothing emits no event.",
+  "type": "object",
+  "required": ["account_id", "ledger_id", "status", "allow_negative", "previous_status", "previous_allow_negative", "updated_at"],
+  "properties": {
+    "account_id": { "type": "string", "format": "uuid" },
+    "ledger_id": { "type": "string", "format": "uuid" },
+    "status": {
+      "type": "string",
+      "enum": ["active", "frozen", "closed"],
+      "description": "Status after the change. closed is final."
+    },
+    "allow_negative": {
+      "type": "boolean",
+      "description": "Overdraft policy after the change."
+    },
+    "previous_status": {
+      "type": "string",
+      "enum": ["active", "frozen"],
+      "description": "Status before the change. Never closed: a closed account cannot change."
+    },
+    "previous_allow_negative": { "type": "boolean" },
+    "updated_at": { "type": "string", "format": "date-time" }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "account_id": "2b1c7d3f-0a2b-7c4d-9e50-6f8a0b1c2d3e",
+      "ledger_id": "1f0a6a2e-9c1b-7f2e-8a11-3c5d7e9f0b21",
+      "status": "frozen",
+      "allow_negative": false,
+      "previous_status": "active",
+      "previous_allow_negative": false,
+      "updated_at": "2026-10-18T22:00:00Z"
+    }
+  ]
+}

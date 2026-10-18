@@ -59,6 +59,21 @@ final class Accounts
         return $this->client->request('GET', '/v1/accounts/' . rawurlencode($id));
     }
 
+    /**
+     * Freezes, unfreezes or closes the account, or changes its overdraft
+     * policy. Send at least one field. Closed is final and requires an empty
+     * account (no balance, holds or pending drafts). Repeating a request that
+     * is already applied is a no-op.
+     *
+     * @param array{status?: 'active'|'frozen'|'closed', allow_negative?: bool} $params
+     *
+     * @return array<string, mixed> The account after the change.
+     */
+    public function update(string $id, array $params): array
+    {
+        return $this->client->request('PATCH', '/v1/accounts/' . rawurlencode($id), [], $params);
+    }
+
     /** @return array<string, mixed> ['data' => Balance[]] one row per asset. */
     public function balances(string $id): array
     {

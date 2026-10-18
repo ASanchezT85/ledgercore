@@ -39,6 +39,7 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("POST /v1/accounts", write(http.HandlerFunc(h.createAccount)))
 	api.Handle("GET /v1/accounts", read(http.HandlerFunc(h.listAccounts)))
 	api.Handle("GET /v1/accounts/{id}", read(http.HandlerFunc(h.getAccount)))
+	api.Handle("PATCH /v1/accounts/{id}", write(http.HandlerFunc(h.updateAccount)))
 	api.Handle("GET /v1/accounts/{id}/balances", read(http.HandlerFunc(h.getBalances)))
 	api.Handle("GET /v1/accounts/{id}/entries", read(http.HandlerFunc(h.listEntries)))
 
