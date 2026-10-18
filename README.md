@@ -8,7 +8,7 @@ Post balanced transactions, place holds on funds, reverse mistakes without
 rewriting history, and derive every balance from the postings that produced it.
 The accounting invariants are enforced by PostgreSQL, not by application code.
 
-[![Go 1.26](https://img.shields.io/badge/Go-1.26-0f172a?logo=go&logoColor=white)](https://go.dev)
+[![Go 1.27](https://img.shields.io/badge/Go-1.27-0f172a?logo=go&logoColor=white)](https://go.dev)
 [![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17-10b981?logo=postgresql&logoColor=white)](https://www.postgresql.org)
 [![NATS JetStream](https://img.shields.io/badge/NATS-JetStream-10b981?logo=natsdotio&logoColor=white)](https://nats.io)
 [![OpenAPI 3.1](https://img.shields.io/badge/OpenAPI-3.1-10b981)](contracts/openapi)

@@ -101,7 +101,7 @@ go mod tidy && go build ./... && go vet ./... && go test ./...
   está definida; con ella, migran el schema `ledger` y se aíslan por tenant
   (UUID nuevo por test), sin truncar tablas compartidas.
 
-La imagen Docker es multi-stage (`golang:1.26-alpine` →
+La imagen Docker es multi-stage (`golang:1.27-alpine` →
 `gcr.io/distroless/static-debian12`) y se construye desde la **raíz** del
 repo:
 

@@ -2,7 +2,7 @@
 # Contexto de build = RAÍZ del monorepo (necesita libs/go y este servicio):
 #   docker build -f services/reconciliation/Dockerfile -t ledgercore/reconciliation .
 
-FROM golang:1.26-alpine AS build
+FROM golang:1.27-alpine AS build
 WORKDIR /src
 
 # Módulo compartido primero para aprovechar la caché de capas.

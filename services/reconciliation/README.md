@@ -147,4 +147,4 @@ El contexto de build es la **raíz del monorepo** (necesita `libs/go`):
 docker build -f services/reconciliation/Dockerfile -t ledgercore/reconciliation .
 ```
 
-Multi-stage `golang:1.26-alpine` → `gcr.io/distroless/static-debian12:nonroot`.
+Multi-stage `golang:1.27-alpine` → `gcr.io/distroless/static-debian12:nonroot`.

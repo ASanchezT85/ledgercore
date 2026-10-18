@@ -1,6 +1,6 @@
 # Build context = repo root (must copy libs/go and the service):
 #   docker build -f services/webhooks/Dockerfile -t ledgercore/webhooks .
-FROM golang:1.26-alpine AS build
+FROM golang:1.27-alpine AS build
 
 WORKDIR /src
 
