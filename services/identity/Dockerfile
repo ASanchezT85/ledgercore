@@ -1,4 +1,7 @@
 # syntax=docker/dockerfile:1
+# Copyright 2025-2026 Alexander J. Sánchez T.
+# SPDX-License-Identifier: Apache-2.0
+
 # Build context MUST be the repository root:
 #   docker build -f services/identity/Dockerfile .
 

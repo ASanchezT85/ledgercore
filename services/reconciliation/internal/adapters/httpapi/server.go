@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: Apache-2.0
+
 // Package httpapi exposes the reconciliation REST API using only net/http
 // (ServeMux with method patterns). Auth is enforced on /v1 via
 // ident.RequireAuth; /healthz and /readyz stay open.

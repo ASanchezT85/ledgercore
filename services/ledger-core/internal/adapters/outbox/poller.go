@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: Apache-2.0
+
 // Package outbox drains the transactional outbox table and publishes the
 // stored envelopes to NATS JetStream. Events are inserted by the postgres
 // adapter inside the business transaction; this poller is the only component

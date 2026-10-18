@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: MIT
+
 import { AuthenticationError, ConnectionError, LedgerCoreError } from "./errors.js";
 import { verifySignature, type VerifySignatureOptions } from "./webhook-signature.js";
 import type {

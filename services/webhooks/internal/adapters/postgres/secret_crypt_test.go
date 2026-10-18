@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: Apache-2.0
+
 package postgres
 
 // LC-008 encryption-at-rest test for webhook signing secrets.

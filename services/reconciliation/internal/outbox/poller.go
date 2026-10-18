@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: Apache-2.0
+
 // Package outbox runs the poller goroutine that drains the transactional
 // outbox into NATS JetStream. Events are inserted into the outbox inside the
 // same business transaction that produced them; this poller is the only

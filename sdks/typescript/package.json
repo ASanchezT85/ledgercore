@@ -2,6 +2,7 @@
   "name": "@ledgercore/sdk",
   "version": "0.1.0",
   "description": "Official TypeScript SDK for the LedgerCore API (double-entry ledger as a service).",
+  "author": "Alexander J. Sánchez T. (https://github.com/ASanchezT85)",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.cjs",

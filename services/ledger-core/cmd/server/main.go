@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: Apache-2.0
+
 // Command server runs the ledger-core service: the double-entry transactional
 // engine of LedgerCore. See README.md for configuration and endpoints.
 package main

@@ -1,3 +1,6 @@
+# Copyright 2025-2026 Alexander J. Sánchez T.
+# SPDX-License-Identifier: Apache-2.0
+
 # LedgerCore monorepo tasks.
 # POSIX relative paths — run from the repo root. On Windows use Git Bash,
 # or scripts/dev.ps1 for the compose targets.

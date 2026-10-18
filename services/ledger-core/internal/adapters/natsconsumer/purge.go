@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: Apache-2.0
+
 // Package natsconsumer hosts the ledger-core JetStream consumers. Today it
 // contains only the sandbox purge consumer: on identity.tenant.expired it
 // deletes every row the expired tenant owns in the ledger schema.

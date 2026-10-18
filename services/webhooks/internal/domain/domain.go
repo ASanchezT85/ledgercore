@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: Apache-2.0
+
 // Package domain holds the pure business model of the webhooks service:
 // subscriptions, deliveries, event-type matching, the retry/backoff policy,
 // endpoint validation and secret generation. It performs no I/O.
