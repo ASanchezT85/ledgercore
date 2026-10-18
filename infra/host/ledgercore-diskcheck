@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright 2025-2026 Alexander J. Sánchez T.
+# SPDX-License-Identifier: FSL-1.1-ALv2
 # Hourly disk check: pings healthchecks.io, or its /fail endpoint when / is over 85 % full.
 set -euo pipefail
 . /etc/ledgercore-alerts.env  # HC_DISK (healthchecks.io ping URL)
