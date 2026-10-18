@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: Apache-2.0
+
 // Package obs centralizes observability bootstrap for all services.
 //
 // Today it is a deliberate no-op unless OTEL_EXPORTER_OTLP_ENDPOINT is set,

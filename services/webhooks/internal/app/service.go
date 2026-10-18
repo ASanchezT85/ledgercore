@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: Apache-2.0
+
 // Package app contains the application layer of the webhooks service: the
 // storage ports (implemented by adapters) and the use cases orchestrating the
 // domain model. It is transport-agnostic — HTTP and NATS adapters call in.

@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: Apache-2.0
+
 // Package ident provides authentication primitives shared by all LedgerCore
 // services: JWT (EdDSA) validation against the identity service JWKS, the
 // canonical Claims type, and context helpers.

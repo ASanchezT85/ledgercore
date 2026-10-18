@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: Apache-2.0
+
 // Package httpadapter exposes the identity use cases over HTTP using the
 // stdlib ServeMux with method patterns and the shared libs/go/httpx
 // middlewares and JSON helpers.

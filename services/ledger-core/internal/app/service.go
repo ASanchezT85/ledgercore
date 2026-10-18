@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: Apache-2.0
+
 // Package app contains the application services (use cases) of the ledger
 // engine. It validates inputs against the domain rules and orchestrates the
 // persistence port; it knows nothing about HTTP or SQL.

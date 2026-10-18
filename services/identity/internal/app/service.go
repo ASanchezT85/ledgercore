@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: Apache-2.0
+
 // Package app contains the identity service use cases: tenant registry
 // management, API key lifecycle and JWT issuance. It depends only on the
 // domain package and on repository ports implemented by adapters.

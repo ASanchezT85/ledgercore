@@ -1,3 +1,6 @@
+-- Copyright 2025-2026 Alexander J. Sánchez T.
+-- SPDX-License-Identifier: Apache-2.0
+
 -- +goose Up
 -- Schema "ledger" is created by the migration runner before goose runs and
 -- every connection pins search_path=ledger, so all objects land there.

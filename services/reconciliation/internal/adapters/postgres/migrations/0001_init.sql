@@ -1,3 +1,6 @@
+-- Copyright 2025-2026 Alexander J. Sánchez T.
+-- SPDX-License-Identifier: Apache-2.0
+
 -- +goose Up
 -- Schema "recon" is created by the migrator before goose runs (it also hosts
 -- the goose version table). Everything here is schema-qualified anyway.

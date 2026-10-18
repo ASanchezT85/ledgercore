@@ -1,3 +1,6 @@
+-- Copyright 2025-2026 Alexander J. Sánchez T.
+-- SPDX-License-Identifier: Apache-2.0
+
 -- +goose Up
 -- Schema is also ensured by the service before goose runs (the goose version
 -- table itself lives in the webhooks schema via search_path).

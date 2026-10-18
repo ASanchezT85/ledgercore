@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: Apache-2.0
+
 // Package events defines the event envelope, the canonical topic names and
 // the publisher abstraction used by every LedgerCore service.
 //

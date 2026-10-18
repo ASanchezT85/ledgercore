@@ -7,6 +7,15 @@ breaking change; each one is listed here explicitly.
 
 ## [Unreleased]
 
+### Added
+
+- **Authorship and licensing notices.** `NOTICE` now credits the author
+  (Alexander J. Sánchez T.) with a link, and every first-party source file
+  (Go, TypeScript, SQL, shell, Dockerfiles, PHP) carries a copyright line and an
+  `SPDX-License-Identifier` (`Apache-2.0`; `MIT` under `sdks/`). Vendored,
+  generated and lock files are left untouched. The console, landing and `/docs`
+  footers credit the author, and the console and SDK manifests declare `author`.
+
 ### Security
 
 - **Console: patched React2Shell** (CVE-2025-55182 / CVE-2025-66478, unauthenticated

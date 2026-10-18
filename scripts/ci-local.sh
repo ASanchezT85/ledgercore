@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2025-2026 Alexander J. Sánchez T.
+# SPDX-License-Identifier: Apache-2.0
+
 # ci-local.sh — reproducible CI on a CLEAN CLONE, no GitHub Actions required.
 #
 # Runs EVERY gate of .github/workflows/ci.yml against a fresh `git archive`

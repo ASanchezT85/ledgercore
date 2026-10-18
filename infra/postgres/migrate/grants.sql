@@ -1,3 +1,6 @@
+-- Copyright 2025-2026 Alexander J. Sánchez T.
+-- SPDX-License-Identifier: Apache-2.0
+
 -- Post-migration ownership + EXECUTE grants (run by the `migrate` one-shot as
 -- the migrator, AFTER goose has applied every service's migrations).
 --

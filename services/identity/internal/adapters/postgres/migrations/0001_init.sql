@@ -1,3 +1,6 @@
+-- Copyright 2025-2026 Alexander J. Sánchez T.
+-- SPDX-License-Identifier: Apache-2.0
+
 -- +goose Up
 -- Identity service schema. Owned exclusively by this service; no other
 -- service may touch the "identity" schema.

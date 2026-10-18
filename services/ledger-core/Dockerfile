@@ -1,4 +1,7 @@
 # syntax=docker/dockerfile:1
+# Copyright 2025-2026 Alexander J. Sánchez T.
+# SPDX-License-Identifier: Apache-2.0
+
 # Build context: the REPOSITORY ROOT (it must copy libs/go and this service).
 #   docker build -f services/ledger-core/Dockerfile -t ledgercore/ledger-core .
 

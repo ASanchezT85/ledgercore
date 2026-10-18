@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: MIT
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LedgerCore } from "../src/client.js";
 import { AuthenticationError, LedgerCoreError } from "../src/errors.js";

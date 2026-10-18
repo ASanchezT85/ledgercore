@@ -1,3 +1,6 @@
+-- Copyright 2025-2026 Alexander J. Sánchez T.
+-- SPDX-License-Identifier: Apache-2.0
+
 -- +goose Up
 -- LC-011: the matcher can now take posting direction into account. Statements
 -- that carry a direction column populate this; older direction-less imports

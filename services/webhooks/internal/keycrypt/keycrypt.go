@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: Apache-2.0
+
 // Package keycrypt implements pragmatic envelope encryption for the webhook
 // signing secrets stored in Postgres: AES-256-GCM under a single master key
 // provided via LEDGERCORE_MASTER_KEY (32 bytes, hex-encoded).

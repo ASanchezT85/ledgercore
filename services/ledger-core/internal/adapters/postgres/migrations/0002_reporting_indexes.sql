@@ -1,3 +1,6 @@
+-- Copyright 2025-2026 Alexander J. Sánchez T.
+-- SPDX-License-Identifier: Apache-2.0
+
 -- +goose Up
 -- Reporting indexes (fase 1.5): statements and trial balance as-of aggregate
 -- postings joined to transactions filtered by effective_at.

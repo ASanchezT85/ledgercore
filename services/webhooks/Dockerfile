@@ -1,3 +1,6 @@
+# Copyright 2025-2026 Alexander J. Sánchez T.
+# SPDX-License-Identifier: Apache-2.0
+
 # Build context = repo root (must copy libs/go and the service):
 #   docker build -f services/webhooks/Dockerfile -t ledgercore/webhooks .
 FROM golang:1.27-alpine AS build
