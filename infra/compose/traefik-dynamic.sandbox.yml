@@ -28,9 +28,12 @@ http:
       service: identity
       tls:
         certResolver: letsencrypt
+    # No /v1/tenants or /v1/api-keys here: the admin API is reachable only
+    # inside the docker network (http://identity:8082). Publicly those paths
+    # fall to ledger-core and answer like any unknown route (401 / 404).
     identity:
       entryPoints: [websecure]
-      rule: 'Host(`{{ env "LEDGERCORE_DOMAIN" }}`) && (PathPrefix(`/v1/auth`) || PathPrefix(`/v1/tenants`) || PathPrefix(`/v1/api-keys`) || PathPrefix(`/v1/sandbox`) || PathPrefix(`/.well-known`))'
+      rule: 'Host(`{{ env "LEDGERCORE_DOMAIN" }}`) && (PathPrefix(`/v1/auth`) || PathPrefix(`/v1/sandbox`) || PathPrefix(`/.well-known`))'
       priority: 100
       middlewares: [ratelimit-global]
       service: identity

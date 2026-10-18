@@ -75,7 +75,7 @@ Para reinicializar la base desde cero: `.\scripts\dev.ps1 -Down -Volumes` (o `do
 
 ## Bootstrap: primer tenant y API key
 
-Los endpoints de sistema de identity (`/v1/tenants`, `/v1/api-keys`) se protegen con el token de administrador que el compose fija en `LEDGERCORE_ADMIN_TOKEN=dev-admin-token`. Todo va a través del gateway (`http://localhost:8080`).
+Los endpoints de sistema de identity (`/v1/tenants`, `/v1/api-keys`) se protegen con el token de administrador que el compose fija en `LEDGERCORE_ADMIN_TOKEN=dev-admin-token`. Todo va a través del gateway (`http://localhost:8080`). En el sandbox público (`traefik-dynamic.sandbox.yml`) el gateway **no** publica estas rutas: se llaman desde la red docker (`http://identity:8082`).
 
 ```bash
 ADMIN='Authorization: Bearer dev-admin-token'
