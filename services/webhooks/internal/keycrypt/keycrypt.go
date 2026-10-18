@@ -1,5 +1,5 @@
 // Copyright 2025-2026 Alexander J. Sánchez T.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: FSL-1.1-ALv2
 
 // Package keycrypt implements pragmatic envelope encryption for the webhook
 // signing secrets stored in Postgres: AES-256-GCM under a single master key
