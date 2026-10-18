@@ -182,8 +182,8 @@ cannot escalate to the maintenance role.
 - **Key management is not production-grade.** Signing keys live encrypted in the
   database under a master key supplied by the environment. A managed KMS is the
   right answer and is not implemented.
-- **No independent security review**, no published benchmarks, no HA story, no
-  backup automation.
+- **No independent security review**, no published benchmarks, no HA story.
+  Backups are automated only for the hosted demo ([docs/backups.md](docs/backups.md)).
 
 ## Core concepts
 

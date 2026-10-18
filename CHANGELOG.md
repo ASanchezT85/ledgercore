@@ -7,6 +7,12 @@ breaking change; each one is listed here explicitly.
 
 ## [Unreleased]
 
+### Operations
+
+- **Daily encrypted Postgres backups for the hosted demo**: `pg_dumpall` → `gzip` →
+  `age`, 7 days on the server and 30 days in a write-only Backblaze B2 bucket.
+  Scripts in `infra/backup/`, runbook and restore drill in `docs/backups.md`.
+
 ### Security
 
 - **Console: patched React2Shell** (CVE-2025-55182 / CVE-2025-66478, unauthenticated

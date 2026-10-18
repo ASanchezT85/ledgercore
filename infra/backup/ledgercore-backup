@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Daily Postgres backup: pg_dumpall | gzip | age, kept 7 days locally and 30 days in
+# Backblaze B2 (retention enforced by the bucket lifecycle rule; the B2 key cannot delete).
+set -euo pipefail
+. /etc/ledgercore-backup.env  # B2_BUCKET, AGE_RECIPIENT
+dir=/var/backups/ledgercore
+name="ledgercore-$(date -u +%Y%m%dT%H%M%SZ).sql.gz.age"
+mkdir -p "$dir"; chmod 700 "$dir"
+trap 'rm -f "$dir/$name.tmp"' EXIT
+docker exec ledgercore-postgres-1 pg_dumpall -U postgres | gzip | age -r "$AGE_RECIPIENT" > "$dir/$name.tmp"
+mv "$dir/$name.tmp" "$dir/$name"
+rclone copyto --no-check-dest "$dir/$name" "b2:$B2_BUCKET/$name"
+find "$dir" -name 'ledgercore-*.age' -mtime +6 -delete
+echo "$(date -u +%FT%TZ) ok $name $(stat -c %s "$dir/$name") bytes"

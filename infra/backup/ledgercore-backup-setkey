@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Stores the B2 application key for rclone without it ever appearing in shell history or chat.
+set -euo pipefail
+read -rp "B2 keyID: " id
+read -rsp "B2 applicationKey: " key; echo
+umask 077; mkdir -p /root/.config/rclone
+printf '[b2]\ntype = b2\naccount = %s\nkey = %s\n' "$id" "$key" > /root/.config/rclone/rclone.conf
+echo "saved /root/.config/rclone/rclone.conf"
