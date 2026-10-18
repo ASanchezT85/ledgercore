@@ -18,7 +18,8 @@ breaking change; each one is listed here explicitly.
 
 - **Contributor License Agreement** (`CLA.md`, adapted from the Apache ICLA
   v2.2). Contributors keep their copyright and grant the maintainer a licence
-  that includes the right to relicense; `CONTRIBUTING.md` explains how to sign.
+  that includes the right to relicense. Contributors accept it with a checkbox in
+  the new pull request template.
 
 ### Changed
 

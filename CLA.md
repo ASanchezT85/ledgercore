@@ -10,10 +10,10 @@ license terms below. This agreement is for your protection as a Contributor as
 well as the protection of the Maintainer and the project's users. It does not
 change your rights to use your own Contributions for any other purpose.
 
-**How to sign.** The first time you open a pull request, a bot asks you to
-accept this Agreement with your GitHub account. Accepting it there is your
-signature; it covers that pull request and every later Contribution. Read this
-document carefully before accepting it.
+**How to sign.** The pull request template has a checkbox stating that you
+have read and agree to this Agreement. Ticking it in a pull request opened from
+your GitHub account is your signature; it covers that pull request and every
+later Contribution. Read this document carefully before accepting it.
 
 You accept and agree to the following terms and conditions for Your
 Contributions (present and future) that you submit to the Maintainer. Except for
