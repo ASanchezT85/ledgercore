@@ -49,7 +49,10 @@ services:
 
   gateway:
     command:
-      - "--providers.file.filename=/etc/traefik/dynamic.yml"
+      # A directory, not a single file: Traefik also loads its subdirectories,
+      # so traefik.d/ (untracked, owned by the server) can route other sites
+      # on this host (e.g. the author's portfolio) without editing the repo.
+      - "--providers.file.directory=/etc/traefik/dynamic"
       - "--providers.file.watch=true"
       - "--entrypoints.web.address=:80"
       - "--entrypoints.web.http.redirections.entrypoint.to=websecure"
@@ -64,8 +67,14 @@ services:
     ports: !override
       - "80:80"
       - "443:443"
-    volumes:
-      - ./traefik-dynamic.sandbox.yml:/etc/traefik/dynamic.yml:ro
+    volumes: !override
+      - ./traefik-dynamic.sandbox.yml:/etc/traefik/dynamic/ledgercore.yml:ro
+      # One file per extra site. A file that fails to parse stops Traefik from
+      # loading ANY dynamic config at startup, LedgerCore's routes included:
+      # check it first with a throwaway container and look for ERR:
+      #   timeout 5 docker run --rm -v $PWD/traefik.d:/d:ro traefik:v3.3 --providers.file.directory=/d
+      # then restart the gateway: do not count on the watcher picking it up.
+      - ./traefik.d:/etc/traefik/dynamic/extra:ro
       - letsencrypt_data:/letsencrypt
 
   ledger-core:
