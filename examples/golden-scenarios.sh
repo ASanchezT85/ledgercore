@@ -152,16 +152,30 @@ post /v1/holds "{\"ledger_id\":\"$LEDGER\",\"account_id\":\"$WALLET\",\"idempote
   \"amount\":{\"asset\":\"USD\",\"amount\":\"999999\"}}" "$TMP/e.json" >/dev/null
 expect_code "hold beyond available -> insufficient_funds" insufficient_funds "$TMP/e.json"
 
-# Capture links the hold to a transaction the caller posts; it does not create one.
-post /v1/transactions "{\"ledger_id\":\"$LEDGER\",\"idempotency_key\":\"cap-move-$RUN\",\"postings\":[
-  {\"account_id\":\"$WALLET\",\"direction\":\"DEBIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"5000\"}},
-  {\"account_id\":\"$CASH\",\"direction\":\"CREDIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"5000\"}}]}" \
-  "$TMP/m.json" >/dev/null
-MOVE="$(jget "$TMP/m.json" id)"
+# The wallet is a liability, so it was created with allow_negative=false: a
+# payment may not spend the funds the hold reserved...
+pay() { # pay KEY AMOUNT [HOLD_ID]
+  local hold=""; [ -n "${3:-}" ] && hold=",\"hold_id\":\"$3\""
+  post /v1/transactions "{\"ledger_id\":\"$LEDGER\",\"idempotency_key\":\"$1\"$hold,\"postings\":[
+    {\"account_id\":\"$WALLET\",\"direction\":\"DEBIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"$2\"}},
+    {\"account_id\":\"$CASH\",\"direction\":\"CREDIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"$2\"}}]}" \
+    "$TMP/m.json" >/dev/null
+}
+pay "cap-unlinked-$RUN" 5000
+expect_code "payment into reserved funds -> insufficient_funds" insufficient_funds "$TMP/m.json"
 
-post "/v1/holds/$HOLD/capture" "{\"transaction_id\":\"$MOVE\"}" "$TMP/c.json" >/dev/null
-[ "$(jget "$TMP/c.json" status)" = "captured" ] && ok "hold captured" || bad "capture" "$(head -c 200 "$TMP/c.json")"
+# ...unless it names the hold it settles: captured in the same commit.
+pay "cap-move-$RUN" 5000 "$HOLD"
+MOVE="$(jget "$TMP/m.json" id)"
+[ -n "$MOVE" ] && ok "payment settling the hold is posted" || bad "settling payment" "$(head -c 200 "$TMP/m.json")"
+curl -s "$API/v1/holds/$HOLD" -H "$H_TENANT" -o "$TMP/c.json"
+[ "$(jget "$TMP/c.json" status)" = "captured" ] && [ "$(jget "$TMP/c.json" transaction_id)" = "$MOVE" ] \
+  && ok "hold captured and linked to the payment" || bad "capture" "$(head -c 200 "$TMP/c.json")"
 [ "$(balance "$WALLET" held)" = "0" ] && ok "held released to 0" || bad "held after capture" "got $(balance "$WALLET" held)"
+[ "$(balance "$WALLET" posted)" = "4700" ] && ok "wallet posted is 4700" || bad "posted after payment" "got $(balance "$WALLET" posted)"
+
+pay "overdraft-$RUN" 4701
+expect_code "spending past zero -> insufficient_funds" insufficient_funds "$TMP/m.json"
 
 post "/v1/holds/$HOLD/capture" "{\"transaction_id\":\"$MOVE\"}" "$TMP/e.json" >/dev/null
 expect_code "double capture -> conflict" conflict "$TMP/e.json"
@@ -170,6 +184,15 @@ expect_code "release after capture -> conflict" conflict "$TMP/e.json"
 
 # ---------------------------------------------------------------------------
 head1 "E · Reversal — a correction is a new entry"
+
+# The deposit was partly spent: reversing it would take the wallet negative.
+post "/v1/transactions/$TXID/reverse" '{}' "$TMP/e.json" >/dev/null
+expect_code "reversing a spent deposit -> insufficient_funds" insufficient_funds "$TMP/e.json"
+post /v1/transactions "{\"ledger_id\":\"$LEDGER\",\"idempotency_key\":\"topup-$RUN\",\"postings\":[
+  {\"account_id\":\"$CASH\",\"direction\":\"DEBIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"5000\"}},
+  {\"account_id\":\"$WALLET\",\"direction\":\"CREDIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"5000\"}}]}" \
+  "$TMP/t.json" >/dev/null
+[ "$(balance "$WALLET" posted)" = "9700" ] && ok "top-up restores the wallet to 9700" || bad "top-up" "got $(balance "$WALLET" posted)"
 
 before_d="$(balance "$WALLET" posted_debits)"; before_c="$(balance "$WALLET" posted_credits)"
 post "/v1/transactions/$TXID/reverse" '{}' "$TMP/r.json" >/dev/null

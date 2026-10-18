@@ -94,6 +94,7 @@ type CreateAccountInput struct {
 	Name          string
 	Type          domain.AccountType
 	NormalBalance domain.NormalBalance
+	AllowNegative *bool // nil: domain.DefaultAllowNegative(Type)
 	Metadata      map[string]string
 }
 
@@ -116,6 +117,10 @@ func (s *Service) CreateAccount(ctx context.Context, tenantID uuid.UUID, in Crea
 	if err != nil {
 		return domain.Account{}, err
 	}
+	allowNegative := domain.DefaultAllowNegative(in.Type)
+	if in.AllowNegative != nil {
+		allowNegative = *in.AllowNegative
+	}
 	a := domain.Account{
 		ID:            id,
 		TenantID:      tenantID,
@@ -124,7 +129,8 @@ func (s *Service) CreateAccount(ctx context.Context, tenantID uuid.UUID, in Crea
 		Path:          in.Name,
 		Type:          in.Type,
 		NormalBalance: in.NormalBalance,
-		Status:        "active",
+		Status:        domain.AccountActive,
+		AllowNegative: allowNegative,
 		Metadata:      in.Metadata,
 		CreatedAt:     s.now(),
 	}
@@ -179,6 +185,7 @@ type CreateTransactionInput struct {
 	EffectiveAt    *time.Time
 	Metadata       map[string]string
 	Postings       []PostingInput
+	HoldID         *uuid.UUID // optional hold captured by this (posted) transaction
 }
 
 // CreateTransaction validates the double-entry invariant and persists the
@@ -199,6 +206,9 @@ func (s *Service) CreateTransaction(ctx context.Context, tenantID uuid.UUID, in 
 	if status != domain.TransactionDraft && status != domain.TransactionPosted {
 		return domain.Transaction{}, false, fmt.Errorf("%w: status must be draft or posted", ErrValidation)
 	}
+	if in.HoldID != nil && status != domain.TransactionPosted {
+		return domain.Transaction{}, false, fmt.Errorf("%w: hold_id requires status posted", ErrValidation)
+	}
 	if len(in.Postings) > 1000 {
 		return domain.Transaction{}, false, fmt.Errorf("%w: at most 1000 postings per transaction", ErrValidation)
 	}
@@ -218,6 +228,7 @@ func (s *Service) CreateTransaction(ctx context.Context, tenantID uuid.UUID, in 
 		Status:         status,
 		EffectiveAt:    now,
 		Metadata:       in.Metadata,
+		HoldID:         in.HoldID,
 		CreatedAt:      now,
 		Postings:       make([]domain.Posting, len(in.Postings)),
 	}
@@ -336,12 +347,12 @@ func (s *Service) CreateHold(ctx context.Context, tenantID uuid.UUID, in CreateH
 		return domain.Hold{}, false, err
 	}
 	h := domain.Hold{
-		ID:             id,
-		TenantID:       tenantID,
-		LedgerID:       in.LedgerID, // the store fills/validates it from the account
-		AccountID:      in.AccountID,
-		IdempotencyKey: in.IdempotencyKey,
-		Amount:         in.Amount,
+		ID:                id,
+		TenantID:          tenantID,
+		LedgerID:          in.LedgerID, // the store fills/validates it from the account
+		AccountID:         in.AccountID,
+		IdempotencyKey:    in.IdempotencyKey,
+		Amount:            in.Amount,
 		Status:            domain.HoldActive,
 		ExpiresAt:         expiresAt,
 		ExpiresAtProvided: expiresAtProvided,

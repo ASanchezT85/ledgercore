@@ -17,6 +17,7 @@ export const ERROR_CODES = [
   "idempotency_conflict",
   "unbalanced_transaction",
   "insufficient_funds",
+  "account_inactive",
   "rate_limited",
   "service_unavailable",
   "internal",

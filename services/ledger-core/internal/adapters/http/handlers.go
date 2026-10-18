@@ -90,6 +90,10 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, trimSentinel(err.Error()))
 	case errors.Is(err, app.ErrInsufficientFunds):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeInsufficientFunds, trimSentinel(err.Error()))
+	case errors.Is(err, domain.ErrOverdraft):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeInsufficientFunds, err.Error())
+	case errors.Is(err, domain.ErrAccountInactive):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeAccountInactive, err.Error())
 	case errors.Is(err, domain.ErrUnbalanced), errors.Is(err, money.ErrOverflow):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeUnbalancedTransaction, err.Error())
 	case errors.Is(err, domain.ErrTooFewPostings),
@@ -199,6 +203,7 @@ type createAccountRequest struct {
 	Name          string            `json:"name"`
 	Type          string            `json:"type"`
 	NormalBalance string            `json:"normal_balance"`
+	AllowNegative *bool             `json:"allow_negative"`
 	Metadata      map[string]string `json:"metadata"`
 }
 
@@ -222,6 +227,7 @@ func (h *handler) createAccount(w http.ResponseWriter, r *http.Request) {
 		Name:          req.Name,
 		Type:          domain.AccountType(strings.ToLower(req.Type)),
 		NormalBalance: nb,
+		AllowNegative: req.AllowNegative,
 		Metadata:      req.Metadata,
 	})
 	if err != nil {
@@ -352,6 +358,7 @@ type createTransactionRequest struct {
 	EffectiveAt    *time.Time        `json:"effective_at"`
 	Metadata       map[string]string `json:"metadata"`
 	Postings       []postingRequest  `json:"postings"`
+	HoldID         *uuid.UUID        `json:"hold_id"`
 }
 
 func (h *handler) createTransaction(w http.ResponseWriter, r *http.Request) {
@@ -377,6 +384,7 @@ func (h *handler) createTransaction(w http.ResponseWriter, r *http.Request) {
 		EffectiveAt:    req.EffectiveAt,
 		Metadata:       req.Metadata,
 		Postings:       make([]app.PostingInput, len(req.Postings)),
+		HoldID:         req.HoldID,
 	}
 	for i, p := range req.Postings {
 		amount, err := p.Amount.toAmount()

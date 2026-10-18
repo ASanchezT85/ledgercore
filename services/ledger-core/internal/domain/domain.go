@@ -9,6 +9,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -93,6 +94,22 @@ const (
 	HoldExpired  HoldStatus = "expired"
 )
 
+// Account statuses. Only active accounts accept movements.
+const (
+	AccountActive = "active"
+	AccountFrozen = "frozen"
+	AccountClosed = "closed"
+)
+
+// DefaultAllowNegative is the overdraft policy of a new account when the
+// client does not choose one. Liabilities are what the ledger owes its
+// customers (wallets, payables): a negative one means money was lent that
+// nobody agreed to lend, so they default to strict. Assets, equity, revenue
+// and expense accounts routinely carry contra balances — a settlement account
+// with funds in flight, refunds outpacing revenue in a period, opening-balance
+// equity — so they stay permissive.
+func DefaultAllowNegative(t AccountType) bool { return t != AccountLiability }
+
 // ---- Entities ---------------------------------------------------------------
 
 // Ledger is an isolated chart of accounts within a tenant.
@@ -108,14 +125,16 @@ type Ledger struct {
 
 // Account holds balances per asset and receives postings.
 type Account struct {
-	ID            uuid.UUID         `json:"id"`
-	TenantID      uuid.UUID         `json:"tenant_id"`
-	LedgerID      uuid.UUID         `json:"ledger_id"`
-	Name          string            `json:"name"`
-	Path          string            `json:"path"` // colon-namespaced, unique within the ledger
-	Type          AccountType       `json:"type"`
-	NormalBalance NormalBalance     `json:"normal_balance"`
-	Status        string            `json:"status"` // "active" for now
+	ID            uuid.UUID     `json:"id"`
+	TenantID      uuid.UUID     `json:"tenant_id"`
+	LedgerID      uuid.UUID     `json:"ledger_id"`
+	Name          string        `json:"name"`
+	Path          string        `json:"path"` // colon-namespaced, unique within the ledger
+	Type          AccountType   `json:"type"`
+	NormalBalance NormalBalance `json:"normal_balance"`
+	Status        string        `json:"status"` // AccountActive | AccountFrozen | AccountClosed
+	// AllowNegative lets a posting take the available balance below zero.
+	AllowNegative bool              `json:"allow_negative"`
 	Metadata      map[string]string `json:"metadata,omitempty"`
 	CreatedAt     time.Time         `json:"created_at"`
 }
@@ -143,13 +162,18 @@ type Transaction struct {
 	// part of the idempotency fingerprint (R-008): reusing a key with a
 	// different — or newly present/absent — effective_at is a conflict, not a
 	// silent replay. Not persisted to the wire (json:"-").
-	EffectiveAtProvided bool              `json:"-"`
-	PostedAt            *time.Time        `json:"posted_at,omitempty"`
-	ReversedByID   *uuid.UUID        `json:"reversed_by,omitempty"` // set on the original when reversed
-	ReversesID     *uuid.UUID        `json:"reverses,omitempty"`    // set on the reversal, points at the original
-	Metadata       map[string]string `json:"metadata,omitempty"`
-	Postings       []Posting         `json:"postings"`
-	CreatedAt      time.Time         `json:"created_at"`
+	EffectiveAtProvided bool       `json:"-"`
+	PostedAt            *time.Time `json:"posted_at,omitempty"`
+	// HoldID, when set on creation, names an active hold this transaction
+	// settles: it is captured in the same database transaction, before the
+	// overdraft check, so the payment may spend the funds it reserved.
+	// Persisted on the hold (captured_transaction_id), not here.
+	HoldID       *uuid.UUID        `json:"hold_id,omitempty"`
+	ReversedByID *uuid.UUID        `json:"reversed_by,omitempty"` // set on the original when reversed
+	ReversesID   *uuid.UUID        `json:"reverses,omitempty"`    // set on the reversal, points at the original
+	Metadata     map[string]string `json:"metadata,omitempty"`
+	Postings     []Posting         `json:"postings"`
+	CreatedAt    time.Time         `json:"created_at"`
 }
 
 // Entry is a posting as seen from an account's statement: the leg plus its
@@ -165,18 +189,18 @@ type Entry struct {
 
 // Hold reserves funds on an account until captured or released.
 type Hold struct {
-	ID                    uuid.UUID         `json:"id"`
-	TenantID              uuid.UUID         `json:"tenant_id"`
-	LedgerID              uuid.UUID         `json:"ledger_id"`
-	AccountID             uuid.UUID         `json:"account_id"`
-	IdempotencyKey        string            `json:"idempotency_key"`
-	Amount                money.Amount      `json:"amount"`
-	Status                HoldStatus        `json:"status"`
-	ExpiresAt             time.Time         `json:"expires_at"`
+	ID             uuid.UUID    `json:"id"`
+	TenantID       uuid.UUID    `json:"tenant_id"`
+	LedgerID       uuid.UUID    `json:"ledger_id"`
+	AccountID      uuid.UUID    `json:"account_id"`
+	IdempotencyKey string       `json:"idempotency_key"`
+	Amount         money.Amount `json:"amount"`
+	Status         HoldStatus   `json:"status"`
+	ExpiresAt      time.Time    `json:"expires_at"`
 	// ExpiresAtProvided records whether the client explicitly supplied
 	// expires_at (vs. the default TTL). Part of the idempotency fingerprint
 	// (R-008); not persisted to the wire (json:"-").
-	ExpiresAtProvided bool `json:"-"`
+	ExpiresAtProvided     bool              `json:"-"`
 	CapturedTransactionID *uuid.UUID        `json:"captured_transaction_id,omitempty"`
 	Metadata              map[string]string `json:"metadata,omitempty"`
 	CreatedAt             time.Time         `json:"created_at"`
@@ -390,7 +414,69 @@ var (
 	ErrUnbalanced        = errors.New("domain: debits do not equal credits")
 	ErrNotPosted         = errors.New("domain: only posted transactions can be reversed")
 	ErrAlreadyReversed   = errors.New("domain: transaction is already reversed")
+	ErrAccountInactive   = errors.New("domain: account is not active")
+	ErrOverdraft         = errors.New("domain: available balance would go negative")
 )
+
+// CheckActive rejects any movement on a frozen or closed account.
+func (a Account) CheckActive() error {
+	if a.Status != AccountActive {
+		return fmt.Errorf("%w: account %s is %s", ErrAccountInactive, a.ID, a.Status)
+	}
+	return nil
+}
+
+// BalanceDelta is the net effect of a transaction on one (account, asset)
+// balance row.
+type BalanceDelta struct {
+	AccountID uuid.UUID
+	Asset     string
+	Debits    int64
+	Credits   int64
+}
+
+// BalanceDeltas sums postings per (account, asset) and returns them sorted by
+// account id, then asset. Every writer locks balance rows in this order, so
+// two transactions touching the same accounts can never deadlock. Amounts are
+// already bounded by ValidateBalanced's overflow check.
+func BalanceDeltas(postings []Posting) []BalanceDelta {
+	idx := make(map[[2]string]int, len(postings))
+	var out []BalanceDelta
+	for _, p := range postings {
+		k := [2]string{p.AccountID.String(), p.Amount.Asset}
+		i, ok := idx[k]
+		if !ok {
+			i = len(out)
+			idx[k] = i
+			out = append(out, BalanceDelta{AccountID: p.AccountID, Asset: p.Amount.Asset})
+		}
+		if p.Direction == DirectionDebit {
+			out[i].Debits += p.Amount.Units
+		} else {
+			out[i].Credits += p.Amount.Units
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if c := strings.Compare(out[i].AccountID.String(), out[j].AccountID.String()); c != 0 {
+			return c < 0
+		}
+		return out[i].Asset < out[j].Asset
+	})
+	return out
+}
+
+// CheckOverdraft enforces the account's overdraft policy for one balance row
+// after a movement was applied. Only a movement that lowers the balance is
+// judged, so a deposit is never rejected.
+func CheckOverdraft(a Account, d BalanceDelta, after Balance) error {
+	if a.AllowNegative || SignRaw(a.NormalBalance, d.Debits-d.Credits) >= 0 {
+		return nil
+	}
+	if avail := after.Available(a.NormalBalance); avail < 0 {
+		return fmt.Errorf("%w: account %s would have available %d %s", ErrOverdraft, a.ID, avail, d.Asset)
+	}
+	return nil
+}
 
 // ValidateBalanced enforces the central double-entry invariant over a set of
 // postings: for EVERY asset, the sum of debits equals the sum of credits.

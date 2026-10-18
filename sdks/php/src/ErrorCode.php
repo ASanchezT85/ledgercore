@@ -22,6 +22,7 @@ final class ErrorCode
     public const IDEMPOTENCY_CONFLICT = 'idempotency_conflict';
     public const UNBALANCED_TRANSACTION = 'unbalanced_transaction';
     public const INSUFFICIENT_FUNDS = 'insufficient_funds';
+    public const ACCOUNT_INACTIVE = 'account_inactive';
     public const RATE_LIMITED = 'rate_limited';
     public const SERVICE_UNAVAILABLE = 'service_unavailable';
     public const INTERNAL = 'internal';
@@ -37,6 +38,7 @@ final class ErrorCode
         self::IDEMPOTENCY_CONFLICT,
         self::UNBALANCED_TRANSACTION,
         self::INSUFFICIENT_FUNDS,
+        self::ACCOUNT_INACTIVE,
         self::RATE_LIMITED,
         self::SERVICE_UNAVAILABLE,
         self::INTERNAL,

@@ -15,6 +15,29 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Overdraft policy per account (`allow_negative`).** A posting that lowers an
+  account with `allow_negative: false` may not leave its available balance
+  (posted net minus active holds) below zero; it fails with 422
+  `insufficient_funds`. Checked when a transaction is created posted, when a
+  draft is posted and when a transaction is reversed, inside the same database
+  transaction and under the balance-row lock taken by the write, so concurrent
+  payments cannot spend the same balance. Set it on `POST /v1/accounts`; it is
+  returned on every account. Migration `0010_account_allow_negative`.
+  **Defaults:** accounts that already exist are `true` (nothing that worked
+  before starts failing); new `liability` accounts — customer wallets — are
+  `false`; other types are `true`.
+
+- **`hold_id` on `POST /v1/transactions`** (posted only): the payment captures
+  the hold in the same commit and releases its reservation before the overdraft
+  check, so it can spend the funds the hold set aside. The separate
+  `POST /v1/holds/{id}/capture` still works. `hold_id` is part of the
+  idempotency fingerprint (requests without it hash as before).
+
+- **Frozen and closed accounts reject movements**: transactions (create, post,
+  reverse) and new holds touching them fail with the new 422
+  `account_inactive` error code (OpenAPI, SDK catalogs and error guides
+  updated). There is no endpoint to change an account's status yet.
+
 - **Authorship and licensing notices.** `NOTICE` now credits the author
   (Alexander J. Sánchez T.) with a link, and every first-party source file
   (Go, TypeScript, SQL, shell, Dockerfiles, PHP) carries a copyright line and an
@@ -28,6 +51,16 @@ breaking change; each one is listed here explicitly.
   the new pull request template.
 
 ### Changed
+
+- **Behaviour change for clients that create liability accounts without
+  `allow_negative`**: those accounts can no longer be overdrawn. Pass
+  `"allow_negative": true` to keep the old behaviour. On such accounts, a
+  payment against an active hold must carry `hold_id` (or the hold must be
+  released first); golden scenario D now does this.
+
+- **Balance writes are aggregated per `(account, asset)` and applied in that
+  order**, which removes a deadlock between transfers that touch the same
+  accounts in opposite order.
 
 - **Licence: Apache-2.0 → FSL-1.1-ALv2** (Functional Source License 1.1 with
   Apache 2.0 as the future license) for every release after 0.1.0. Use,
