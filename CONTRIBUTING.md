@@ -113,8 +113,15 @@ Be decent. Discuss the code, not the person. The maintainer will remove comments
 and contributors that make this an unpleasant place to work, and does not owe a
 process for it.
 
-## License
+## License and CLA
 
-By contributing you agree that your contribution is licensed under
-[FSL-1.1-ALv2](LICENSE), the same terms as the project (contributions to
-`sdks/` are licensed under MIT, like the SDKs).
+Contributions are distributed under the same terms as the project:
+[FSL-1.1-ALv2](LICENSE), or MIT for `sdks/`.
+
+Before your first pull request can be merged you must accept the
+[Contributor License Agreement](CLA.md) by ticking its checkbox in the pull
+request template. Ticking it once covers every later contribution; a pull
+request without it is not merged. You keep the copyright of your work. The CLA grants the
+maintainer a license to it that includes the right to relicense, so the
+project can change its licence or offer a commercial one without tracking down
+every contributor.

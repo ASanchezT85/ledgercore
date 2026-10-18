@@ -9,7 +9,9 @@
 > accepts that the project is no longer "open source" under the OSI definition —
 > it is described as source-available (Fair Source) from now on. **0.1.0 and
 > earlier remain Apache-2.0**, a grant that cannot be withdrawn; the SDKs remain
-> MIT. The sole-author prerequisite below is what makes the relicence possible.
+> MIT. The sole-author prerequisite below is what makes the relicence possible;
+> to keep it possible, external contributions now require the
+> [CLA](../../CLA.md), replacing the "no CLA" choice recorded below.
 > The rest of this document records the original 0.1.0 decision.
 
 **Date:** 2026-08-31 · **Decision: Apache-2.0** for the monorepo.

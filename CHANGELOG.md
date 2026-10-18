@@ -22,6 +22,11 @@ breaking change; each one is listed here explicitly.
   generated and lock files are left untouched. The console, landing and `/docs`
   footers credit the author, and the console and SDK manifests declare `author`.
 
+- **Contributor License Agreement** (`CLA.md`, adapted from the Apache ICLA
+  v2.2). Contributors keep their copyright and grant the maintainer a licence
+  that includes the right to relicense. Contributors accept it with a checkbox in
+  the new pull request template.
+
 ### Changed
 
 - **Licence: Apache-2.0 → FSL-1.1-ALv2** (Functional Source License 1.1 with
