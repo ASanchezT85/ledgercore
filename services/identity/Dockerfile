@@ -1,8 +1,11 @@
 # syntax=docker/dockerfile:1
+# Copyright 2025-2026 Alexander J. Sánchez T.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+
 # Build context MUST be the repository root:
 #   docker build -f services/identity/Dockerfile .
 
-FROM golang:1.26-alpine AS build
+FROM golang:1.27-alpine AS build
 WORKDIR /src
 
 # libs/go is consumed via a replace directive, so it must be in the context.

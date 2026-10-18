@@ -1,3 +1,6 @@
+-- Copyright 2025-2026 Alexander J. Sánchez T.
+-- SPDX-License-Identifier: FSL-1.1-ALv2
+
 -- +goose Up
 -- Secret rotation with a grace period: after a rotation the previous secret
 -- stays valid for verification until previous_secret_expires_at (24h). While

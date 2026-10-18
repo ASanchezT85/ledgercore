@@ -13,6 +13,26 @@ breaking change; each one is listed here explicitly.
   `age`, 7 days on the server and 30 days in a write-only Backblaze B2 bucket.
   Scripts in `infra/backup/`, runbook and restore drill in `docs/backups.md`.
 
+### Added
+
+- **Authorship and licensing notices.** `NOTICE` now credits the author
+  (Alexander J. Sánchez T.) with a link, and every first-party source file
+  (Go, TypeScript, SQL, shell, Dockerfiles, PHP) carries a copyright line and an
+  `SPDX-License-Identifier` (`FSL-1.1-ALv2`; `MIT` under `sdks/`). Vendored,
+  generated and lock files are left untouched. The console, landing and `/docs`
+  footers credit the author, and the console and SDK manifests declare `author`.
+
+### Changed
+
+- **Licence: Apache-2.0 → FSL-1.1-ALv2** (Functional Source License 1.1 with
+  Apache 2.0 as the future license) for every release after 0.1.0. Use,
+  modification and redistribution stay allowed for any purpose except a
+  competing commercial product or service, and each version converts to
+  Apache-2.0 on the second anniversary of its release. **0.1.0 and earlier
+  remain Apache-2.0.** The SDKs under `sdks/` remain MIT. `LICENSE` is the
+  verbatim text from fsl.software; `NOTICE`, the source headers, the README and
+  the console manifest follow it.
+
 ### Security
 
 - **Console: patched React2Shell** (CVE-2025-55182 / CVE-2025-66478, unauthenticated

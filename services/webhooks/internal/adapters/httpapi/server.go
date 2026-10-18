@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Package httpapi exposes the webhooks management REST API plus the health
 // endpoints, following the platform conventions: stdlib ServeMux with method
 // patterns, ident.RequireAuth on /v1, and the shared error contract.

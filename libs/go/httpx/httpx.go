@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Package httpx contains the HTTP building blocks shared by every service:
 // middlewares (request id, panic recovery, structured logging, dev CORS),
 // JSON helpers with the platform error contract, and keyset pagination

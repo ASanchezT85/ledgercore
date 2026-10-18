@@ -3,6 +3,13 @@
     "description": "Official PHP SDK for the LedgerCore API (double-entry ledger as a service).",
     "type": "library",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alexander J. Sánchez T.",
+            "homepage": "https://github.com/ASanchezT85",
+            "role": "Author"
+        }
+    ],
     "keywords": ["ledger", "double-entry", "accounting", "fintech", "ledgercore"],
     "require": {
         "php": ">=8.1",

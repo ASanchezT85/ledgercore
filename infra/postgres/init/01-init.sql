@@ -1,3 +1,6 @@
+-- Copyright 2025-2026 Alexander J. Sánchez T.
+-- SPDX-License-Identifier: FSL-1.1-ALv2
+
 -- LedgerCore dev bootstrap — PostgreSQL role model (LC-014 / LC-002).
 --
 -- Runs exactly once, on the first initialization of the Postgres data

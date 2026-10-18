@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Command webhooks runs the LedgerCore webhooks service: the signed webhook
 // dispatcher that fans platform events out to customer endpoints.
 package main

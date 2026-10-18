@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 package httpapi
 
 // R-006 / R-007 authorization + audience tests for the webhooks HTTP surface.
