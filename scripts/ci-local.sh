@@ -36,7 +36,7 @@ fail=0
 cleanup() { docker rm -f "$PG_CT" "$RS_CT" >/dev/null 2>&1; rm -rf "$WORK"; }
 trap cleanup EXIT
 
-say() { printf '\n=== %s ===\n' "$*" | tee -a "$LOG"; }
+say() { printf '\n=== %s [+%ss] ===\n' "$*" "$((SECONDS - START))" | tee -a "$LOG"; }
 run() { echo "\$ $*" | tee -a "$LOG"; "$@" 2>&1 | tee -a "$LOG"; return "${PIPESTATUS[0]}"; }
 
 # Role passwords read by 01-init.sql via psql \getenv (R-003). Dev defaults, the
@@ -72,6 +72,14 @@ cd "$WORK"
 PG_ADMIN="${LEDGERCORE_CI_PG_ADMIN_URL:-}"
 if ! docker info >/dev/null 2>&1; then
   echo "::error::Docker is not running — start Docker Desktop" | tee -a "$LOG"; exit 1
+fi
+# A make from a different msys2 runtime (e.g. devkitPro's) hands its children a
+# stripped environment (no USERPROFILE/LOCALAPPDATA/TEMP): Go and docker compose
+# then fail with misleading errors. Say so instead.
+if [ -z "$(go env GOMODCACHE 2>/dev/null)" ] || [ "$(go env GOCACHE 2>/dev/null)" = off ] || [ -z "$(go env GOCACHE 2>/dev/null)" ]; then
+  echo "::error::stripped environment (Go has no module/build cache). Run 'bash scripts/ci-local.sh'" | tee -a "$LOG"
+  echo "from Git Bash, or use a make built for Git Bash (e.g. winget install ezwinports.make)." | tee -a "$LOG"
+  exit 1
 fi
 [ -n "$PG_ADMIN" ] || start_pg "$PG_CT" -p "127.0.0.1:$PG_PORT:5432" || fail=1
 start_pg "$RS_CT" || fail=1
