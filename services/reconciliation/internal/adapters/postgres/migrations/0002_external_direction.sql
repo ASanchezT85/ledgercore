@@ -1,5 +1,5 @@
 -- Copyright 2025-2026 Alexander J. Sánchez T.
--- SPDX-License-Identifier: Apache-2.0
+-- SPDX-License-Identifier: FSL-1.1-ALv2
 
 -- +goose Up
 -- LC-011: the matcher can now take posting direction into account. Statements

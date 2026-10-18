@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copyright 2025-2026 Alexander J. Sánchez T.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: FSL-1.1-ALv2
 
 # Golden scenarios — every claim the README makes, executed against a running
 # LedgerCore, asserted, and reported.

@@ -1,5 +1,5 @@
 // Copyright 2025-2026 Alexander J. Sánchez T.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: FSL-1.1-ALv2
 
 // Package domain holds the identity service's pure business types and rules:
 // tenants, API keys and JWT signing keys. It has no knowledge of HTTP,
