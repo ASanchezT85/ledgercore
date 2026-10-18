@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copyright 2025-2026 Alexander J. Sánchez T.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: FSL-1.1-ALv2
 
 # pre-push: run the full local CI (scripts/ci-local.sh) on every commit being
 # pushed. A red gate aborts the push. Install: `make hooks`.

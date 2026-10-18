@@ -116,4 +116,5 @@ process for it.
 ## License
 
 By contributing you agree that your contribution is licensed under
-[Apache-2.0](LICENSE), the same terms as the project.
+[FSL-1.1-ALv2](LICENSE), the same terms as the project (contributions to
+`sdks/` are licensed under MIT, like the SDKs).

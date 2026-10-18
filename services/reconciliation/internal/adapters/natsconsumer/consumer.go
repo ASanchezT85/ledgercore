@@ -1,5 +1,5 @@
 // Copyright 2025-2026 Alexander J. Sánchez T.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: FSL-1.1-ALv2
 
 // Package natsconsumer feeds the local ledger mirror from
 // ledger.transaction.posted events (event-carried state transfer). The

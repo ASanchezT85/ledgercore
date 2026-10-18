@@ -1,8 +1,8 @@
 # LedgerCore
 
-![LedgerCore — open-source double-entry ledger](docs/banner.svg)
+![LedgerCore — source-available double-entry ledger](docs/banner.svg)
 
-**Open-source double-entry ledger service for building auditable financial systems.**
+**Source-available ([Fair Source](https://fair.io)) double-entry ledger service for building auditable financial systems.**
 
 Post balanced transactions, place holds on funds, reverse mistakes without
 rewriting history, and derive every balance from the postings that produced it.
@@ -12,7 +12,7 @@ The accounting invariants are enforced by PostgreSQL, not by application code.
 [![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17-10b981?logo=postgresql&logoColor=white)](https://www.postgresql.org)
 [![NATS JetStream](https://img.shields.io/badge/NATS-JetStream-10b981?logo=natsdotio&logoColor=white)](https://nats.io)
 [![OpenAPI 3.1](https://img.shields.io/badge/OpenAPI-3.1-10b981)](contracts/openapi)
-[![license](https://img.shields.io/badge/license-Apache--2.0-1e6b3a)](LICENSE)
+[![license](https://img.shields.io/badge/license-FSL--1.1--ALv2-1e6b3a)](LICENSE)
 [![status](https://img.shields.io/badge/status-early--stage%20%C2%B7%20pre--1.0-8a5a00)](#limitations)
 
 > **Status: early-stage, pre-1.0, reference implementation.**
@@ -332,5 +332,15 @@ run here** — see [Testing](#testing).
 
 ## License
 
-[Apache-2.0](LICENSE) — see
+[FSL-1.1-ALv2](LICENSE) (Functional Source License, Version 1.1, with Apache 2.0
+as the future license). You may use, modify and redistribute LedgerCore for any
+purpose except offering a commercial product or service that competes with it.
+**Each version becomes Apache-2.0 on the second anniversary of its release.**
+
+- **v0.1.0 and earlier stay Apache-2.0**, permanently: that licence was granted
+  when they were released and cannot be withdrawn. Releases after v0.1.0 are
+  FSL-1.1-ALv2.
+- The SDKs under [`sdks/`](sdks) remain MIT.
+
+Rationale in
 [`docs/oss-transition/LICENSE_DECISION.md`](docs/oss-transition/LICENSE_DECISION.md).
