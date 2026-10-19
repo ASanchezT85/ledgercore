@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://contracts.ledgercore.dev/events/ledger.account.updated.schema.json",
   "title": "LedgerAccountUpdated",
-  "description": "Payload of ledger.account.updated: an account's status or overdraft policy changed (PATCH /v1/accounts/{id}). Carries the new and the previous values; a request that changes nothing emits no event.",
+  "description": "Payload of ledger.account.updated: an account's status, overdraft policy or fund class changed (PATCH /v1/accounts/{id}). Carries the new and the previous values; a request that changes nothing emits no event.",
   "type": "object",
   "required": ["account_id", "ledger_id", "status", "allow_negative", "previous_status", "previous_allow_negative", "updated_at"],
   "properties": {
@@ -23,6 +23,12 @@
       "description": "Status before the change. Never closed: a closed account cannot change."
     },
     "previous_allow_negative": { "type": "boolean" },
+    "fund_class": {
+      "type": "string",
+      "enum": ["customer", "own"],
+      "description": "Fund class after the change. Present on every event emitted since the field exists."
+    },
+    "previous_fund_class": { "type": "string", "enum": ["customer", "own"] },
     "updated_at": { "type": "string", "format": "date-time" }
   },
   "additionalProperties": false,
@@ -34,6 +40,8 @@
       "allow_negative": false,
       "previous_status": "active",
       "previous_allow_negative": false,
+      "fund_class": "customer",
+      "previous_fund_class": "customer",
       "updated_at": "2026-10-18T22:00:00Z"
     }
   ]

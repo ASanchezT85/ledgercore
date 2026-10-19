@@ -244,6 +244,24 @@ final class LedgerCoreTest extends TestCase
         self::assertSame(['status' => 'frozen'], $this->transport->calls[1]['body']);
     }
 
+    public function testLedgerMetadataPolicyAndCoverage(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(200, ['id' => 'l1', 'metadata_policy' => ['transaction_keys' => ['order_id'], 'account_keys' => null]]);
+        $this->transport->queue(200, ['ledger_id' => 'l1', 'covered' => true, 'data' => []]);
+
+        $lc = $this->client();
+        $ledger = $lc->ledgers->setMetadataPolicy('l1', ['transaction_keys' => ['order_id']]);
+        $coverage = $lc->ledgers->coverage('l1');
+
+        self::assertSame(['order_id'], $ledger['metadata_policy']['transaction_keys']);
+        self::assertSame('PUT', $this->transport->calls[1]['method']);
+        self::assertSame(self::BASE . '/v1/ledgers/l1/metadata-policy', $this->transport->calls[1]['url']);
+        self::assertSame(['transaction_keys' => ['order_id']], $this->transport->calls[1]['body']);
+        self::assertTrue($coverage['covered']);
+        self::assertSame(self::BASE . '/v1/ledgers/l1/coverage', $this->transport->calls[2]['url']);
+    }
+
     public function testBuildsQueryStringsFromParams(): void
     {
         $this->transport->queueToken();

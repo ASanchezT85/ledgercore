@@ -258,6 +258,26 @@ describe("accounts", () => {
   });
 });
 
+describe("ledgers", () => {
+  it("setMetadataPolicy PUTs the policy and coverage GETs the report", async () => {
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(200, { id: "l1", metadata_policy: { transaction_keys: ["order_id"], account_keys: null } }),
+      () => json(200, { ledger_id: "l1", covered: false, data: [{ asset: "USD", shortfall: "4700", covered: false }] }),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const ledger = await lc.ledgers.setMetadataPolicy("l1", { transaction_keys: ["order_id"] });
+    expect(ledger.metadata_policy?.transaction_keys).toEqual(["order_id"]);
+    expect(calls[1]!.method).toBe("PUT");
+    expect(calls[1]!.url).toBe("http://api.test/v1/ledgers/l1/metadata-policy");
+    expect(calls[1]!.body).toEqual({ transaction_keys: ["order_id"] });
+    const coverage = await lc.ledgers.coverage("l1");
+    expect(coverage.covered).toBe(false);
+    expect(coverage.data[0]!.shortfall).toBe("4700");
+    expect(calls[2]!.url).toBe("http://api.test/v1/ledgers/l1/coverage");
+  });
+});
+
 describe("webhooks", () => {
   it("rotateSecret returns previous_secret_expires_at typed", async () => {
     const { fetchMock } = makeFetch([

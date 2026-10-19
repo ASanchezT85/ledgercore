@@ -111,7 +111,7 @@ type HoldReleasedEvent struct {
 }
 
 // AccountUpdatedEvent is the payload of ledger.account.updated: an account's
-// status or overdraft policy changed. It carries the full new state and the
+// status, overdraft policy or fund class changed. It carries the full new state and the
 // previous one, so a consumer needs no prior event to tell what changed.
 type AccountUpdatedEvent struct {
 	AccountID             uuid.UUID `json:"account_id"`
@@ -120,6 +120,8 @@ type AccountUpdatedEvent struct {
 	AllowNegative         bool      `json:"allow_negative"`
 	PreviousStatus        string    `json:"previous_status"`
 	PreviousAllowNegative bool      `json:"previous_allow_negative"`
+	FundClass             string    `json:"fund_class"`
+	PreviousFundClass     string    `json:"previous_fund_class"`
 	UpdatedAt             time.Time `json:"updated_at"`
 }
 
@@ -133,6 +135,8 @@ func NewAccountUpdatedEvent(before, after domain.Account, updatedAt time.Time) A
 		AllowNegative:         after.AllowNegative,
 		PreviousStatus:        before.Status,
 		PreviousAllowNegative: before.AllowNegative,
+		FundClass:             string(after.FundClass),
+		PreviousFundClass:     string(before.FundClass),
 		UpdatedAt:             updatedAt,
 	}
 }

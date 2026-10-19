@@ -9,6 +9,20 @@ breaking change; each one is listed here explicitly.
 
 ### Security
 
+- **Metadata rules and a per-ledger allowlist** (ledger-core). Metadata of
+  ledgers, accounts, transactions and holds must be a flat object of scalars
+  (numbers and booleans are stored as their JSON text), within 50 keys, 64-byte
+  keys and 500-byte values, and free of obvious PII in keys and values: emails,
+  card numbers (Luhn), phone numbers (`+` and 8-15 digits) and IBANs (mod 97).
+  `PUT /v1/ledgers/{id}/metadata-policy` sets which keys a ledger accepts on
+  transactions/holds and on accounts; ledgers without one (every existing
+  ledger) accept any key. Rejections are 422 with the stable codes
+  `metadata_not_scalar`, `metadata_too_large`, `metadata_pii_detected` and
+  `metadata_key_not_allowed`, and never echo the rejected value. Policy changes
+  are audited (`ledger.metadata_policy.update`) in the same transaction. Docs in
+  `docs/metadata-y-cobertura.md`. **Breaking** for clients that sent `null` or
+  nested metadata values: a nested value was a 400 and `null` was stored as
+  `""`; both are now 422 `metadata_not_scalar`.
 - **Audit log of privileged actions.** Every service keeps an append-only
   `audit_log` in its schema (actor, tenant, action, resource, minimal
   before/after without secrets or PII, request id, time), written in the same
@@ -55,6 +69,15 @@ breaking change; each one is listed here explicitly.
   `0016_accounting_periods` (no backfill, no post-deploy command); invariant
   I-10d. `period_closed` added to the SDK error catalogs.
 
+- **Fund class and customer-funds coverage** (ledger-core). Accounts carry
+  `fund_class` (`customer` | `own`; default `customer` for liabilities and
+  `own` otherwise, existing accounts included), settable on create and with
+  `PATCH /v1/accounts/{id}` (audited, and carried by `ledger.account.updated`).
+  `GET /v1/ledgers/{id}/coverage` compares, per asset, the posted balance of the
+  customer-class asset accounts with that of the customer-class liabilities and
+  reports `covered` and the `shortfall`. Migration ledger-core `0017`. SDKs:
+  `ledgers.setMetadataPolicy` / `ledgers.coverage` (TS),
+  `ledgers->setMetadataPolicy` / `ledgers->coverage` (PHP), new error codes.
 - **Journal sequence and hash chain per ledger.** Every posted entry now has a
   gap-free `journal_number` per ledger plus `prev_hash` and `entry_hash`
   (SHA-256 over a documented canonical form v1 that covers ids, ledger,

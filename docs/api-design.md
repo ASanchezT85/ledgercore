@@ -86,6 +86,10 @@ the verification transcript:
 | `parent_account_has_activity` | 422 | New account would sit under an account that already has postings or active holds |
 | `period_closed` | 422 | Transaction dated in a closed accounting period (`hard_closed`, or `soft_closed` without `adjusts_period_id` naming it) |
 | `conflict` | 409 | Already reversed, already captured, already released, or a period transition backwards |
+| `metadata_not_scalar` | 422 | A metadata value is an object, an array or null |
+| `metadata_too_large` | 422 | Over 50 metadata keys, a key of 0 or over 64 bytes, or a value over 500 bytes |
+| `metadata_pii_detected` | 422 | A metadata key or value looks like an email, card number, phone or IBAN (never echoed) |
+| `metadata_key_not_allowed` | 422 | The key is outside the ledger's metadata allowlist |
 | `validation_failed` | 422 | Malformed input; the message names the field |
 | `not_found` | 404 | Absent, or belongs to another tenant — indistinguishable on purpose |
 

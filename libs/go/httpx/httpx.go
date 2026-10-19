@@ -166,6 +166,10 @@ const (
 	CodeAccountNotPostable    = "account_not_postable"        // 422: a parent (aggregate) account cannot be moved
 	CodeParentHasActivity     = "parent_account_has_activity" // 422: a child cannot go under an account with postings or holds
 	CodePeriodClosed          = "period_closed"               // 422: effective_at falls in a closed accounting period
+	CodeMetadataNotScalar     = "metadata_not_scalar"         // 422: a metadata value is an object, array or null
+	CodeMetadataTooLarge      = "metadata_too_large"          // 422: too many metadata keys, or a key/value too long
+	CodeMetadataPII           = "metadata_pii_detected"       // 422: a metadata key or value looks like personal data
+	CodeMetadataKeyNotAllowed = "metadata_key_not_allowed"    // 422: a metadata key is outside the ledger's allowlist
 	CodeRateLimited           = "rate_limited"                // 429: caller exceeded a rate/usage limit
 	CodeServiceUnavailable    = "service_unavailable"         // 503: dependency (e.g. database) unavailable
 	CodeInternal              = "internal"                    // 500: unexpected error, details only in logs

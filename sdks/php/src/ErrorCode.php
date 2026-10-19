@@ -26,6 +26,10 @@ final class ErrorCode
     public const ACCOUNT_NOT_POSTABLE = 'account_not_postable';
     public const PARENT_ACCOUNT_HAS_ACTIVITY = 'parent_account_has_activity';
     public const PERIOD_CLOSED = 'period_closed';
+    public const METADATA_NOT_SCALAR = 'metadata_not_scalar';
+    public const METADATA_TOO_LARGE = 'metadata_too_large';
+    public const METADATA_PII_DETECTED = 'metadata_pii_detected';
+    public const METADATA_KEY_NOT_ALLOWED = 'metadata_key_not_allowed';
     public const RATE_LIMITED = 'rate_limited';
     public const SERVICE_UNAVAILABLE = 'service_unavailable';
     public const INTERNAL = 'internal';
@@ -45,6 +49,10 @@ final class ErrorCode
         self::ACCOUNT_NOT_POSTABLE,
         self::PARENT_ACCOUNT_HAS_ACTIVITY,
         self::PERIOD_CLOSED,
+        self::METADATA_NOT_SCALAR,
+        self::METADATA_TOO_LARGE,
+        self::METADATA_PII_DETECTED,
+        self::METADATA_KEY_NOT_ALLOWED,
         self::RATE_LIMITED,
         self::SERVICE_UNAVAILABLE,
         self::INTERNAL,

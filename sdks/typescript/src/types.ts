@@ -13,7 +13,14 @@ export type TransactionStatus = "draft" | "posted" | "reversed";
 export type AccountType = "asset" | "liability" | "equity" | "revenue" | "expense";
 export type AccountStatus = "active" | "frozen" | "closed";
 export type HoldStatus = "active" | "captured" | "released" | "expired";
+export type FundClass = "customer" | "own";
+/** Metadata as returned: every value is a string. */
 export type Metadata = Record<string, string>;
+/**
+ * Metadata as sent: flat scalars. Numbers and booleans are stored as their
+ * JSON text ("10.50", "true"); objects, arrays and null are rejected.
+ */
+export type MetadataInput = Record<string, string | number | boolean>;
 
 export interface MoneyValue {
   asset: string;
@@ -39,13 +46,40 @@ export interface Ledger {
   description?: string;
   environment: Environment;
   metadata: Metadata;
+  metadata_policy?: MetadataPolicy;
   created_at: string;
 }
 
 export interface LedgerCreateParams {
   name: string;
   description?: string;
-  metadata?: Metadata;
+  metadata?: MetadataInput;
+}
+
+/**
+ * The ledger's metadata allowlists. null: no allowlist (any key); an empty
+ * list accepts no key.
+ */
+export interface MetadataPolicy {
+  transaction_keys?: string[] | null;
+  account_keys?: string[] | null;
+}
+
+/** One asset of `GET /v1/ledgers/{id}/coverage`; amounts in minor units. */
+export interface CoverageRow {
+  asset: string;
+  exponent: number;
+  customer_assets: string;
+  customer_liabilities: string;
+  covered: boolean;
+  shortfall: string;
+}
+
+export interface Coverage {
+  ledger_id: string;
+  /** True when every asset is covered. */
+  covered: boolean;
+  data: CoverageRow[];
 }
 
 // ---- Accounts -------------------------------------------------------------
@@ -58,6 +92,7 @@ export interface Account {
   normal_balance: Direction;
   status: AccountStatus;
   allow_negative: boolean;
+  fund_class: FundClass;
   /** False for a parent account (others live under its name): it rejects postings and holds. */
   postable: boolean;
   metadata?: Metadata;
@@ -71,7 +106,9 @@ export interface AccountCreateParams {
   normal_balance: Direction;
   /** Overdraft policy. Defaults to false for liabilities, true otherwise. */
   allow_negative?: boolean;
-  metadata?: Metadata;
+  /** Defaults to customer for liabilities, own otherwise. */
+  fund_class?: FundClass;
+  metadata?: MetadataInput;
 }
 
 /**
@@ -81,6 +118,7 @@ export interface AccountCreateParams {
 export interface AccountUpdateParams {
   status?: AccountStatus;
   allow_negative?: boolean;
+  fund_class?: FundClass;
 }
 
 export interface Balance {
@@ -129,7 +167,7 @@ export interface TransactionCreateParams {
   status?: "draft" | "posted";
   postings: Array<{ account_id: string; direction: Direction; amount: MoneyValue }>;
   effective_at?: string;
-  metadata?: Metadata;
+  metadata?: MetadataInput;
 }
 
 // ---- Reports --------------------------------------------------------------

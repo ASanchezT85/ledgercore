@@ -57,6 +57,9 @@ func (s *Service) CreateLedger(ctx context.Context, tenantID uuid.UUID, in Creat
 	if in.Name == "" || len(in.Name) > 255 {
 		return domain.Ledger{}, fmt.Errorf("%w: name must be 1-255 characters", ErrValidation)
 	}
+	if err := domain.ValidateMetadata(in.Metadata); err != nil {
+		return domain.Ledger{}, err
+	}
 	id, err := newID()
 	if err != nil {
 		return domain.Ledger{}, err
@@ -81,6 +84,25 @@ func (s *Service) GetLedger(ctx context.Context, tenantID, id uuid.UUID) (domain
 	return s.store.GetLedger(ctx, tenantID, id)
 }
 
+// SetMetadataPolicy replaces a ledger's metadata allowlists. A nil list
+// removes that allowlist (any key accepted again); an empty one accepts no
+// key. The change is audited in the same database transaction; setting the
+// policy the ledger already has is a no-op. It only governs metadata written
+// from then on: what is already stored is never re-judged.
+func (s *Service) SetMetadataPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, p domain.MetadataPolicy) (domain.Ledger, error) {
+	p, err := p.Normalize()
+	if err != nil {
+		return domain.Ledger{}, err
+	}
+	return s.store.SetMetadataPolicy(ctx, tenantID, ledgerID, p)
+}
+
+// Coverage reports, per asset of a ledger, whether the customer-class asset
+// accounts cover the customer-class liabilities (see domain.CoverageRow).
+func (s *Service) Coverage(ctx context.Context, tenantID, ledgerID uuid.UUID) ([]domain.CoverageRow, error) {
+	return s.store.Coverage(ctx, tenantID, ledgerID)
+}
+
 // ListLedgers pages through the tenant's ledgers, newest first.
 func (s *Service) ListLedgers(ctx context.Context, tenantID uuid.UUID, page Page) ([]domain.Ledger, error) {
 	return s.store.ListLedgers(ctx, tenantID, page)
@@ -94,7 +116,8 @@ type CreateAccountInput struct {
 	Name          string
 	Type          domain.AccountType
 	NormalBalance domain.NormalBalance
-	AllowNegative *bool // nil: domain.DefaultAllowNegative(Type)
+	AllowNegative *bool             // nil: domain.DefaultAllowNegative(Type)
+	FundClass     *domain.FundClass // nil: domain.DefaultFundClass(Type)
 	Metadata      map[string]string
 }
 
@@ -116,6 +139,12 @@ func (s *Service) CreateAccount(ctx context.Context, tenantID uuid.UUID, in Crea
 	if in.LedgerID == uuid.Nil {
 		return domain.Account{}, fmt.Errorf("%w: ledger_id is required", ErrValidation)
 	}
+	if in.FundClass != nil && !in.FundClass.Valid() {
+		return domain.Account{}, fmt.Errorf("%w: fund_class must be customer or own", ErrValidation)
+	}
+	if err := domain.ValidateMetadata(in.Metadata); err != nil {
+		return domain.Account{}, err
+	}
 	id, err := newID()
 	if err != nil {
 		return domain.Account{}, err
@@ -123,6 +152,10 @@ func (s *Service) CreateAccount(ctx context.Context, tenantID uuid.UUID, in Crea
 	allowNegative := domain.DefaultAllowNegative(in.Type)
 	if in.AllowNegative != nil {
 		allowNegative = *in.AllowNegative
+	}
+	fundClass := domain.DefaultFundClass(in.Type)
+	if in.FundClass != nil {
+		fundClass = *in.FundClass
 	}
 	a := domain.Account{
 		ID:            id,
@@ -134,6 +167,7 @@ func (s *Service) CreateAccount(ctx context.Context, tenantID uuid.UUID, in Crea
 		NormalBalance: in.NormalBalance,
 		Status:        domain.AccountActive,
 		AllowNegative: allowNegative,
+		FundClass:     fundClass,
 		Metadata:      in.Metadata,
 		CreatedAt:     s.now(),
 	}
@@ -155,9 +189,11 @@ func (s *Service) ListAccounts(ctx context.Context, tenantID uuid.UUID, filter A
 type UpdateAccountInput struct {
 	Status        *string // active | frozen | closed
 	AllowNegative *bool
+	FundClass     *domain.FundClass // customer | own
 }
 
-// UpdateAccount changes an account's status and/or overdraft policy. Freezing
+// UpdateAccount changes an account's status, overdraft policy and/or fund
+// class. Freezing
 // waits for the postings already in flight on the account and blocks new ones
 // until it commits; closing is final and requires an empty account (see
 // domain.Account.Apply). The change emits ledger.account.updated.
@@ -165,15 +201,19 @@ type UpdateAccountInput struct {
 // Naturally idempotent: the request states the target values, so a retry
 // finds them already applied and is a no-op that emits nothing.
 func (s *Service) UpdateAccount(ctx context.Context, tenantID, id uuid.UUID, in UpdateAccountInput) (domain.Account, error) {
-	if in.Status == nil && in.AllowNegative == nil {
-		return domain.Account{}, fmt.Errorf("%w: at least one of status, allow_negative is required", ErrValidation)
+	if in.Status == nil && in.AllowNegative == nil && in.FundClass == nil {
+		return domain.Account{}, fmt.Errorf("%w: at least one of status, allow_negative, fund_class is required", ErrValidation)
 	}
 	if in.Status != nil && !domain.ValidAccountStatus(*in.Status) {
 		return domain.Account{}, fmt.Errorf("%w: status must be one of active|frozen|closed", ErrValidation)
 	}
+	if in.FundClass != nil && !in.FundClass.Valid() {
+		return domain.Account{}, fmt.Errorf("%w: fund_class must be customer or own", ErrValidation)
+	}
 	return s.store.UpdateAccount(ctx, tenantID, id, domain.AccountUpdate{
 		Status:        in.Status,
 		AllowNegative: in.AllowNegative,
+		FundClass:     in.FundClass,
 	}, s.now())
 }
 
@@ -241,6 +281,11 @@ func (s *Service) CreateTransaction(ctx context.Context, tenantID uuid.UUID, in 
 	}
 	if len(in.Postings) > 1000 {
 		return domain.Transaction{}, false, fmt.Errorf("%w: at most 1000 postings per transaction", ErrValidation)
+	}
+	// Shape and PII here; the ledger's allowlist is checked by the store
+	// before the row — and so the hash chain's canonical form — is written.
+	if err := domain.ValidateMetadata(in.Metadata); err != nil {
+		return domain.Transaction{}, false, err
 	}
 
 	now := s.now()
@@ -422,6 +467,9 @@ func (s *Service) CreateHold(ctx context.Context, tenantID uuid.UUID, in CreateH
 	}
 	if in.Amount.Units <= 0 {
 		return domain.Hold{}, false, fmt.Errorf("%w: amount must be greater than zero", ErrValidation)
+	}
+	if err := domain.ValidateMetadata(in.Metadata); err != nil {
+		return domain.Hold{}, false, err
 	}
 	now := s.now()
 	expiresAt := now.Add(DefaultHoldTTL)
