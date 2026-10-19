@@ -14,10 +14,10 @@ import {
 import { LanguageProvider, useLang } from "@/components/language";
 import { PublicFooter, PublicHeader } from "@/components/public-header";
 
-const CURL_SNIPPET = `curl -X POST http://localhost:8081/v1/transactions \
-  -H "X-Tenant-Id: 11111111-1111-1111-1111-111111111111" \
-  -H "Idempotency-Key: dep-0001" \
-  -H "Content-Type: application/json" \
+const CURL_SNIPPET = `curl -X POST http://localhost:8081/v1/transactions \\
+  -H "X-Tenant-Id: 11111111-1111-1111-1111-111111111111" \\
+  -H "Idempotency-Key: dep-0001" \\
+  -H "Content-Type: application/json" \\
   -d '{
     "ledger_id": "'$LEDGER'",
     "description": "Customer USD deposit",
