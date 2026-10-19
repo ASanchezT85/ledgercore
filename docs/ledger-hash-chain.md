@@ -1,0 +1,203 @@
+# Journal hash chain and daily anchoring
+
+Every posted entry of a ledger is numbered and chained, so that changing,
+removing or reordering history after the fact is detectable — by the operator
+from inside the database, and by anyone holding an anchor from outside it.
+
+This page is the reference for the chain format and the runbook for verifying
+and anchoring it. Migration: `0014_journal_hash_chain.sql`. Invariant: I-2a in
+[`invariants.md`](invariants.md).
+
+## What each entry carries
+
+| Column           | Meaning                                                                 |
+|------------------|-------------------------------------------------------------------------|
+| `journal_number` | Gap-free position in the ledger: 1, 2, 3, … in posting order.           |
+| `prev_hash`      | `entry_hash` of `journal_number - 1`; **32 zero bytes** for entry 1.    |
+| `entry_hash`     | SHA-256 of the entry's canonical form (below), which includes `prev_hash`. |
+
+A *ledger entry* is a transaction with status `posted` or `reversed`. Drafts are
+not entries: their three columns stay `NULL` and are assigned when the draft is
+posted. A reversal is a new entry with its own link; the original keeps its
+link (its status change is not hashed).
+
+The link is assigned at `COMMIT` by the deferred constraint trigger
+`transactions_chain`, for every posted transaction without one — whatever wrote
+it. A per-ledger advisory lock, taken last, makes the numbering strict; other
+ledgers do not share or wait on it. Once set, the guard on `transactions`
+refuses any change to the three columns. `UNIQUE (ledger_id, journal_number)`
+backs the numbering.
+
+## Canonical form, version 1
+
+UTF-8 text, one line per field, **every line ending in `\n`** (no `\r`):
+
+```text
+ledgercore.entry.v1
+id=<transaction uuid>
+ledger=<ledger uuid>
+journal_number=<decimal, no padding>
+prev_hash=<64 lowercase hex chars>
+effective_at=<UTC, YYYY-MM-DDTHH:MM:SS.ffffffZ, always 6 fractional digits>
+reverses=<uuid of the reversed transaction, or nothing>
+reference=<lowercase hex of the reference's UTF-8 bytes>
+description=<lowercase hex of the description's UTF-8 bytes>
+posting=<account uuid>|<asset>|<DEBIT or CREDIT>|<amount in minor units>
+meta=<hex of the key's UTF-8 bytes>|<hex of the value's UTF-8 bytes>
+```
+
+- One `posting=` line per posting and one `meta=` line per metadata key; each
+  group is sorted in **byte order** of the whole line. No line for an empty
+  group.
+- UUIDs are lowercase with dashes. Amounts are positive integers in minor units.
+- Free text (reference, description, metadata) is hex-encoded, so there are no
+  escaping rules to agree on.
+- `entry_hash = SHA-256(canonical form)`.
+
+Example (entry 1 of a ledger, no reference, one metadata key):
+
+```text
+ledgercore.entry.v1
+id=0192f1c4-5b7a-7cc1-9a1e-2b3c4d5e6f70
+ledger=0192f1c4-0000-7000-8000-000000000001
+journal_number=1
+prev_hash=0000000000000000000000000000000000000000000000000000000000000000
+effective_at=2026-10-19T12:34:56.789012Z
+reverses=
+reference=
+description=7061796f7574
+posting=0192f1c4-1111-7000-8000-000000000001|USD|DEBIT|10000
+posting=0192f1c4-2222-7000-8000-000000000002|USD|CREDIT|10000
+meta=6f72646572|412d31
+```
+
+The database function `ledger.entry_canonical(id, journal_number, prev_hash)`
+produces exactly this text; `TestEntryCanonicalMatchesDocumentedFormat` rebuilds
+it in Go from this page and checks both the text and the stored hash. A format
+change means a new version line (`ledgercore.entry.v2`), never an edit of v1.
+
+What the chain covers: the fields above. What it does not: lifecycle columns
+(`status`, `posted_at`, `reversed_by_id`), the idempotency key, and the derived
+`account_balances` (checked by `rebuild-balances`, invariant I-6).
+
+## Verifying a ledger
+
+```bash
+docker compose exec ledger-core /ledger-core verify-chain -tenant <uuid> -ledger <uuid>
+```
+
+Read-only and lock-free. It recomputes every link (`ledger.verify_ledger_chain`)
+and prints one JSON line per problem, in chain order, then a summary:
+
+```json
+{"breaks":0,"first_break":null,"head":{"entry_hash":"3559…5c4e","journal_number":41,"posted_at":"2026-10-19T11:50:51.951355Z"},"ledger_id":"3542…70bc"}
+```
+
+Exit status is `0` when the chain is intact and `1` when it is not, so it can
+gate a scheduled job. Problems:
+
+| `problem`     | Meaning                                                                    |
+|---------------|----------------------------------------------------------------------------|
+| `entry_hash`  | The entry's contents no longer hash to its stored `entry_hash`: it was edited. |
+| `prev_hash`   | The entry does not link to the previous one: something before it was re-hashed, removed or inserted. |
+| `journal_gap` | `journal_number` is not the entry's position: an entry is missing or numbers were rewritten. |
+| `unchained`   | A posted entry without a link (only possible by writing around the trigger). |
+
+`first_break` is where to start looking; later breaks are often consequences of
+the first.
+
+**The limit of an in-database check.** Someone able to bypass the guards can
+edit an entry *and* re-hash it and every entry after it. The chain is then
+consistent again and `verify-chain` alone passes. That is what anchors are for.
+
+## Anchoring (daily)
+
+An anchor is the head of each ledger — `journal_number` and `entry_hash` at a
+point in time — published somewhere the database's operators cannot rewrite.
+Any later rewrite of an entry at or before that number changes the hash stored
+at that number, and the anchor no longer matches.
+
+### 1. Take the anchor
+
+```bash
+docker compose exec -T ledger-core /ledger-core anchor-heads -tenant <uuid>[,<uuid>...] \
+  > anchor-$(date -u +%F).jsonl
+```
+
+One JSON line per ledger of the given tenants, in ledger-id order (format
+`ledgercore.anchor.v1`; field names and meaning never change under that name):
+
+```json
+{"format":"ledgercore.anchor.v1","tenant_id":"d2b5…e905","ledger_id":"3542…70bc","journal_number":41,"entry_hash":"3559…5c4e","head_posted_at":"2026-10-19T11:50:51.951355Z","anchored_at":"2026-10-19T11:52:32.075858Z"}
+```
+
+An empty ledger is anchored as `journal_number: 0` with the genesis hash (64
+zeros). The command runs with the service's own role, which only sees one
+tenant at a time, hence the explicit tenant list: anchor the tenants with live
+ledgers (sandbox tenants expire and are purged with their chains).
+
+### 2. Publish it outside the database
+
+Pick at least one; both is better:
+
+- **A signed commit** in a separate repository the database host cannot push
+  to, e.g.
+
+  ```bash
+  cp anchor-2026-10-19.jsonl anchors/ && cd anchors && git add . \
+    && git commit -S -m "anchor 2026-10-19" && git push
+  ```
+
+  The signature and the remote's history date the anchor and make it
+  tamper-evident in turn.
+- **A copy kept off the server** (object storage with retention lock, the
+  operator's machine, an email to an auditor). The anchor contains ids and
+  hashes only, no amounts or names.
+
+Nothing in the repository schedules this. On the demo host it is a daily job
+for whoever operates it (a cron entry running steps 1–2); it is deliberately
+not configured from here.
+
+### 3. Verify against an anchor
+
+```bash
+docker compose exec -T ledger-core /ledger-core verify-chain -tenant <uuid> -ledger <uuid> \
+  -anchor - < anchor-2026-10-19.jsonl
+```
+
+(`-anchor -` reads the anchor from stdin, since the image has no shell; a path
+the process can read works too.) Besides the chain check, the summary gains an `anchor` object: the
+anchored `journal_number` and `entry_hash`, the hash the database holds now at
+that number, and `ok`. `ok: false` — a different hash, or no entry at that
+number any more — means history at or before the anchor was rewritten, even if
+the chain itself is consistent. The command exits `1` in that case.
+
+Verify against the **oldest anchor you still trust** to cover the most history;
+any anchor proves everything up to its own `journal_number`.
+
+### Verifying without the service
+
+A third party with read access to the data can check an anchor without running
+LedgerCore code: rebuild each entry's canonical form from the rules above,
+chain the SHA-256 values from the genesis, and compare the hash at the anchored
+`journal_number`. To export what is needed:
+
+```sql
+SELECT journal_number, encode(prev_hash, 'hex'), encode(entry_hash, 'hex'),
+       ledger.entry_canonical(id, journal_number, prev_hash)
+FROM ledger.transactions
+WHERE ledger_id = '<uuid>' AND journal_number IS NOT NULL
+ORDER BY journal_number;
+```
+
+(run with `app.tenant_id` set to the ledger's tenant, as every read is under
+row-level security).
+
+## Deploying migration 0014
+
+The migration backfills the chain of every existing ledger in posting order
+(`posted_at`, then `created_at`, then `id`) inside the migration transaction,
+holding `ACCESS EXCLUSIVE` on `transactions` and `postings` meanwhile: postings
+stop for its duration, which grows linearly with the number of posted entries
+(seconds for thousands). No post-deploy command is needed; run `verify-chain`
+on a ledger afterwards as a smoke test and take the first anchor.

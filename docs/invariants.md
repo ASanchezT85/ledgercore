@@ -83,6 +83,37 @@ no running service can authenticate as.
 - `TestPurgeExpiredSandboxTenant` — the purge path works *and* is owned by
   `ledgercore_maint`.
 
+## I-2a · Posted history is tamper-evident
+
+Every posted entry of a ledger has a gap-free `journal_number` (1, 2, 3, … per
+ledger) and an `entry_hash`: SHA-256 over a documented canonical form of the
+entry that includes the previous entry's hash. Editing, removing, inserting or
+reordering an entry breaks the chain at that link; rewriting a whole suffix
+consistently is caught against a published anchor of an earlier head.
+
+**Enforced by:** DB. The deferred constraint trigger `transactions_chain`
+assigns the link at COMMIT under a per-ledger advisory lock, for every posted
+transaction whatever path wrote it; `UNIQUE (ledger_id, journal_number)`; CHECKs
+that drafts carry no link and links are complete; `transactions_guard()` refuses
+any change to a link once set. Verifier `ledger.verify_ledger_chain` (operator
+command `ledger-core verify-chain`, optionally against an anchor from
+`ledger-core anchor-heads`). Migration `0014_journal_hash_chain.sql`; format and
+runbook in [`ledger-hash-chain.md`](ledger-hash-chain.md).
+
+**Tests:**
+- `TestJournalSequenceIsGapFreeUnderConcurrentPostings` — 16 postings on
+  disjoint accounts, a draft being posted and a reversal race in one ledger;
+  the numbers are 1..n with every `prev_hash` linked, drafts stay unchained, and
+  the runtime role cannot renumber an entry.
+- `TestJournalSequencesAreIndependentPerLedger` — two ledgers of one tenant
+  each count from 1.
+- `TestEntryCanonicalMatchesDocumentedFormat` — the canonical form rebuilt in
+  Go from the documentation matches the database's, byte for byte, and its
+  SHA-256 is the stored hash.
+- `TestVerifyChainDetectsTampering` — an amount edited behind the guards breaks
+  its entry; re-hashing it moves the break to the next link; a consistently
+  rewritten suffix passes the chain check but no longer matches the anchor.
+
 ## I-3 · Money is exact
 
 Amounts are `int64` minor units plus an asset code. No float is used anywhere on

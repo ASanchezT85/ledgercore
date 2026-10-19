@@ -394,6 +394,29 @@ type BalanceDiscrepancy struct {
 	StoredHeld             int64
 }
 
+// ChainHead is the last link of a ledger's journal hash chain: what an anchor
+// publishes. An empty ledger has JournalNumber 0 and the genesis hash (32 zero
+// bytes) as EntryHash, so an anchor taken before the first posting still pins
+// the chain's start.
+type ChainHead struct {
+	TenantID      uuid.UUID
+	LedgerID      uuid.UUID
+	JournalNumber int64
+	EntryHash     []byte
+	PostedAt      *time.Time // nil for an empty ledger
+}
+
+// ChainBreak is one broken link found by recomputing a ledger's hash chain.
+// Problem is journal_gap, prev_hash, entry_hash or unchained (see migration
+// 0014); Stored/Expected are the hashes compared, when the problem is one.
+type ChainBreak struct {
+	JournalNumber *int64
+	TransactionID uuid.UUID
+	Problem       string
+	Stored        []byte
+	Expected      []byte
+}
+
 // ---- Asset registry ----------------------------------------------------------
 
 // DefaultAssetExponent is used for assets not present in the registry.
