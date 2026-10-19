@@ -68,6 +68,10 @@ breaking change; each one is listed here explicitly.
 - **Daily encrypted Postgres backups for the hosted demo**: `pg_dumpall` → `gzip` →
   `age`, 7 days on the server and 30 days in a write-only Backblaze B2 bucket.
   Scripts in `infra/backup/`, runbook and restore drill in `docs/backups.md`.
+- **One-line update of the hosted demo**: `scripts/update-demo.sh` pulls `main`,
+  rebuilds and restarts the sandbox stack and the gateway, checks `/readyz` of the
+  four services and posts one balanced transaction in a throwaway sandbox tenant.
+  Runbook in `docs/update-demo.md`.
 
 ### Added
 
