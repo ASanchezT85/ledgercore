@@ -43,6 +43,12 @@ type Store interface {
 	CreateLedger(ctx context.Context, l domain.Ledger) error
 	GetLedger(ctx context.Context, tenantID, id uuid.UUID) (domain.Ledger, error)
 	ListLedgers(ctx context.Context, tenantID uuid.UUID, page Page) ([]domain.Ledger, error)
+	// SetMetadataPolicy locks the ledger FOR UPDATE and, when the normalized
+	// policy differs from the stored one, writes it with an audit row in the
+	// same transaction. Movements and account creation read the policy under
+	// the ledger's FOR KEY SHARE lock, so each is judged by the policy
+	// committed before it.
+	SetMetadataPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, p domain.MetadataPolicy) (domain.Ledger, error)
 
 	// CreateAccount inserts an account and returns it with its derived fields
 	// (Postable) filled in.
@@ -98,4 +104,7 @@ type Store interface {
 	// domain.AccountingPeriod.Transition and, when the status changed, writes
 	// it together with a period.transition audit row.
 	TransitionPeriod(ctx context.Context, tenantID, id uuid.UUID, to domain.PeriodStatus, now time.Time) (domain.AccountingPeriod, error)
+	// Coverage sums, per asset, the posted balances of the ledger's
+	// customer-class asset and liability accounts, read from account_balances.
+	Coverage(ctx context.Context, tenantID, ledgerID uuid.UUID) ([]domain.CoverageRow, error)
 }

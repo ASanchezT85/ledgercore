@@ -58,8 +58,10 @@ header `X-Tenant-Id` si `LEDGERCORE_AUTH_DISABLED=true`):
 | Método y ruta | Descripción |
 |---|---|
 | `POST /v1/ledgers` · `GET /v1/ledgers` · `GET /v1/ledgers/{id}` | Libros |
+| `PUT /v1/ledgers/{id}/metadata-policy` | Lista blanca de claves de metadata del libro ([docs](../../docs/metadata-y-cobertura.md)) |
+| `GET /v1/ledgers/{id}/coverage` | Cobertura de fondos de clientes por activo: activos `customer` ≥ pasivos `customer` |
 | `POST /v1/accounts` · `GET /v1/accounts` · `GET /v1/accounts/{id}` | Cuentas |
-| `PATCH /v1/accounts/{id}` | Congelar, descongelar o cerrar una cuenta, o cambiar `allow_negative` |
+| `PATCH /v1/accounts/{id}` | Congelar, descongelar o cerrar una cuenta, o cambiar `allow_negative` o `fund_class` |
 | `GET /v1/accounts/{id}/balances` | Balances por activo (posted/pending/available/held) |
 | `GET /v1/accounts/{id}/entries` | Postings de la cuenta (paginación keyset) |
 | `POST /v1/transactions` | Crear (posted por defecto, o draft) — idempotente |

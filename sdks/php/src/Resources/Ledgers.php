@@ -16,7 +16,7 @@ final class Ledgers
     }
 
     /**
-     * @param array{name: string, description?: string, metadata?: array<string, string>} $params
+     * @param array{name: string, description?: string, metadata?: array<string, string|int|float|bool>} $params
      *
      * @return array<string, mixed> The created ledger.
      */
@@ -37,6 +37,30 @@ final class Ledgers
     public function get(string $id): array
     {
         return $this->client->request('GET', '/v1/ledgers/' . rawurlencode($id));
+    }
+
+    /**
+     * Replaces the ledger's metadata allowlists. A list left out (or null)
+     * removes it; an empty list accepts no key. Audited; repeating the
+     * current policy is a no-op.
+     *
+     * @param array{transaction_keys?: list<string>|null, account_keys?: list<string>|null} $policy
+     *
+     * @return array<string, mixed> The ledger with its new policy.
+     */
+    public function setMetadataPolicy(string $id, array $policy): array
+    {
+        return $this->client->request('PUT', '/v1/ledgers/' . rawurlencode($id) . '/metadata-policy', [], $policy);
+    }
+
+    /**
+     * Customer-class assets vs. customer-class liabilities, per asset.
+     *
+     * @return array<string, mixed> ['ledger_id' => string, 'covered' => bool, 'data' => CoverageRow[]]
+     */
+    public function coverage(string $id): array
+    {
+        return $this->client->request('GET', '/v1/ledgers/' . rawurlencode($id) . '/coverage');
     }
 
     /**

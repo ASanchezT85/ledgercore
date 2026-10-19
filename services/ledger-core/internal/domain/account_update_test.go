@@ -98,3 +98,25 @@ func TestApplyRejectsParentAccounts(t *testing.T) {
 		t.Errorf("no-op on a parent = (changed %v, %v), want (false, nil)", changed, err)
 	}
 }
+
+func TestApplyFundClass(t *testing.T) {
+	leaf := Account{ID: uuid.New(), Type: AccountAsset, NormalBalance: NormalDebit,
+		Status: AccountActive, FundClass: FundOwn, Postable: true}
+	got, changed, err := leaf.Apply(AccountUpdate{FundClass: ptr(FundCustomer)}, nil)
+	if err != nil || !changed || got.FundClass != FundCustomer {
+		t.Fatalf("leaf: (%s, %v, %v), want customer, changed", got.FundClass, changed, err)
+	}
+	if _, changed, err := leaf.Apply(AccountUpdate{FundClass: ptr(FundOwn)}, nil); err != nil || changed {
+		t.Fatalf("same class: changed=%v err=%v, want a no-op", changed, err)
+	}
+	parent := leaf
+	parent.Postable = false
+	if _, _, err := parent.Apply(AccountUpdate{FundClass: ptr(FundCustomer)}, nil); !errors.Is(err, ErrNotPostable) {
+		t.Fatalf("parent: err = %v, want ErrNotPostable", err)
+	}
+	closed := leaf
+	closed.Status = AccountClosed
+	if _, _, err := closed.Apply(AccountUpdate{FundClass: ptr(FundCustomer)}, nil); !errors.Is(err, ErrAccountClosed) {
+		t.Fatalf("closed: err = %v, want ErrAccountClosed", err)
+	}
+}

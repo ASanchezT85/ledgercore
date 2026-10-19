@@ -103,6 +103,15 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeParentHasActivity, err.Error())
 	case errors.Is(err, domain.ErrPeriodClosed):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodePeriodClosed, err.Error())
+	// Metadata errors never carry a metadata value (see domain/metadata.go).
+	case errors.Is(err, domain.ErrMetadataNotScalar):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeMetadataNotScalar, err.Error())
+	case errors.Is(err, domain.ErrMetadataTooLarge):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeMetadataTooLarge, err.Error())
+	case errors.Is(err, domain.ErrMetadataPII):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeMetadataPII, err.Error())
+	case errors.Is(err, domain.ErrMetadataKeyNotAllowed):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeMetadataKeyNotAllowed, err.Error())
 	case errors.Is(err, domain.ErrUnbalanced), errors.Is(err, money.ErrOverflow):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeUnbalancedTransaction, err.Error())
 	case errors.Is(err, domain.ErrTooFewPostings),
@@ -137,9 +146,9 @@ func trimSentinel(msg string) string {
 // ---- ledgers ------------------------------------------------------------------
 
 type createLedgerRequest struct {
-	Name        string            `json:"name"`
-	Description string            `json:"description"`
-	Metadata    map[string]string `json:"metadata"`
+	Name        string       `json:"name"`
+	Description string       `json:"description"`
+	Metadata    metadataBody `json:"metadata"`
 }
 
 func (h *handler) createLedger(w http.ResponseWriter, r *http.Request) {
@@ -152,12 +161,17 @@ func (h *handler) createLedger(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
 		return
 	}
+	md, err := req.Metadata.toMap()
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
 	claims, _ := ident.ClaimsFromContext(r.Context())
 	l, err := h.svc.CreateLedger(r.Context(), tenantID, app.CreateLedgerInput{
 		Name:        req.Name,
 		Description: req.Description,
 		Environment: claims.Environment,
-		Metadata:    req.Metadata,
+		Metadata:    md,
 	})
 	if err != nil {
 		writeErr(w, r, err)
@@ -207,15 +221,66 @@ func (h *handler) getLedger(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, newLedgerView(l))
 }
 
+// setMetadataPolicy replaces both allowlists: a list left out (or null)
+// removes that allowlist.
+func (h *handler) setMetadataPolicy(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req domain.MetadataPolicy
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	l, err := h.svc.SetMetadataPolicy(r.Context(), tenantID, id, req)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newLedgerView(l))
+}
+
+func (h *handler) coverage(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	rows, err := h.svc.Coverage(r.Context(), tenantID, id)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newCoverageView(id, rows))
+}
+
 // ---- accounts -----------------------------------------------------------------
 
+// fundClassIn lower-cases an optional fund_class; the service validates it.
+func fundClassIn(s *string) *domain.FundClass {
+	if s == nil {
+		return nil
+	}
+	fc := domain.FundClass(strings.ToLower(*s))
+	return &fc
+}
+
 type createAccountRequest struct {
-	LedgerID      uuid.UUID         `json:"ledger_id"`
-	Name          string            `json:"name"`
-	Type          string            `json:"type"`
-	NormalBalance string            `json:"normal_balance"`
-	AllowNegative *bool             `json:"allow_negative"`
-	Metadata      map[string]string `json:"metadata"`
+	LedgerID      uuid.UUID    `json:"ledger_id"`
+	Name          string       `json:"name"`
+	Type          string       `json:"type"`
+	NormalBalance string       `json:"normal_balance"`
+	AllowNegative *bool        `json:"allow_negative"`
+	FundClass     *string      `json:"fund_class"`
+	Metadata      metadataBody `json:"metadata"`
 }
 
 func (h *handler) createAccount(w http.ResponseWriter, r *http.Request) {
@@ -233,13 +298,19 @@ func (h *handler) createAccount(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "normal_balance must be DEBIT or CREDIT")
 		return
 	}
+	md, err := req.Metadata.toMap()
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
 	a, err := h.svc.CreateAccount(r.Context(), tenantID, app.CreateAccountInput{
 		LedgerID:      req.LedgerID,
 		Name:          req.Name,
 		Type:          domain.AccountType(strings.ToLower(req.Type)),
 		NormalBalance: nb,
 		AllowNegative: req.AllowNegative,
-		Metadata:      req.Metadata,
+		FundClass:     fundClassIn(req.FundClass),
+		Metadata:      md,
 	})
 	if err != nil {
 		writeErr(w, r, err)
@@ -306,6 +377,7 @@ func (h *handler) getAccount(w http.ResponseWriter, r *http.Request) {
 type updateAccountRequest struct {
 	Status        *string `json:"status"`
 	AllowNegative *bool   `json:"allow_negative"`
+	FundClass     *string `json:"fund_class"`
 }
 
 func (h *handler) updateAccount(w http.ResponseWriter, r *http.Request) {
@@ -329,6 +401,7 @@ func (h *handler) updateAccount(w http.ResponseWriter, r *http.Request) {
 	a, err := h.svc.UpdateAccount(r.Context(), tenantID, id, app.UpdateAccountInput{
 		Status:        req.Status,
 		AllowNegative: req.AllowNegative,
+		FundClass:     fundClassIn(req.FundClass),
 	})
 	if err != nil {
 		writeErr(w, r, err)
@@ -396,15 +469,15 @@ type postingRequest struct {
 }
 
 type createTransactionRequest struct {
-	LedgerID       uuid.UUID         `json:"ledger_id"`
-	IdempotencyKey string            `json:"idempotency_key"`
-	Reference      string            `json:"reference"`
-	Description    string            `json:"description"`
-	Status         string            `json:"status"`
-	EffectiveAt    *time.Time        `json:"effective_at"`
-	Metadata       map[string]string `json:"metadata"`
-	Postings       []postingRequest  `json:"postings"`
-	HoldID         *uuid.UUID        `json:"hold_id"`
+	LedgerID       uuid.UUID        `json:"ledger_id"`
+	IdempotencyKey string           `json:"idempotency_key"`
+	Reference      string           `json:"reference"`
+	Description    string           `json:"description"`
+	Status         string           `json:"status"`
+	EffectiveAt    *time.Time       `json:"effective_at"`
+	Metadata       metadataBody     `json:"metadata"`
+	Postings       []postingRequest `json:"postings"`
+	HoldID         *uuid.UUID       `json:"hold_id"`
 	// AdjustsPeriodID makes the transaction an adjustment of that closed
 	// accounting period.
 	AdjustsPeriodID *uuid.UUID `json:"adjusts_period_id"`
@@ -424,6 +497,11 @@ func (h *handler) createTransaction(w http.ResponseWriter, r *http.Request) {
 		// The Idempotency-Key header is an accepted alternative to the body field.
 		req.IdempotencyKey = r.Header.Get("Idempotency-Key")
 	}
+	md, err := req.Metadata.toMap()
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
 	in := app.CreateTransactionInput{
 		LedgerID:        req.LedgerID,
 		IdempotencyKey:  req.IdempotencyKey,
@@ -431,7 +509,7 @@ func (h *handler) createTransaction(w http.ResponseWriter, r *http.Request) {
 		Description:     req.Description,
 		Status:          domain.TransactionStatus(req.Status),
 		EffectiveAt:     req.EffectiveAt,
-		Metadata:        req.Metadata,
+		Metadata:        md,
 		Postings:        make([]app.PostingInput, len(req.Postings)),
 		HoldID:          req.HoldID,
 		AdjustsPeriodID: req.AdjustsPeriodID,
@@ -578,12 +656,12 @@ func (h *handler) reverseTransaction(w http.ResponseWriter, r *http.Request) {
 // ---- holds --------------------------------------------------------------------
 
 type createHoldRequest struct {
-	LedgerID       *uuid.UUID        `json:"ledger_id"`
-	AccountID      uuid.UUID         `json:"account_id"`
-	IdempotencyKey string            `json:"idempotency_key"`
-	Amount         moneyBody         `json:"amount"`
-	ExpiresAt      *time.Time        `json:"expires_at"`
-	Metadata       map[string]string `json:"metadata"`
+	LedgerID       *uuid.UUID   `json:"ledger_id"`
+	AccountID      uuid.UUID    `json:"account_id"`
+	IdempotencyKey string       `json:"idempotency_key"`
+	Amount         moneyBody    `json:"amount"`
+	ExpiresAt      *time.Time   `json:"expires_at"`
+	Metadata       metadataBody `json:"metadata"`
 }
 
 func (h *handler) createHold(w http.ResponseWriter, r *http.Request) {
@@ -601,12 +679,17 @@ func (h *handler) createHold(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "amount.amount must be a string-encoded integer")
 		return
 	}
+	md, err := req.Metadata.toMap()
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
 	in := app.CreateHoldInput{
 		AccountID:      req.AccountID,
 		IdempotencyKey: req.IdempotencyKey,
 		Amount:         amount,
 		ExpiresAt:      req.ExpiresAt,
-		Metadata:       req.Metadata,
+		Metadata:       md,
 	}
 	if req.LedgerID != nil {
 		in.LedgerID = *req.LedgerID

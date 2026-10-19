@@ -144,12 +144,47 @@ func (s *Store) CreateLedger(ctx context.Context, l domain.Ledger) error {
 	return mapErr(err)
 }
 
-const ledgerColumns = `id, tenant_id, name, description, environment, metadata, created_at`
+const ledgerColumns = `id, tenant_id, name, description, environment, metadata, created_at,
+	metadata_transaction_keys, metadata_account_keys`
 
 func scanLedger(row pgx.Row) (domain.Ledger, error) {
 	var l domain.Ledger
-	err := row.Scan(&l.ID, &l.TenantID, &l.Name, &l.Description, &l.Environment, &l.Metadata, &l.CreatedAt)
+	err := row.Scan(&l.ID, &l.TenantID, &l.Name, &l.Description, &l.Environment, &l.Metadata, &l.CreatedAt,
+		&l.MetadataPolicy.TransactionKeys, &l.MetadataPolicy.AccountKeys)
 	return l, err
+}
+
+// SetMetadataPolicy replaces the ledger's metadata allowlists. FOR UPDATE
+// conflicts with the FOR KEY SHARE every movement and account creation takes
+// on the ledger (lockLedgerPolicy), so the change waits for the writes in
+// flight and every write that commits after it was judged by it.
+func (s *Store) SetMetadataPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, p domain.MetadataPolicy) (domain.Ledger, error) {
+	var out domain.Ledger
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		before, err := scanLedger(tx.QueryRow(ctx,
+			`SELECT `+ledgerColumns+` FROM ledgers WHERE id = $1 FOR UPDATE`, ledgerID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("ledger %s: %w", ledgerID, app.ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		out = before
+		if before.MetadataPolicy.Equal(p) {
+			return nil
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE ledgers SET metadata_transaction_keys = $2, metadata_account_keys = $3 WHERE id = $1`,
+			ledgerID, p.TransactionKeys, p.AccountKeys); err != nil {
+			return err
+		}
+		out.MetadataPolicy = p
+		return audit.Record(ctx, tx, audit.Event{
+			TenantID: tenantID, Action: "ledger.metadata_policy.update", ResourceType: "ledger", ResourceID: ledgerID.String(),
+			Before: before.MetadataPolicy, After: p,
+		})
+	})
+	return out, mapErr(err)
 }
 
 // GetLedger fetches one ledger; RLS guarantees tenant scoping.
@@ -204,12 +239,20 @@ func (s *Store) ListLedgers(ctx context.Context, tenantID uuid.UUID, page app.Pa
 // "does this parent have activity?" without a lock per ancestor, including an
 // ancestor created concurrently with its own child.
 func lockLedger(ctx context.Context, tx pgx.Tx, ledgerID uuid.UUID, mode string) error {
-	var one int
-	err := tx.QueryRow(ctx, `SELECT 1 FROM ledgers WHERE id = $1 FOR `+mode, ledgerID).Scan(&one)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("ledger %s: %w", ledgerID, app.ErrNotFound)
-	}
+	_, err := lockLedgerPolicy(ctx, tx, ledgerID, mode)
 	return err
+}
+
+// lockLedgerPolicy is lockLedger that also returns the ledger's metadata
+// allowlists, read under the lock (see SetMetadataPolicy).
+func lockLedgerPolicy(ctx context.Context, tx pgx.Tx, ledgerID uuid.UUID, mode string) (domain.MetadataPolicy, error) {
+	var p domain.MetadataPolicy
+	err := tx.QueryRow(ctx, `SELECT metadata_transaction_keys, metadata_account_keys FROM ledgers WHERE id = $1 FOR `+mode,
+		ledgerID).Scan(&p.TransactionKeys, &p.AccountKeys)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return p, fmt.Errorf("ledger %s: %w", ledgerID, app.ErrNotFound)
+	}
+	return p, err
 }
 
 // CreateAccount inserts an account after checking that its ledger exists.
@@ -218,13 +261,21 @@ func lockLedger(ctx context.Context, tx pgx.Tx, ledgerID uuid.UUID, mode string)
 // it could then never move them again.
 func (s *Store) CreateAccount(ctx context.Context, a domain.Account) (domain.Account, error) {
 	var out domain.Account
+	fundClass := a.FundClass
+	if fundClass == "" {
+		fundClass = domain.DefaultFundClass(a.Type)
+	}
 	err := pgxutil.WithTenantTx(ctx, s.pool, a.TenantID, func(tx pgx.Tx) error {
 		ancestors := domain.AncestorPaths(a.Path)
 		mode := "KEY SHARE"
 		if len(ancestors) > 0 {
 			mode = "UPDATE"
 		}
-		if err := lockLedger(ctx, tx, a.LedgerID, mode); err != nil {
+		policy, err := lockLedgerPolicy(ctx, tx, a.LedgerID, mode)
+		if err != nil {
+			return err
+		}
+		if err := domain.CheckAllowedKeys(a.Metadata, policy.AccountKeys); err != nil {
 			return err
 		}
 		if len(ancestors) > 0 {
@@ -244,10 +295,10 @@ func (s *Store) CreateAccount(ctx context.Context, a domain.Account) (domain.Acc
 			}
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO accounts (id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, metadata, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+			INSERT INTO accounts (id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, fund_class, metadata, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
 			a.ID, a.TenantID, a.LedgerID, a.Name, a.Path, string(a.Type), string(a.NormalBalance),
-			a.Status, a.AllowNegative, meta(a.Metadata), a.CreatedAt); err != nil {
+			a.Status, a.AllowNegative, string(fundClass), meta(a.Metadata), a.CreatedAt); err != nil {
 			return err
 		}
 		created, err := getAccountTx(ctx, tx, a.ID)
@@ -262,16 +313,17 @@ func (s *Store) CreateAccount(ctx context.Context, a domain.Account) (domain.Acc
 // this path. Descendants of P are the paths in [P || ':', P || ';') under the
 // "C" collation (';' is the byte after ':'), served by
 // accounts_ledger_path_c_idx.
-const accountColumns = `id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, metadata, created_at,
+const accountColumns = `id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, fund_class, metadata, created_at,
 	NOT EXISTS (SELECT 1 FROM accounts c WHERE c.ledger_id = accounts.ledger_id
 		AND c.path COLLATE "C" >= accounts.path || ':' AND c.path COLLATE "C" < accounts.path || ';') AS postable`
 
 func scanAccount(row pgx.Row) (domain.Account, error) {
 	var a domain.Account
-	var typ, nb string
-	err := row.Scan(&a.ID, &a.TenantID, &a.LedgerID, &a.Name, &a.Path, &typ, &nb, &a.Status, &a.AllowNegative, &a.Metadata, &a.CreatedAt, &a.Postable)
+	var typ, nb, fc string
+	err := row.Scan(&a.ID, &a.TenantID, &a.LedgerID, &a.Name, &a.Path, &typ, &nb, &a.Status, &a.AllowNegative, &fc, &a.Metadata, &a.CreatedAt, &a.Postable)
 	a.Type = domain.AccountType(typ)
 	a.NormalBalance = domain.NormalBalance(nb)
+	a.FundClass = domain.FundClass(fc)
 	return a, err
 }
 
@@ -339,7 +391,8 @@ func (s *Store) ListAccounts(ctx context.Context, tenantID uuid.UUID, filter app
 	return out, err
 }
 
-// UpdateAccount changes an account's status and/or overdraft policy.
+// UpdateAccount changes an account's status, overdraft policy and/or fund
+// class.
 //
 // The account row is locked FOR UPDATE. Every movement reads the accounts it
 // touches FOR SHARE (lockPostingAccounts, CreateHold), so this waits for the
@@ -381,8 +434,8 @@ func (s *Store) UpdateAccount(ctx context.Context, tenantID, id uuid.UUID, u dom
 			return nil
 		}
 		if _, err := tx.Exec(ctx,
-			`UPDATE accounts SET status = $2, allow_negative = $3 WHERE id = $1`,
-			id, after.Status, after.AllowNegative); err != nil {
+			`UPDATE accounts SET status = $2, allow_negative = $3, fund_class = $4 WHERE id = $1`,
+			id, after.Status, after.AllowNegative, string(after.FundClass)); err != nil {
 			return err
 		}
 		if err := audit.Record(ctx, tx, audit.Event{
@@ -399,7 +452,7 @@ func (s *Store) UpdateAccount(ctx context.Context, tenantID, id uuid.UUID, u dom
 
 // accountControls is the audited state of an account: the fields PATCH changes.
 func accountControls(a domain.Account) map[string]any {
-	return map[string]any{"status": a.Status, "allow_negative": a.AllowNegative}
+	return map[string]any{"status": a.Status, "allow_negative": a.AllowNegative, "fund_class": a.FundClass}
 }
 
 // loadOwnBalancesTx returns one Balance row per asset the account itself has
@@ -965,8 +1018,14 @@ func (s *Store) CreateTransaction(ctx context.Context, t domain.Transaction) (do
 			return nil
 		}
 		// 2. Referential checks. The ledger lock comes first so the accounts
-		// read next see every committed child (see lockLedger).
-		if err := lockLedger(ctx, tx, t.LedgerID, "KEY SHARE"); err != nil {
+		// read next see every committed child (see lockLedger). The metadata
+		// allowlist is judged before the row is written, so what the hash
+		// chain covers is what passed it.
+		policy, err := lockLedgerPolicy(ctx, tx, t.LedgerID, "KEY SHARE")
+		if err != nil {
+			return err
+		}
+		if err := domain.CheckAllowedKeys(t.Metadata, policy.TransactionKeys); err != nil {
 			return err
 		}
 		accounts, err := lockPostingAccounts(ctx, tx, t.LedgerID, t.Postings)
@@ -1369,7 +1428,11 @@ func (s *Store) CreateHold(ctx context.Context, h domain.Hold) (domain.Hold, boo
 		// child committed before the lock (see lockLedger). The re-read is FOR
 		// SHARE, like a posting's: a concurrent freeze or close waits for this
 		// hold, and a hold cannot slip onto an account being frozen or closed.
-		if err := lockLedger(ctx, tx, h.LedgerID, "KEY SHARE"); err != nil {
+		policy, err := lockLedgerPolicy(ctx, tx, h.LedgerID, "KEY SHARE")
+		if err != nil {
+			return err
+		}
+		if err := domain.CheckAllowedKeys(h.Metadata, policy.TransactionKeys); err != nil {
 			return err
 		}
 		if account, err = getAccountLockedTx(ctx, tx, h.AccountID, "FOR SHARE"); err != nil {
@@ -1998,6 +2061,45 @@ func (s *Store) ProviderAccountBalances(ctx context.Context, tenantID uuid.UUID)
 				return err
 			}
 			r.Type = domain.AccountType(typ)
+			out = append(out, r)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// Coverage sums the posted balances of the ledger's customer-class asset and
+// liability accounts per asset, from account_balances. Each account counts
+// with its own rows, so a parent never adds its children twice. The ::bigint
+// casts make an int64 overflow of a sum an error instead of a wrong number.
+func (s *Store) Coverage(ctx context.Context, tenantID, ledgerID uuid.UUID) ([]domain.CoverageRow, error) {
+	var out []domain.CoverageRow
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ledgers WHERE id = $1)`, ledgerID).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return fmt.Errorf("ledger %s: %w", ledgerID, app.ErrNotFound)
+		}
+		rows, err := tx.Query(ctx, `
+			SELECT b.asset,
+			       COALESCE(SUM(b.posted_debits - b.posted_credits) FILTER (WHERE a.type = 'asset'), 0)::bigint,
+			       COALESCE(SUM(b.posted_credits - b.posted_debits) FILTER (WHERE a.type = 'liability'), 0)::bigint
+			FROM account_balances b
+			JOIN accounts a ON a.id = b.account_id
+			WHERE a.ledger_id = $1 AND a.fund_class = 'customer' AND a.type IN ('asset', 'liability')
+			GROUP BY b.asset
+			ORDER BY b.asset`, ledgerID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var r domain.CoverageRow
+			if err := rows.Scan(&r.Asset, &r.Assets, &r.Liabilities); err != nil {
+				return err
+			}
 			out = append(out, r)
 		}
 		return rows.Err()

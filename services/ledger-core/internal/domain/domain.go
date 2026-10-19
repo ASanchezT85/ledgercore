@@ -116,6 +116,29 @@ func ValidAccountStatus(s string) bool {
 // equity — so they stay permissive.
 func DefaultAllowNegative(t AccountType) bool { return t != AccountLiability }
 
+// FundClass says whose money an account holds.
+type FundClass string
+
+// Fund classes.
+const (
+	FundCustomer FundClass = "customer" // held for or owed to customers
+	FundOwn      FundClass = "own"      // the operator's own money
+)
+
+// Valid reports whether c is customer or own.
+func (c FundClass) Valid() bool { return c == FundCustomer || c == FundOwn }
+
+// DefaultFundClass is the fund class of an account when the client does not
+// choose one: liabilities are customer, everything else is own. Conservative
+// for the coverage report — every obligation counts as owed to customers, and
+// no asset backs them until an operator marks it customer.
+func DefaultFundClass(t AccountType) FundClass {
+	if t == AccountLiability {
+		return FundCustomer
+	}
+	return FundOwn
+}
+
 // ---- Entities ---------------------------------------------------------------
 
 // Ledger is an isolated chart of accounts within a tenant.
@@ -126,7 +149,10 @@ type Ledger struct {
 	Description string            `json:"description,omitempty"`
 	Environment string            `json:"environment"` // "sandbox" | "live"
 	Metadata    map[string]string `json:"metadata,omitempty"`
-	CreatedAt   time.Time         `json:"created_at"`
+	// MetadataPolicy is the allowlist of metadata keys its transactions,
+	// holds and accounts may carry (see metadata.go).
+	MetadataPolicy MetadataPolicy `json:"metadata_policy"`
+	CreatedAt      time.Time      `json:"created_at"`
 }
 
 // Account holds balances per asset and receives postings.
@@ -141,6 +167,8 @@ type Account struct {
 	Status        string        `json:"status"` // AccountActive | AccountFrozen | AccountClosed
 	// AllowNegative lets a posting take the available balance below zero.
 	AllowNegative bool `json:"allow_negative"`
+	// FundClass says whether the account holds customer funds (see Coverage).
+	FundClass FundClass `json:"fund_class"`
 	// Postable is derived, never stored: false when another account of the
 	// ledger lives under this one's path (see IsDescendantPath). Such an
 	// aggregate account cannot receive postings or holds.
@@ -420,6 +448,32 @@ type ChainBreak struct {
 	Expected      []byte
 }
 
+// ---- Coverage ------------------------------------------------------------------
+
+// CoverageRow compares, for one asset of a ledger, the posted balance of the
+// customer-class asset accounts (the funds that back customer money) with the
+// posted balance of the customer-class liability accounts (what is owed to
+// customers). Both are signed by the account type, not by normal_balance: an
+// asset is worth debits - credits, a liability credits - debits, whatever
+// contra setup an account has. Drafts and holds do not count.
+type CoverageRow struct {
+	Asset       string
+	Assets      int64
+	Liabilities int64
+}
+
+// Covered reports whether the customer assets reach the customer liabilities.
+func (c CoverageRow) Covered() bool { return c.Assets >= c.Liabilities }
+
+// Shortfall is what the customer assets lack to cover the liabilities; zero
+// when covered.
+func (c CoverageRow) Shortfall() int64 {
+	if c.Covered() {
+		return 0
+	}
+	return c.Liabilities - c.Assets
+}
+
 // ---- Asset registry ----------------------------------------------------------
 
 // DefaultAssetExponent is used for assets not present in the registry.
@@ -528,6 +582,7 @@ func (a Account) CheckActive() error {
 type AccountUpdate struct {
 	Status        *string
 	AllowNegative *bool
+	FundClass     *FundClass
 }
 
 // Apply returns the account with u applied and whether anything changed.
@@ -554,12 +609,16 @@ func (a Account) Apply(u AccountUpdate, balances []Balance) (Account, bool, erro
 	if u.AllowNegative != nil {
 		next.AllowNegative = *u.AllowNegative
 	}
-	if next.Status == a.Status && next.AllowNegative == a.AllowNegative {
+	if u.FundClass != nil {
+		next.FundClass = *u.FundClass
+	}
+	if next.Status == a.Status && next.AllowNegative == a.AllowNegative && next.FundClass == a.FundClass {
 		return a, false, nil
 	}
 	if !a.Postable {
 		// Movements only ever check the leaf they land on, so a parent's
-		// status or policy would govern nothing.
+		// status or policy would govern nothing; coverage reads each
+		// account's own balance rows, so a parent's fund class neither.
 		return a, false, fmt.Errorf("%w: account %s (%s) has child accounts; change them instead",
 			ErrNotPostable, a.ID, a.Path)
 	}

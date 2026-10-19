@@ -9,8 +9,10 @@ import type {
   AccountUpdateParams,
   AccountType,
   Balance,
+  Coverage,
   Ledger,
   LedgerCreateParams,
+  MetadataPolicy,
   Page,
   ProviderPositions,
   RotatedSecret,
@@ -39,7 +41,7 @@ export interface LedgerCoreOptions {
 }
 
 interface RequestOptions {
-  method?: "GET" | "POST" | "PATCH" | "DELETE";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   query?: Record<string, string | number | undefined>;
   body?: unknown;
   /** Set on 401 retry to force a fresh token exchange. */
@@ -210,6 +212,15 @@ export class LedgerCore {
       this.request("/v1/ledgers", { query: { limit: params.limit, cursor: params.cursor } }),
     get: (id: string): Promise<Ledger> =>
       this.request(`/v1/ledgers/${encodeURIComponent(id)}`),
+    /**
+     * Replaces the ledger's metadata allowlists; a list left out removes it.
+     * Audited; repeating the current policy is a no-op.
+     */
+    setMetadataPolicy: (id: string, policy: MetadataPolicy): Promise<Ledger> =>
+      this.request(`/v1/ledgers/${encodeURIComponent(id)}/metadata-policy`, { method: "PUT", body: policy }),
+    /** Customer-class assets vs. customer-class liabilities, per asset. */
+    coverage: (id: string): Promise<Coverage> =>
+      this.request(`/v1/ledgers/${encodeURIComponent(id)}/coverage`),
     /** Iterates every ledger, following next_cursor automatically. */
     listAll: (params: { limit?: number } = {}): AsyncGenerator<Ledger, void, undefined> =>
       this.paginate((cursor) => this.ledgers.list({ limit: params.limit, cursor })),

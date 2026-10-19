@@ -4,6 +4,8 @@
 package httpapi
 
 import (
+	"bytes"
+	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
@@ -42,6 +44,38 @@ func (m moneyBody) toAmount() (money.Amount, error) {
 	return money.Amount{Asset: m.Asset, Units: units}, nil
 }
 
+// metadataBody is the request shape of metadata: a flat object whose values
+// are strings, numbers or booleans. Numbers and booleans are stored as their
+// JSON text (10.50 -> "10.50", true -> "true"); metadata is a map of strings
+// everywhere past this point, the hash chain's canonical form included.
+type metadataBody map[string]json.RawMessage
+
+func (m metadataBody) toMap() (map[string]string, error) {
+	if m == nil {
+		return nil, nil
+	}
+	out := make(map[string]string, len(m))
+	for k, raw := range m {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		var v any
+		if err := dec.Decode(&v); err != nil {
+			return nil, domain.ErrMetadataNotScalar
+		}
+		switch x := v.(type) {
+		case string:
+			out[k] = x
+		case json.Number:
+			out[k] = x.String()
+		case bool:
+			out[k] = strconv.FormatBool(x)
+		default: // object, array or null; the key is not named, it could be PII
+			return nil, domain.ErrMetadataNotScalar
+		}
+	}
+	return out, nil
+}
+
 func normalBalanceOut(nb domain.NormalBalance) string {
 	if nb == domain.NormalDebit {
 		return string(domain.DirectionDebit)
@@ -65,18 +99,52 @@ type ledgerView struct {
 	Description string            `json:"description,omitempty"`
 	Environment string            `json:"environment"`
 	Metadata    map[string]string `json:"metadata"`
-	CreatedAt   time.Time         `json:"created_at"`
+	// MetadataPolicy lists are null when no allowlist is configured.
+	MetadataPolicy domain.MetadataPolicy `json:"metadata_policy"`
+	CreatedAt      time.Time             `json:"created_at"`
 }
 
 func newLedgerView(l domain.Ledger) ledgerView {
 	return ledgerView{
-		ID:          l.ID,
-		Name:        l.Name,
-		Description: l.Description,
-		Environment: l.Environment,
-		Metadata:    orEmpty(l.Metadata),
-		CreatedAt:   l.CreatedAt,
+		ID:             l.ID,
+		Name:           l.Name,
+		Description:    l.Description,
+		Environment:    l.Environment,
+		Metadata:       orEmpty(l.Metadata),
+		MetadataPolicy: l.MetadataPolicy,
+		CreatedAt:      l.CreatedAt,
 	}
+}
+
+type coverageRowView struct {
+	Asset       string `json:"asset"`
+	Exponent    int    `json:"exponent"`
+	Assets      string `json:"customer_assets"`
+	Liabilities string `json:"customer_liabilities"`
+	Covered     bool   `json:"covered"`
+	Shortfall   string `json:"shortfall"`
+}
+
+type coverageView struct {
+	LedgerID uuid.UUID         `json:"ledger_id"`
+	Covered  bool              `json:"covered"` // every asset covered
+	Data     []coverageRowView `json:"data"`
+}
+
+func newCoverageView(ledgerID uuid.UUID, rows []domain.CoverageRow) coverageView {
+	v := coverageView{LedgerID: ledgerID, Covered: true, Data: make([]coverageRowView, len(rows))}
+	for i, r := range rows {
+		v.Data[i] = coverageRowView{
+			Asset:       r.Asset,
+			Exponent:    domain.AssetExponent(r.Asset),
+			Assets:      strconv.FormatInt(r.Assets, 10),
+			Liabilities: strconv.FormatInt(r.Liabilities, 10),
+			Covered:     r.Covered(),
+			Shortfall:   strconv.FormatInt(r.Shortfall(), 10),
+		}
+		v.Covered = v.Covered && r.Covered()
+	}
+	return v
 }
 
 type accountView struct {
@@ -87,6 +155,7 @@ type accountView struct {
 	NormalBalance string            `json:"normal_balance"`
 	Status        string            `json:"status"`
 	AllowNegative bool              `json:"allow_negative"`
+	FundClass     string            `json:"fund_class"`
 	Postable      bool              `json:"postable"`
 	Metadata      map[string]string `json:"metadata"`
 	CreatedAt     time.Time         `json:"created_at"`
@@ -101,6 +170,7 @@ func newAccountView(a domain.Account) accountView {
 		NormalBalance: normalBalanceOut(a.NormalBalance),
 		Status:        a.Status,
 		AllowNegative: a.AllowNegative,
+		FundClass:     string(a.FundClass),
 		Postable:      a.Postable,
 		Metadata:      orEmpty(a.Metadata),
 		CreatedAt:     a.CreatedAt,

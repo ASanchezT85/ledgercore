@@ -19,7 +19,7 @@ final class Transactions
      * Creates a balanced transaction. `idempotency_key` is first-class: pass
      * your own to make retries safe, or the SDK generates a UUID v4.
      *
-     * @param array{ledger_id: string, idempotency_key?: string, reference?: string, description?: string, status?: string, postings: list<array{account_id: string, direction: string, amount: array{asset: string, amount: string}}>, effective_at?: string, metadata?: array<string, string>} $params
+     * @param array{ledger_id: string, idempotency_key?: string, reference?: string, description?: string, status?: string, postings: list<array{account_id: string, direction: string, amount: array{asset: string, amount: string}}>, effective_at?: string, metadata?: array<string, string|int|float|bool>} $params
      *
      * @return array<string, mixed> The created (posted) transaction.
      */

@@ -114,6 +114,12 @@ func (fakeStore) ListPeriods(context.Context, uuid.UUID, uuid.UUID, app.Page) ([
 func (fakeStore) TransitionPeriod(context.Context, uuid.UUID, uuid.UUID, domain.PeriodStatus, time.Time) (domain.AccountingPeriod, error) {
 	return domain.AccountingPeriod{}, nil
 }
+func (fakeStore) SetMetadataPolicy(context.Context, uuid.UUID, uuid.UUID, domain.MetadataPolicy) (domain.Ledger, error) {
+	return domain.Ledger{}, nil
+}
+func (fakeStore) Coverage(context.Context, uuid.UUID, uuid.UUID) ([]domain.CoverageRow, error) {
+	return nil, nil
+}
 
 func newAuthzHarness(t *testing.T) (http.Handler, func(scopes []string, aud []string) string) {
 	t.Helper()
@@ -185,6 +191,20 @@ func TestLedgerAuthorization(t *testing.T) {
 			t.Fatalf("PATCH /v1/periods with read-only scope = %d, want 403", code)
 		}
 		if code := call(http.MethodPatch, "/v1/accounts/"+uuid.NewString(), tok); code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", code)
+		}
+	})
+
+	t.Run("metadata policy with read-only token is 403", func(t *testing.T) {
+		tok := mint([]string{ident.ScopeLedgerRead}, goodAud)
+		if code := call(http.MethodPut, "/v1/ledgers/"+uuid.NewString()+"/metadata-policy", tok); code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", code)
+		}
+	})
+
+	t.Run("coverage without ledger scopes is 403", func(t *testing.T) {
+		tok := mint([]string{ident.ScopeReconRead}, goodAud)
+		if code := call(http.MethodGet, "/v1/ledgers/"+uuid.NewString()+"/coverage", tok); code != http.StatusForbidden {
 			t.Fatalf("status = %d, want 403", code)
 		}
 	})
