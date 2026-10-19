@@ -71,6 +71,14 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Demo data** (`examples/demo-data.sh`). Loads a realistic wallet scenario
+  through the public API so the console is not empty: a `demo-wallets` ledger,
+  three customer wallets, a bank and a fee revenue account, three deposits and
+  two withdrawals each with a fee, one reversed deposit, one card hold captured
+  by its purchase and one discarded draft. Idempotent (ledger and accounts are
+  looked up by name, every write uses a fixed idempotency key); runs against
+  local compose with `X-Tenant-Id` or against any deployment with `API_KEY`.
+
 - **Accounting periods per ledger.** `POST /v1/periods`, `GET
   /v1/periods?ledger_id=…` and `PATCH /v1/periods/{id}`: contiguous periods
   `[starts_at, ends_at)` (no overlaps, no gaps) whose status only moves forward,

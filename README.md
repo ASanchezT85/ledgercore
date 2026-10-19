@@ -267,6 +267,19 @@ start, producing `no schema has been selected to create in`. Reset with:
 docker compose -f infra/compose/docker-compose.yml down -v
 ```
 
+### Demo data
+
+An empty console shows nothing. [`examples/demo-data.sh`](examples/demo-data.sh)
+loads a small wallet scenario through the public API — a `demo-wallets` ledger
+with three wallets, a bank and a fee account, deposits and withdrawals with
+fees, one reversal, one captured hold and one discarded draft. Every write
+carries a fixed idempotency key, so rerunning it changes nothing.
+
+```bash
+bash examples/demo-data.sh                                                    # local compose (X-Tenant-Id)
+API=https://ledgercore.sanchezavila.com API_KEY=lk_sandbox_... bash examples/demo-data.sh   # with an API key
+```
+
 ## Testing
 
 ```bash
