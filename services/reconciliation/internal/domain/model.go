@@ -83,6 +83,12 @@ const (
 	KindMissingExternal DiscrepancyKind = "missing_external"
 	KindAmountMismatch  DiscrepancyKind = "amount_mismatch"
 	KindDuplicate       DiscrepancyKind = "duplicate"
+	// KindBalanceMismatch: a custodian reports a balance the ledger does
+	// not have (custody snapshot). Not produced by runs.
+	KindBalanceMismatch DiscrepancyKind = "balance_mismatch"
+	// KindSettlementMismatch: a settlement batch's payout or captures do not
+	// add up.
+	KindSettlementMismatch DiscrepancyKind = "settlement_mismatch"
 )
 
 // DiscrepancyStatus is the triage state of a discrepancy.
@@ -225,12 +231,15 @@ func SLA(s Severity) time.Duration {
 	}
 }
 
-// DefaultSeverity is the severity a run assigns to a new discrepancy. Money
-// that disagrees, or a statement line that could be counted twice, is high;
-// a missing counterpart is medium (it is often only a timing difference).
+// DefaultSeverity is the severity a new discrepancy gets. A custodian
+// holding a different balance than the ledger is critical; money that
+// disagrees, or a statement line that could be counted twice, is high; a
+// missing counterpart is medium (it is often only a timing difference).
 func DefaultSeverity(k DiscrepancyKind) Severity {
 	switch k {
-	case KindAmountMismatch, KindDuplicate:
+	case KindBalanceMismatch:
+		return SeverityCritical
+	case KindAmountMismatch, KindDuplicate, KindSettlementMismatch:
 		return SeverityHigh
 	default:
 		return SeverityMedium
@@ -249,9 +258,12 @@ func ValidOwner(owner string) bool { return ownerPattern.MatchString(owner) }
 // reconciliation exception: it has an owner, a severity, an SLA deadline
 // (DueAt) and an age.
 type Discrepancy struct {
-	ID        uuid.UUID
-	TenantID  uuid.UUID
-	RunID     uuid.UUID
+	ID       uuid.UUID
+	TenantID uuid.UUID
+	SourceID uuid.UUID
+	// RunID is nil for discrepancies no run produced (custody snapshots,
+	// settlement batches evaluated on creation).
+	RunID     *uuid.UUID
 	Kind      DiscrepancyKind
 	Details   map[string]any
 	Status    DiscrepancyStatus

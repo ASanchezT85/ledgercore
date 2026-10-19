@@ -519,6 +519,22 @@ rolls the whole run back. The trigger `match_rules_no_update` refuses any
 `services/reconciliation/internal/adapters/postgres`), `TestMatchOneToManyByMetadata`
 and `TestMatchManyToOneWithTolerance` (domain unit tests).
 
+## I-11c · A custody snapshot and a settled batch are evidence
+
+A custody snapshot is never updated, and it has an exception exactly when
+`reported` ≠ `ledger`. A settlement batch is `mismatched` exactly when it has an
+exception, and leaves `open` only once: `settled` and `mismatched` are final.
+
+**Enforced by:** DB + App.
+Recon `0006_custody_and_settlement.sql` adds the trigger
+`custody_balances_no_update` and the CHECKs on `custody_balances` and
+`settlement_batches`; `net` is a generated column. `evaluateBatch` only touches
+open batches (`OpenSettlementBatches` locks them `FOR UPDATE`).
+
+**Tests:** `TestCustodyBalancesAndSettlementBatches` (Postgres integration, in
+`services/reconciliation/internal/adapters/postgres`) and `TestEvaluateBatch`
+(domain unit test).
+
 ## I-12 · An event exists only if its transaction committed
 
 Events are written to an `outbox` table in the same database transaction as the

@@ -66,7 +66,7 @@ func seedDiscrepancy(t *testing.T, store *Store, tenantID uuid.UUID) domain.Disc
 	now := time.Now().UTC()
 	src := domain.Source{ID: uuid.New(), TenantID: tenantID, Name: "audit-" + uuid.NewString(), Kind: domain.SourceBank, CreatedAt: now}
 	run := domain.Run{ID: uuid.New(), TenantID: tenantID, SourceID: src.ID, Status: domain.RunCompleted, StartedAt: now, FinishedAt: &now}
-	d := domain.Discrepancy{ID: uuid.New(), TenantID: tenantID, RunID: run.ID, Kind: domain.KindAmountMismatch,
+	d := domain.Discrepancy{ID: uuid.New(), TenantID: tenantID, SourceID: src.ID, RunID: &run.ID, Kind: domain.KindAmountMismatch,
 		Details: map[string]any{}, Status: domain.DiscrepancyOpen, CreatedAt: now}
 	d.SetSeverity(domain.DefaultSeverity(d.Kind))
 	if err := store.Within(ctx, tenantID, func(tx app.TxStore) error {

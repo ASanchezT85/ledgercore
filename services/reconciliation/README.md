@@ -7,7 +7,7 @@ Motor de conciliación de LedgerCore contra fuentes externas (bancos, PSPs, prov
 | Módulo Go | `github.com/ASanchezT85/ledgercore/services/reconciliation` |
 | Puerto | **8083** |
 | Schema Postgres | **`recon`** (jamás toca schemas ajenos) |
-| Eventos que consume | `ledger.transaction.posted` |
+| Eventos que consume | `ledger.transaction.posted` (incluye el asiento compensatorio de una reversión, desde [ADR-011](../../docs/adr/ADR-011-custody-balances-and-settlement-batches.md)) |
 | Eventos que emite | `recon.discrepancy.detected` (vía outbox transaccional) |
 
 ## Principio de diseño: espejo por eventos
@@ -51,6 +51,10 @@ Auth: JWT EdDSA validado contra el JWKS de identity (`ident.RequireAuth`). En de
 | POST | `/v1/reconciliation/imports` | `multipart/form-data` con `source_id` y `file` (CSV, máx. 10 MiB) |
 | POST | `/v1/reconciliation/sources/{id}/match-rules` | Crea la versión n+1 de la regla de matching de la fuente `{cardinality, group_by, metadata_key, account_id, amount_tolerance}` (ver [Reglas versionadas](#reglas-versionadas)) |
 | GET | `/v1/reconciliation/sources/{id}/match-rules` | Lista las versiones de regla de la fuente, la más nueva primero (sin paginación) |
+| POST | `/v1/reconciliation/sources/{id}/custody-balances` | Registra el saldo que reporta el custodio `{account_id, asset, as_of, balance}` (`balance` en unidades mínimas, string, puede ser negativo); devuelve el saldo del ledger al mismo corte y la diferencia. Una diferencia abre una discrepancia `balance_mismatch` (ver [Saldos de custodia y lotes de liquidación](#saldos-de-custodia-y-lotes-de-liquidación)) |
+| GET | `/v1/reconciliation/sources/{id}/custody-balances` | Lista los saldos registrados de la fuente, el más nuevo primero (paginado) |
+| POST | `/v1/reconciliation/sources/{id}/settlement-batches` | Declara un lote de liquidación `{batch_ref, account_id, metadata_key?, asset, gross, fees?}`; se evalúa al crearlo. 409 si la fuente ya tiene ese `batch_ref` |
+| GET | `/v1/reconciliation/sources/{id}/settlement-batches?status=` | Lista los lotes de la fuente (paginado); filtro opcional `status` (`open\|settled\|mismatched`) |
 | POST | `/v1/reconciliation/runs` | `{source_id, rule_version?}` — ejecuta el matcher síncronamente; `rule_version` 0 u omitido = última versión o la regla incorporada. 409 si un run concurrente ya emparejó una fila o asiento |
 | GET | `/v1/reconciliation/runs/{id}` | Detalle de un run (incluye `rule_version`; 0 = regla incorporada) |
 | GET | `/v1/reconciliation/reports` | Resumen por fuente: matched/unmatched/disputed + discrepancias abiertas y vencidas (`overdue_discrepancies`) |
@@ -125,11 +129,31 @@ La dirección del posting (DEBIT/CREDIT) se tiene en cuenta desde LC-011, y `dup
 
 Por cada discrepancia se inserta —en la misma transacción— un evento `recon.discrepancy.detected` en `recon.outbox`; el poller (goroutine, cada 1 s, `FOR UPDATE SKIP LOCKED`) lo publica en JetStream y marca `published_at`. El mapeo de kinds hacia el contrato de eventos es `missing_internal → missing_in_ledger`, `missing_external → missing_in_source`, `amount_mismatch → amount_mismatch`.
 
+## Saldos de custodia y lotes de liquidación
+
+El matching (arriba) empareja *líneas* del extracto con asientos. Dos controles que no puede hacer los cubre [ADR-011](../../docs/adr/ADR-011-custody-balances-and-settlement-batches.md), siempre desde el espejo (este servicio no lee el schema del ledger).
+
+**Saldo de custodia.** `POST .../custody-balances` guarda lo que el banco o PSP dice tener en una cuenta del ledger a un corte `as_of`, junto al saldo del espejo: Σ débitos − Σ créditos de los postings espejados de la cuenta, en el asset, con `posted_at ≤ as_of` (se calcula en SQL con `SUM` sobre `NUMERIC`, no desborda). La tabla `recon.custody_balances` es **append-only** (trigger `custody_balances_no_update`): una corrección es un snapshot nuevo. Si `reported ≠ ledger` se abre una discrepancia `balance_mismatch` de severidad `critical` por defecto.
+
+- **Techo de completitud del espejo:** el saldo del ledger es tan completo como el espejo. Postings anteriores a que existiera el consumer, o historia que el stream haya perdido, dejan el lado del ledger corto y producen diferencias falsas. El stream no tiene límite de retención hoy. Las reversiones sí cuentan: su asiento compensatorio llega como `.posted`.
+
+**Lote de liquidación.** `POST .../settlement-batches` declara lo que reporta un PSP: `gross` capturado y `fees` retenidas; `net = gross − fees` es lo que debe pagar. Los *captures* son las patas de débito etiquetadas con el lote (`metadata[metadata_key] = batch_ref`, `settlement_id` por defecto) en la cuenta de clearing; el asiento de payout del propio ledger (un crédito en la misma cuenta) no es un capture. El lote se evalúa al crearlo y en cada run de su fuente:
+
+| Situación | Estado |
+|---|---|
+| Aún no hay fila del extracto con `external_ref = batch_ref` | `open` |
+| El payout existe, es igual a `net` (mismo asset) y los captures suman `gross` | `settled` |
+| Cualquier otra cosa (monto o asset distinto, captures ≠ `gross`, payout repetido) | `mismatched` + discrepancia `settlement_mismatch` (`high` por defecto) |
+
+`settled` y `mismatched` son finales; el lote solo se evalúa mientras está `open` (`OpenSettlementBatches` los bloquea `FOR UPDATE`). La fila del payout solo se referencia: el matching ADR-010 sigue emparejándola con el asiento de payout del ledger. Los reembolsos dentro de un lote no se netean todavía (se agregaría un campo `refunds` cuando un PSP los reporte aparte).
+
+**Discrepancias sin run.** Estas excepciones se crean fuera de un run (o en el run que evaluó el lote), así que toda discrepancia ahora lleva `source_id` y `run_id` puede ser `null` (migración recon `0006`, que rellena `source_id` desde el run de cada fila existente). **Los kinds `balance_mismatch` y `settlement_mismatch` aún no se publican como `recon.discrepancy.detected`**: el evento exige `run_id` y no tiene esos kinds. Se ven por la API y por la cola de vencidas (`overdue=true`).
+
 ## Excepciones: dueño, severidad, SLA y antigüedad
 
 Cada discrepancia es una *excepción* con estos campos extra (migración `0004`):
 
-- `severity` (`low|medium|high|critical`): el run asigna la de por defecto según el `kind` (`amount_mismatch` y `duplicate` → `high`; el resto → `medium`); se cambia con `PATCH`.
+- `severity` (`low|medium|high|critical`): se asigna la de por defecto según el `kind` (`balance_mismatch` → `critical`; `amount_mismatch`, `duplicate` y `settlement_mismatch` → `high`; el resto → `medium`); se cambia con `PATCH`.
 - `owner`: handle del responsable (id de usuario, slug de equipo, `api_key:<id>`) o `null` si no tiene. Debe cumplir `^[A-Za-z0-9._:-]{1,128}$`; `""` desasigna. **Nunca un email ni un nombre**: el owner se copia al audit log, y así este se mantiene libre de PII.
 - `due_at`: fecha límite del SLA = `created_at` + SLA de la severidad. Cambiar la severidad la recalcula desde `created_at`, así que subir la severidad de una excepción vieja puede dejarla vencida de inmediato.
 - `resolved_at`: se fija al pasar a `resolved` y se borra al reabrir (`open`/`investigating`); es no nulo si y solo si `status = resolved`.

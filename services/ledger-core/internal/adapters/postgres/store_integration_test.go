@@ -291,6 +291,12 @@ func TestReverseTransaction(t *testing.T) {
 	if n := countOutbox(t, pool, f.tenantID, events.TopicTransactionReversed); n != 1 {
 		t.Errorf("outbox reversed events = %d, want 1", n)
 	}
+	// The compensating transaction is announced as posted too, so mirrors of
+	// postings (reconciliation) see it: one .posted for the original, one
+	// for the reversal.
+	if n := countOutbox(t, pool, f.tenantID, events.TopicTransactionPosted); n != 2 {
+		t.Errorf("outbox posted events = %d, want 2 (original + reversal)", n)
+	}
 
 	// Retrying the SAME reversal (same default key + same reason) replays the
 	// stored reversal rather than erroring (R-008 reverse idempotency).
