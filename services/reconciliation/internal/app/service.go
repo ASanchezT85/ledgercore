@@ -41,9 +41,19 @@ type TxStore interface {
 	InsertExternalTransactions(ctx context.Context, txs []domain.ExternalTransaction) error
 
 	ListUnmatchedExternals(ctx context.Context, sourceID uuid.UUID) ([]domain.ExternalTransaction, error)
-	ListMirrorEntries(ctx context.Context) ([]domain.MirrorEntry, error)
-	MarkExternalMatched(ctx context.Context, externalID, entryID uuid.UUID) error
+	// ListMirrorEntries returns free entries (not in a match), optionally
+	// only those on one account.
+	ListMirrorEntries(ctx context.Context, accountID *uuid.UUID) ([]domain.MirrorEntry, error)
+	// InsertMatch fails with domain.ErrConflict when a row or entry of the
+	// match was paired meanwhile.
+	InsertMatch(ctx context.Context, m domain.MatchRecord) error
 	MarkExternalDisputed(ctx context.Context, externalID uuid.UUID) error
+
+	// InsertMatchRule stores the source's next rule version and returns it.
+	InsertMatchRule(ctx context.Context, r domain.MatchRule) (domain.MatchRule, error)
+	ListMatchRules(ctx context.Context, sourceID uuid.UUID) ([]domain.MatchRule, error)
+	// GetMatchRule returns a version, or the latest when version is 0.
+	GetMatchRule(ctx context.Context, sourceID uuid.UUID, version int) (domain.MatchRule, error)
 
 	InsertRun(ctx context.Context, run domain.Run) error
 	UpdateRun(ctx context.Context, run domain.Run) error
@@ -176,12 +186,58 @@ func (s *Service) ImportStatement(ctx context.Context, tenantID, sourceID uuid.U
 	return imp, nil
 }
 
-// StartRun executes the naive matcher for a source synchronously, inside one
-// tenant transaction: match updates, discrepancies, outbox events and run
-// counters all commit together.
-func (s *Service) StartRun(ctx context.Context, tenantID, sourceID uuid.UUID) (domain.Run, error) {
+// CreateMatchRule stores the next version of a source's match rule
+// (ADR-010). Rules are immutable; a change is a new version.
+func (s *Service) CreateMatchRule(ctx context.Context, tenantID uuid.UUID, r domain.MatchRule) (domain.MatchRule, error) {
+	if err := r.Validate(); err != nil {
+		return domain.MatchRule{}, invalid("%s", err.Error())
+	}
+	r.ID, r.TenantID, r.CreatedAt = newID(), tenantID, time.Now().UTC()
+	var out domain.MatchRule
+	err := s.store.Within(ctx, tenantID, func(tx TxStore) error {
+		if _, err := tx.GetSource(ctx, r.SourceID); err != nil {
+			return err
+		}
+		var err error
+		if out, err = tx.InsertMatchRule(ctx, r); err != nil {
+			return err
+		}
+		return tx.RecordAudit(ctx, audit.Event{
+			TenantID: tenantID, Action: "match_rule.create", ResourceType: "match_rule", ResourceID: out.ID.String(),
+			After: map[string]any{
+				"source_id": out.SourceID, "version": out.Version, "cardinality": out.Cardinality,
+				"group_by": out.GroupBy, "metadata_key": out.MetadataKey, "account_id": out.AccountID,
+				"amount_tolerance": out.AmountTolerance,
+			},
+		})
+	})
+	return out, err
+}
+
+// ListMatchRules returns every version of a source's rule, newest first.
+func (s *Service) ListMatchRules(ctx context.Context, tenantID, sourceID uuid.UUID) ([]domain.MatchRule, error) {
+	var out []domain.MatchRule
+	err := s.store.Within(ctx, tenantID, func(tx TxStore) error {
+		if _, err := tx.GetSource(ctx, sourceID); err != nil {
+			return err
+		}
+		var err error
+		out, err = tx.ListMatchRules(ctx, sourceID)
+		return err
+	})
+	return out, err
+}
+
+// StartRun executes the matcher for a source synchronously, inside one
+// tenant transaction: matches, discrepancies, outbox events and run counters
+// all commit together. ruleVersion 0 runs the source's latest rule, or the
+// built-in DefaultRule when the source has none.
+func (s *Service) StartRun(ctx context.Context, tenantID, sourceID uuid.UUID, ruleVersion int) (domain.Run, error) {
 	if sourceID == uuid.Nil {
 		return domain.Run{}, invalid("source_id is required")
+	}
+	if ruleVersion < 0 {
+		return domain.Run{}, invalid("rule_version must be positive")
 	}
 
 	run := domain.Run{
@@ -196,6 +252,18 @@ func (s *Service) StartRun(ctx context.Context, tenantID, sourceID uuid.UUID) (d
 		if _, err := tx.GetSource(ctx, sourceID); err != nil {
 			return err
 		}
+		rule, err := tx.GetMatchRule(ctx, sourceID, ruleVersion)
+		switch {
+		case errors.Is(err, domain.ErrNotFound) && ruleVersion == 0:
+			rule = domain.DefaultRule()
+		case errors.Is(err, domain.ErrNotFound):
+			return invalid("source has no match rule version %d", ruleVersion)
+		case err != nil:
+			return err
+		default:
+			run.RuleID = &rule.ID
+		}
+		run.RuleVersion = rule.Version
 		if err := tx.InsertRun(ctx, run); err != nil {
 			return err
 		}
@@ -204,24 +272,32 @@ func (s *Service) StartRun(ctx context.Context, tenantID, sourceID uuid.UUID) (d
 		if err != nil {
 			return err
 		}
-		mirror, err := tx.ListMirrorEntries(ctx)
+		mirror, err := tx.ListMirrorEntries(ctx, rule.AccountID)
 		if err != nil {
 			return err
 		}
 
-		result := domain.MatchNaive(externals, mirror)
+		result := domain.Match(rule, externals, mirror)
 
-		for _, m := range result.Matches {
-			if err := tx.MarkExternalMatched(ctx, m.ExternalID, m.EntryID); err != nil {
+		for _, g := range result.Matches {
+			if err := tx.InsertMatch(ctx, domain.MatchRecord{
+				ID: newID(), TenantID: tenantID, RunID: run.ID, RuleID: run.RuleID, RuleVersion: run.RuleVersion,
+				Cardinality: rule.Cardinality, ExternalIDs: g.ExternalIDs, EntryIDs: g.EntryIDs, CreatedAt: time.Now().UTC(),
+			}); err != nil {
 				return err
 			}
+			run.MatchedCount += len(g.ExternalIDs)
 		}
 		for _, f := range result.Findings {
+			rows := append([]domain.ExternalTransaction{f.External}, f.Others...)
+			run.UnmatchedCount += len(rows)
 			// amount_mismatch and duplicate rows are actively disputed so they
 			// are not silently reconciled later.
 			if f.Kind == domain.KindAmountMismatch || f.Kind == domain.KindDuplicate {
-				if err := tx.MarkExternalDisputed(ctx, f.External.ID); err != nil {
-					return err
+				for _, x := range rows {
+					if err := tx.MarkExternalDisputed(ctx, x.ID); err != nil {
+						return err
+					}
 				}
 			}
 			disc := discrepancyFromFinding(run, f)
@@ -245,8 +321,6 @@ func (s *Service) StartRun(ctx context.Context, tenantID, sourceID uuid.UUID) (d
 
 		now := time.Now().UTC()
 		run.Status = domain.RunCompleted
-		run.MatchedCount = len(result.Matches)
-		run.UnmatchedCount = len(result.Findings)
 		run.FinishedAt = &now
 		return tx.UpdateRun(ctx, run)
 	})
@@ -391,6 +465,14 @@ func discrepancyFromFinding(run domain.Run, f domain.Finding) domain.Discrepancy
 		"external_amount": strconv.FormatInt(f.External.Amount, 10),
 		"asset":           f.External.Asset,
 		"detail":          f.Detail,
+		"rule_version":    run.RuleVersion,
+	}
+	if len(f.Others) > 0 {
+		ids := []string{f.External.ID.String()}
+		for _, x := range f.Others {
+			ids = append(ids, x.ID.String())
+		}
+		details["group_external_ids"] = ids
 	}
 	if f.Entry != nil {
 		details["entry_id"] = f.Entry.ID.String()

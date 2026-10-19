@@ -80,7 +80,12 @@ func TestReconRLSCrossTenantIsolation(t *testing.T) {
 			return err
 		}
 		disc.SetSeverity(domain.DefaultSeverity(disc.Kind))
-		return tx.InsertDiscrepancy(ctx, disc)
+		if err := tx.InsertDiscrepancy(ctx, disc); err != nil {
+			return err
+		}
+		_, err := tx.InsertMatchRule(ctx, domain.MatchRule{ID: uuid.New(), TenantID: tenantA, SourceID: src.ID,
+			Cardinality: domain.OneToOne, GroupBy: domain.GroupByReference, CreatedAt: time.Now().UTC()})
+		return err
 	}); err != nil {
 		t.Fatalf("seed tenant A: %v", err)
 	}
@@ -101,6 +106,12 @@ func TestReconRLSCrossTenantIsolation(t *testing.T) {
 			}
 			if got, err := tx.ListUnmatchedExternals(ctx, src.ID); err != nil || len(got) != 0 {
 				t.Errorf("ListUnmatchedExternals: want 0 rows, got %d err=%v", len(got), err)
+			}
+			if got, err := tx.ListMatchRules(ctx, src.ID); err != nil || len(got) != 0 {
+				t.Errorf("ListMatchRules: want 0 rows, got %d err=%v", len(got), err)
+			}
+			if _, err := tx.GetMatchRule(ctx, src.ID, 0); err != domain.ErrNotFound {
+				t.Errorf("GetMatchRule: want ErrNotFound, got %v", err)
 			}
 			if got, err := tx.SourceSummaries(ctx); err != nil || len(got) != 0 {
 				t.Errorf("SourceSummaries: want 0 rows, got %d err=%v", len(got), err)

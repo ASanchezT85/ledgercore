@@ -35,11 +35,13 @@ var statements = []struct {
 	sql   string
 }{
 	{"discrepancies", `DELETE FROM discrepancies WHERE tenant_id = $1`},
-	{"reconciliation_runs", `DELETE FROM reconciliation_runs WHERE tenant_id = $1`},
 	{"external_transactions", `DELETE FROM external_transactions WHERE tenant_id = $1`},
+	{"ledger_entries_mirror", `DELETE FROM ledger_entries_mirror WHERE tenant_id = $1`},
+	{"matches", `DELETE FROM matches WHERE tenant_id = $1`},
+	{"reconciliation_runs", `DELETE FROM reconciliation_runs WHERE tenant_id = $1`},
+	{"match_rules", `DELETE FROM match_rules WHERE tenant_id = $1`},
 	{"imports", `DELETE FROM imports WHERE tenant_id = $1`},
 	{"sources", `DELETE FROM sources WHERE tenant_id = $1`},
-	{"ledger_entries_mirror", `DELETE FROM ledger_entries_mirror WHERE tenant_id = $1`},
 	{"outbox", `DELETE FROM outbox WHERE tenant_id = $1`},
 }
 
