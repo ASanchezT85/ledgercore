@@ -305,6 +305,12 @@ breaking change; each one is listed here explicitly.
   trying a request reached their own machine. Off localhost, the reference now
   points requests at the page's own origin; local development keeps the spec
   servers.
+- **The landing's "How it works" example was not the real API.** The curl
+  snippet targeted a made-up host (`api.ledgercore.dev`) with path-string
+  `ledger`/`account` fields and numeric amounts. It now shows the actual
+  `POST /v1/transactions` request (`ledger_id`, account ids, string-encoded
+  minor-unit amounts, `Idempotency-Key` header, `X-Tenant-Id` against
+  `localhost:8081`) and the real `201` response captured from the compose stack.
 
 ## [0.1.0] — 2026-08-31
 
