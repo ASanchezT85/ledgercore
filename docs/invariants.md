@@ -150,13 +150,25 @@ and `held` are reported separately, along with the gross `posted_debits` and
 **same transaction** as the postings that move it, so it is a cache that cannot
 lag, and a verifier can recompute it from scratch and detect drift.
 
-**Enforced by:** App, with a DB-side verifier
-(`ledger.verify_account_balances`, `0006_balance_verifier.sql`).
+`held` is derived the same way, from the active holds. When the cache does
+drift (a manual `UPDATE`, a bug), `ledger.rebuild_account_balances` recomputes
+it from postings and holds under the posting path's locks, in one transaction,
+and touches only the rows that differ.
+
+**Enforced by:** App, with a DB-side verifier and rebuild
+(`ledger.verify_account_balances`, `ledger.rebuild_account_balances`,
+`0013_rebuild_account_balances.sql`; operator command `ledger-core
+rebuild-balances`).
 
 **Tests:**
 - `TestBalanceMath`, `TestRunningBalance`
 - `TestVerifyBalancesDetectsDrift` — drift between the materialised balance and
   the postings is detected rather than trusted.
+- `TestRebuildBalancesFixesDrift` — wrong posted and held figures, a missing
+  and an orphan row are reported by the dry run, fixed per account and per
+  ledger, and a second run writes nothing.
+- `TestRebuildBalancesUnderConcurrentTraffic` — rebuilds racing postings and
+  hold releases lose no delta.
 - `TestTrialBalanceAsOfReconstructsHistory` — the balance at a past date is
   reconstructed by aggregating postings over their transaction's `effective_at`.
 - `TestStatementOpeningRunningClosing` — opening + movements = closing.

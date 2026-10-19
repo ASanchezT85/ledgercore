@@ -90,6 +90,23 @@ Los montos viajan como string de int64 en unidades mínimas
 
 Ver `.env.example` (credenciales solo de desarrollo).
 
+## Reconstruir las proyecciones de saldo
+
+`account_balances` se deriva de los postings y de los holds activos. Si se
+desvía (un `UPDATE` manual, un bug), el subcomando `rebuild-balances` lo
+recalcula, con el mismo rol de base que el servicio y sin abrir ningún puerto:
+
+```bash
+# dry run: solo reporta el drift (una línea JSON por fila + resumen)
+docker compose exec ledger-core /ledger-core rebuild-balances -tenant <uuid> -ledger <uuid>
+# corrige; -account <uuid> limita a una cuenta del libro
+docker compose exec ledger-core /ledger-core rebuild-balances -tenant <uuid> -ledger <uuid> -apply
+```
+
+Toma los locks del posteo en su orden (libro, cuentas por id, filas de saldo)
+y reescribe todo en una transacción; correrlo dos veces no cambia nada. Con
+`-apply` bloquea los movimientos de las cuentas afectadas mientras dura.
+
 ## Desarrollo
 
 ```bash

@@ -15,6 +15,17 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Rebuild of the balance projections.** `ledger.rebuild_account_balances`
+  recomputes `account_balances` from postings and active holds for a ledger or
+  one account: a dry run reports the drift, `apply` rewrites only the drifted
+  rows in one transaction under the posting path's locks (ledger, accounts by
+  id, balance rows), so concurrent postings and hold captures/releases lose
+  nothing; a second run changes nothing. Operators run it with
+  `ledger-core rebuild-balances -tenant … -ledger … [-account …] [-apply]`
+  inside the container — no endpoint, no new credential. The verifier now also
+  checks `held` and takes an optional account. Migration
+  `0013_rebuild_account_balances`, invariant I-6.
+
 - **Parent accounts are aggregates.** Account names form a tree on `:`
   (`assets:cash:usd` lives under `assets:cash` and `assets`). An account with
   children cannot receive transactions or holds (new 422

@@ -3,6 +3,8 @@
 
 // Command server runs the ledger-core service: the double-entry transactional
 // engine of LedgerCore. See README.md for configuration and endpoints.
+// `server rebuild-balances` is the operator tool that rebuilds the balance
+// projections instead (see rebuild.go).
 package main
 
 import (
@@ -75,6 +77,13 @@ func getenv(key, fallback string) string {
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	if len(os.Args) > 1 && os.Args[1] == "rebuild-balances" {
+		if err := rebuildBalances(context.Background(), os.Args[2:], os.Stdout); err != nil {
+			slog.Error("rebuild-balances", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		slog.Error("fatal", "error", err)
 		os.Exit(1)
