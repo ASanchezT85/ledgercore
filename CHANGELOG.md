@@ -7,6 +7,13 @@ breaking change; each one is listed here explicitly.
 
 ## [Unreleased]
 
+### Operations
+
+- **Daily golden scenarios against the hosted demo**: `infra/host/ledgercore-golden`
+  (cron 05:40 UTC) runs `examples/golden-scenarios.sh` with `SIGNUP=1` against the
+  public URL and logs one line per run to `/var/log/ledgercore-golden.log`, with
+  the full output when a scenario fails. Install steps in `docs/host-hardening.md`.
+
 ### Fixed
 
 - **Sandbox signups with the same company name no longer collide** (identity).
