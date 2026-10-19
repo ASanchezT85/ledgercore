@@ -10,6 +10,8 @@ Files in [`infra/host/`](../infra/host/) are installed as-is:
 | `apt-52ledgercore-reboot` | `/etc/apt/apt.conf.d/52ledgercore-reboot` | reboot at 04:30 UTC when a security update needs it |
 | `ledgercore-diskcheck` | `/usr/local/sbin/ledgercore-diskcheck` (700) | hourly healthchecks.io ping, `/fail` above 85 % disk |
 | `ledgercore-diskcheck.cron` | `/etc/cron.d/ledgercore-diskcheck` (644) | runs the disk check at minute 7 |
+| `ledgercore-golden` | `/usr/local/sbin/ledgercore-golden` (700) | `examples/golden-scenarios.sh` against the public URL in a throwaway sandbox tenant; one line per run in `/var/log/ledgercore-golden.log`, full output on failure |
+| `ledgercore-golden.cron` | `/etc/cron.d/ledgercore-golden` (644) | runs it daily at 05:40 UTC (after the backup and the reboot window) |
 
 `unattended-upgrades` ships enabled on Ubuntu. The automatic reboot is safe because every
 long-running service in `docker-compose.sandbox.yml` has `restart: unless-stopped`; the
@@ -28,4 +30,7 @@ install -m 644 infra/host/fail2ban-sshd.local /etc/fail2ban/jail.d/sshd.local &&
 install -m 644 infra/host/apt-52ledgercore-reboot /etc/apt/apt.conf.d/52ledgercore-reboot
 install -m 700 infra/host/ledgercore-diskcheck /usr/local/sbin/
 install -m 644 infra/host/ledgercore-diskcheck.cron /etc/cron.d/ledgercore-diskcheck
+install -m 700 infra/host/ledgercore-golden /usr/local/sbin/
+install -m 644 infra/host/ledgercore-golden.cron /etc/cron.d/ledgercore-golden
+ledgercore-golden   # first run by hand; prints "<time> ok <sha> passed: N failed: 0 ..."
 ```
