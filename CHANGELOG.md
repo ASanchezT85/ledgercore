@@ -15,6 +15,22 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Journal sequence and hash chain per ledger.** Every posted entry now has a
+  gap-free `journal_number` per ledger plus `prev_hash` and `entry_hash`
+  (SHA-256 over a documented canonical form v1 that covers ids, ledger,
+  position, previous hash, effective date, reference, description, postings
+  and metadata; 32 zero bytes as genesis). The link is assigned at COMMIT by a
+  deferred constraint trigger under a per-ledger advisory lock, for every
+  posted transaction whatever wrote it; drafts get theirs when posted; the
+  guard makes it immutable. New operator commands: `ledger-core verify-chain
+  -tenant … -ledger … [-anchor file|-]` recomputes the chain, reports every
+  broken link and exits 1 when broken or when it no longer matches an anchor;
+  `ledger-core anchor-heads -tenant …` prints each ledger's head
+  (`ledgercore.anchor.v1` JSON lines) to publish outside the database.
+  Migration `0014_journal_hash_chain` backfills existing ledgers in posting
+  order (no post-deploy command). Invariant I-2a; format and anchoring runbook
+  in `docs/ledger-hash-chain.md`.
+
 - **Rebuild of the balance projections.** `ledger.rebuild_account_balances`
   recomputes `account_balances` from postings and active holds for a ledger or
   one account: a dry run reports the drift, `apply` rewrites only the drifted

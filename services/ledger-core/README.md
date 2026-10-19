@@ -107,6 +107,25 @@ Toma los locks del posteo en su orden (libro, cuentas por id, filas de saldo)
 y reescribe todo en una transacción; correrlo dos veces no cambia nada. Con
 `-apply` bloquea los movimientos de las cuentas afectadas mientras dura.
 
+## Cadena de hashes del diario y anclaje
+
+Cada asiento posteado lleva `journal_number` (secuencia sin huecos por libro),
+`prev_hash` y `entry_hash` (SHA-256 de su forma canónica, que incluye el hash
+anterior). Se asignan al COMMIT, con lock por libro (migración `0014`). Para
+verificar un libro y anclar los heads fuera de la base:
+
+```bash
+# recalcula la cadena; una línea JSON por eslabón roto + resumen; exit 1 si está rota
+docker compose exec ledger-core /ledger-core verify-chain -tenant <uuid> -ledger <uuid>
+# head de cada libro de los tenants dados (JSON lines, formato ledgercore.anchor.v1)
+docker compose exec -T ledger-core /ledger-core anchor-heads -tenant <uuid>[,<uuid>...] > anchor.jsonl
+# verifica además contra un ancla publicada antes
+docker compose exec -T ledger-core /ledger-core verify-chain -tenant <uuid> -ledger <uuid> -anchor - < anchor.jsonl
+```
+
+Formato canónico, problemas que reporta y runbook del anclaje diario:
+[`docs/ledger-hash-chain.md`](../../docs/ledger-hash-chain.md).
+
 ## Desarrollo
 
 ```bash
