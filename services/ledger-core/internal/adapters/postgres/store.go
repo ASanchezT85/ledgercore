@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/events"
 	"github.com/ASanchezT85/ledgercore/libs/go/httpx"
 	"github.com/ASanchezT85/ledgercore/libs/go/money"
@@ -370,10 +371,21 @@ func (s *Store) UpdateAccount(ctx context.Context, tenantID, id uuid.UUID, u dom
 			id, after.Status, after.AllowNegative); err != nil {
 			return err
 		}
+		if err := audit.Record(ctx, tx, audit.Event{
+			TenantID: tenantID, Action: "account.update", ResourceType: "account", ResourceID: id.String(),
+			Before: accountControls(before), After: accountControls(after),
+		}); err != nil {
+			return err
+		}
 		return insertOutbox(ctx, tx, events.TopicAccountUpdated, tenantID,
 			app.NewAccountUpdatedEvent(before, after, now))
 	})
 	return out, mapErr(err)
+}
+
+// accountControls is the audited state of an account: the fields PATCH changes.
+func accountControls(a domain.Account) map[string]any {
+	return map[string]any{"status": a.Status, "allow_negative": a.AllowNegative}
 }
 
 // loadOwnBalancesTx returns one Balance row per asset the account itself has
@@ -1392,6 +1404,13 @@ func (s *Store) CreateHold(ctx context.Context, h domain.Hold) (domain.Hold, boo
 		if err := insertOutbox(ctx, tx, events.TopicHoldCreated, h.TenantID, payload); err != nil {
 			return err
 		}
+		if err := audit.Record(ctx, tx, audit.Event{
+			TenantID: h.TenantID, Action: "hold.create", ResourceType: "hold", ResourceID: h.ID.String(),
+			After: map[string]any{"status": h.Status, "account_id": h.AccountID,
+				"amount": payload.Amount, "expires_at": h.ExpiresAt},
+		}); err != nil {
+			return err
+		}
 		out = h
 		return nil
 	})
@@ -1494,6 +1513,14 @@ func (s *Store) CaptureHold(ctx context.Context, tenantID, id uuid.UUID, amount 
 		if err := insertOutbox(ctx, tx, events.TopicHoldCaptured, h.TenantID, payload); err != nil {
 			return err
 		}
+		if err := audit.Record(ctx, tx, audit.Event{
+			TenantID: h.TenantID, Action: "hold.capture", ResourceType: "hold", ResourceID: h.ID.String(),
+			Before: map[string]any{"status": h.Status},
+			After: map[string]any{"status": domain.HoldCaptured,
+				"captured_amount": payload.CapturedAmount, "transaction_id": transactionID},
+		}); err != nil {
+			return err
+		}
 		h.Status = domain.HoldCaptured
 		h.CapturedTransactionID = transactionID
 		out = h
@@ -1529,6 +1556,13 @@ func (s *Store) ReleaseHold(ctx context.Context, tenantID, id uuid.UUID, now tim
 			ReleasedAt: now,
 		}
 		if err := insertOutbox(ctx, tx, events.TopicHoldReleased, h.TenantID, payload); err != nil {
+			return err
+		}
+		if err := audit.Record(ctx, tx, audit.Event{
+			TenantID: h.TenantID, Action: "hold.release", ResourceType: "hold", ResourceID: h.ID.String(),
+			Before: map[string]any{"status": h.Status},
+			After:  map[string]any{"status": domain.HoldReleased},
+		}); err != nil {
 			return err
 		}
 		h.Status = domain.HoldReleased
@@ -1796,7 +1830,18 @@ func (s *Store) RebuildBalances(ctx context.Context, tenantID, ledgerID uuid.UUI
 			}
 			out = append(out, d)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		// Every -apply run is recorded, even one that found no drift; the dry
+		// run (and the verifier built on it) changes nothing and leaves no row.
+		if !apply {
+			return nil
+		}
+		return audit.Record(ctx, tx, audit.Event{
+			TenantID: tenantID, Action: "balances.rebuild", ResourceType: "ledger", ResourceID: ledgerID.String(),
+			After: map[string]any{"account_id": accountID, "drifted_rows": len(out)},
+		})
 	})
 	return out, err
 }

@@ -7,13 +7,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/httpx"
+	"github.com/ASanchezT85/ledgercore/libs/go/pgxutil"
 	"github.com/ASanchezT85/ledgercore/services/identity/internal/domain"
 )
 
@@ -32,12 +35,21 @@ func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
 // ---- Tenants ----------------------------------------------------------------
 
-// CreateTenant inserts a tenant; a duplicate slug maps to domain.ErrSlugConflict.
+// CreateTenant inserts a tenant and its audit row; a duplicate slug maps to
+// domain.ErrSlugConflict.
 func (s *Store) CreateTenant(ctx context.Context, t domain.Tenant) error {
-	_, err := s.pool.Exec(ctx,
-		`INSERT INTO tenants (id, name, slug, status, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6)`,
-		t.ID, t.Name, t.Slug, t.Status, t.CreatedAt, t.ExpiresAt,
-	)
+	err := pgxutil.WithSystemTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO tenants (id, name, slug, status, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6)`,
+			t.ID, t.Name, t.Slug, t.Status, t.CreatedAt, t.ExpiresAt,
+		); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{
+			TenantID: t.ID, Action: "tenant.create", ResourceType: "tenant", ResourceID: t.ID.String(),
+			After: map[string]any{"name": t.Name, "slug": t.Slug, "status": t.Status},
+		})
+	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == uniqueViolation {
 		return domain.ErrSlugConflict
@@ -99,18 +111,27 @@ func (s *Store) ListTenants(ctx context.Context, limit int, cursor httpx.Cursor)
 
 // ---- API keys ----------------------------------------------------------------
 
-// CreateAPIKey inserts a key (hash + prefix only).
+// CreateAPIKey inserts a key (hash + prefix only) and its audit row, which
+// carries neither.
 func (s *Store) CreateAPIKey(ctx context.Context, k domain.APIKey) error {
 	scopes := k.Scopes
 	if scopes == nil {
 		// The column is NOT NULL; a nil slice would encode as SQL NULL.
 		scopes = []string{}
 	}
-	_, err := s.pool.Exec(ctx,
-		`INSERT INTO api_keys (id, tenant_id, environment, name, key_prefix, secret_hash, scopes, created_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		k.ID, k.TenantID, k.Environment, k.Name, k.KeyPrefix, k.SecretHash, scopes, k.CreatedAt,
-	)
+	err := pgxutil.WithSystemTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO api_keys (id, tenant_id, environment, name, key_prefix, secret_hash, scopes, created_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			k.ID, k.TenantID, k.Environment, k.Name, k.KeyPrefix, k.SecretHash, scopes, k.CreatedAt,
+		); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{
+			TenantID: k.TenantID, Action: "api_key.create", ResourceType: "api_key", ResourceID: k.ID.String(),
+			After: map[string]any{"environment": k.Environment, "name": k.Name, "scopes": scopes},
+		})
+	})
 	if err != nil {
 		return fmt.Errorf("postgres: insert api key: %w", err)
 	}
@@ -147,14 +168,31 @@ func (s *Store) FindAPIKeysByPrefix(ctx context.Context, prefix string) ([]domai
 // RevokeAPIKey marks a key revoked. Revoking twice is a no-op; a missing key
 // is domain.ErrNotFound.
 func (s *Store) RevokeAPIKey(ctx context.Context, id uuid.UUID) error {
-	tag, err := s.pool.Exec(ctx,
-		`UPDATE api_keys SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL`,
-		id,
-	)
+	revoked := false
+	err := pgxutil.WithSystemTx(ctx, s.pool, func(tx pgx.Tx) error {
+		var tenantID uuid.UUID
+		var revokedAt time.Time
+		err := tx.QueryRow(ctx,
+			`UPDATE api_keys SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL
+			 RETURNING tenant_id, revoked_at`,
+			id,
+		).Scan(&tenantID, &revokedAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		revoked = true
+		return audit.Record(ctx, tx, audit.Event{
+			TenantID: tenantID, Action: "api_key.revoke", ResourceType: "api_key", ResourceID: id.String(),
+			Before: map[string]any{"revoked_at": nil}, After: map[string]any{"revoked_at": revokedAt},
+		})
+	})
 	if err != nil {
 		return fmt.Errorf("postgres: revoke api key: %w", err)
 	}
-	if tag.RowsAffected() > 0 {
+	if revoked {
 		return nil
 	}
 	// Nothing updated: either already revoked (idempotent success) or absent.

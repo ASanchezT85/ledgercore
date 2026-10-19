@@ -4,7 +4,8 @@
 // Command server runs the ledger-core service: the double-entry transactional
 // engine of LedgerCore. See README.md for configuration and endpoints.
 // `server rebuild-balances` is the operator tool that rebuilds the balance
-// projections instead (see rebuild.go).
+// projections instead (see rebuild.go), and `server audit-log` prints a
+// tenant's audit trail (libs/go/audit).
 package main
 
 import (
@@ -20,6 +21,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/events"
 	"github.com/ASanchezT85/ledgercore/libs/go/obs"
 	"github.com/ASanchezT85/ledgercore/libs/go/pgxutil"
@@ -80,6 +82,13 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "rebuild-balances" {
 		if err := rebuildBalances(context.Background(), os.Args[2:], os.Stdout); err != nil {
 			slog.Error("rebuild-balances", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "audit-log" {
+		if err := audit.RunCLI(context.Background(), os.Args[2:], serviceSchema, os.Stdout); err != nil {
+			slog.Error("audit-log", "error", err)
 			os.Exit(1)
 		}
 		return

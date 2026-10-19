@@ -28,6 +28,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/events"
 	"github.com/ASanchezT85/ledgercore/libs/go/httpx"
 	"github.com/ASanchezT85/ledgercore/libs/go/ident"
@@ -37,6 +38,8 @@ import (
 
 // fakeTxStore satisfies app.TxStore with empty/no-op behavior.
 type fakeTxStore struct{}
+
+func (fakeTxStore) RecordAudit(context.Context, audit.Event) error { return nil }
 
 func (fakeTxStore) InsertSource(context.Context, domain.Source) error { return nil }
 func (fakeTxStore) ListSources(context.Context, int, httpx.Cursor) ([]domain.Source, error) {

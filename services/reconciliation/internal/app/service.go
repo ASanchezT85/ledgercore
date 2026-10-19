@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/events"
 
 	"github.com/ASanchezT85/ledgercore/libs/go/httpx"
@@ -56,6 +57,10 @@ type TxStore interface {
 	SourceSummaries(ctx context.Context) ([]domain.SourceSummary, error)
 
 	InsertOutboxEnvelope(ctx context.Context, env events.Envelope) error
+
+	// RecordAudit appends a privileged action to audit_log in this
+	// transaction.
+	RecordAudit(ctx context.Context, e audit.Event) error
 }
 
 // Store is the storage port. Within opens a tenant-scoped transaction
@@ -300,6 +305,7 @@ func (s *Service) UpdateDiscrepancy(ctx context.Context, tenantID, id uuid.UUID,
 		if err != nil {
 			return err
 		}
+		prev := d.Status
 		d.Status = status
 		if resolutionNote != "" {
 			if d.Details == nil {
@@ -308,6 +314,15 @@ func (s *Service) UpdateDiscrepancy(ctx context.Context, tenantID, id uuid.UUID,
 			d.Details["resolution_note"] = resolutionNote
 		}
 		if err := tx.UpdateDiscrepancy(ctx, d); err != nil {
+			return err
+		}
+		// The note is free text (it may name people), so only its presence
+		// is audited.
+		if err := tx.RecordAudit(ctx, audit.Event{
+			TenantID: tenantID, Action: "discrepancy.update", ResourceType: "discrepancy", ResourceID: id.String(),
+			Before: map[string]any{"status": prev},
+			After:  map[string]any{"status": status, "resolution_note_set": resolutionNote != ""},
+		}); err != nil {
 			return err
 		}
 		out = d

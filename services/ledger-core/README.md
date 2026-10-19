@@ -105,7 +105,18 @@ docker compose exec ledger-core /ledger-core rebuild-balances -tenant <uuid> -le
 
 Toma los locks del posteo en su orden (libro, cuentas por id, filas de saldo)
 y reescribe todo en una transacción; correrlo dos veces no cambia nada. Con
-`-apply` bloquea los movimientos de las cuentas afectadas mientras dura.
+`-apply` bloquea los movimientos de las cuentas afectadas mientras dura. Cada
+corrida con `-apply` queda en la auditoría.
+
+## Auditoría
+
+Las acciones privilegiadas (PATCH de cuentas, holds, `rebuild-balances -apply`,
+purga de tenant) dejan una fila en `audit_log`, en la misma transacción. Para
+leerla (ver [`docs/audit-log.md`](../../docs/audit-log.md)):
+
+```bash
+docker compose exec ledger-core /ledger-core audit-log -tenant <uuid> [-from 2026-10-01T00:00:00Z] [-to …]
+```
 
 ## Desarrollo
 

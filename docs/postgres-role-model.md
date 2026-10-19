@@ -96,6 +96,7 @@ consecuencias graves:
 | `ledgercore_recon_rt` | sí | no | no | no | **no** | idem en `recon` | **ninguno** | runtime de reconciliation |
 | `ledgercore_webhooks_rt` | sí | no | no | no | **no** | idem en `webhooks` | **ninguno** | runtime de webhooks |
 | `ledgercore_maint` | **no** | no | no | no | vía funciones | `SELECT/DELETE` en los 4 | `SELECT/DELETE` en los 4 | purga/mantenimiento (SECURITY DEFINER) |
+| `ledgercore_reader` | **no** hasta el runbook | no | no | no | **no** | — | `SELECT` por columna en los 4, **sin secretos** | reportes, BI, soporte ([`postgres-reader-role.md`](postgres-reader-role.md)) |
 
 ### DSN por servicio (dev — `infra/compose/docker-compose.yml`)
 
@@ -119,7 +120,10 @@ En su lugar, el compose trae un **one-shot `migrate`** que:
    `ledgercore_migrator`** (el único con DDL), cada una con su `search_path`;
 2. ejecuta `infra/postgres/migrate/grants.sql`, que reasigna a
    `ledgercore_maint` la propiedad de toda función `SECURITY DEFINER` de cada
-   esquema y concede `EXECUTE` al rol runtime correspondiente.
+   esquema y concede `EXECUTE` al rol runtime correspondiente;
+3. ejecuta `infra/postgres/migrate/reader-grants.sql`, que quita a `PUBLIC` el
+   `EXECUTE` de esas funciones (solo las llama su rol runtime) y, si existe,
+   resetea los permisos de `ledgercore_reader`.
 
 Los servicios declaran `depends_on: migrate: condition: service_completed_successfully`,
 así arrancan solo después de que el esquema esté migrado, y lo hacen con un rol
@@ -133,7 +137,9 @@ Localmente (Docker) y en CI se comprueba que:
 - un rol runtime **puede** hacer DML de su esquema pero **no** DDL;
 - un rol runtime **no** puede leer un esquema ajeno;
 - un rol runtime **no** puede `SET ROLE ledgercore_maint`;
-- todos los `*_rt` son `NOSUPERUSER` + `NOBYPASSRLS`.
+- todos los `*_rt` son `NOSUPERUSER` + `NOBYPASSRLS`;
+- `ledgercore_reader` nace `NOLOGIN` + `NOBYPASSRLS` y su script es idempotente;
+  las pruebas de identity y webhooks comprueban que no escribe ni lee secretos.
 
 El job `postgres role separation (init SQL)` de `.github/workflows/ci.yml`
 ejecuta estas aserciones en cada PR; el job `rls contract` prueba el

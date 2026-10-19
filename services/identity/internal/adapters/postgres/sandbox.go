@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/events"
 	"github.com/ASanchezT85/ledgercore/libs/go/pgxutil"
 	"github.com/ASanchezT85/ledgercore/services/identity/internal/domain"
@@ -128,7 +129,10 @@ func (s *Store) MarkTenantPurging(ctx context.Context, env events.Envelope) erro
 		); err != nil {
 			return fmt.Errorf("postgres: enqueue expiry event: %w", err)
 		}
-		return nil
+		return audit.Record(audit.WithActor(ctx, audit.ActorSystem), tx, audit.Event{
+			TenantID: env.TenantID, Action: "tenant.expire", ResourceType: "tenant", ResourceID: env.TenantID.String(),
+			After: map[string]any{"status": domain.TenantStatusPurging},
+		})
 	})
 }
 
@@ -174,7 +178,11 @@ func (s *Store) FinalizeTenantPurge(ctx context.Context, tenantID uuid.UUID) (in
 			return fmt.Errorf("postgres: delete tenant api keys: %w", err)
 		}
 		deletedKeys = del.RowsAffected()
-		return nil
+		return audit.Record(audit.WithActor(ctx, audit.ActorSystem), tx, audit.Event{
+			TenantID: tenantID, Action: "tenant.purge", ResourceType: "tenant", ResourceID: tenantID.String(),
+			Before: map[string]any{"status": domain.TenantStatusPurging},
+			After:  map[string]any{"status": domain.TenantStatusPurged, "api_keys_deleted": deletedKeys},
+		})
 	})
 	return deletedKeys, err
 }

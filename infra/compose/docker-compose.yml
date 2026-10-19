@@ -50,7 +50,8 @@ services:
   # Migration one-shot (LC-014 / LC-002).                                 #
   # Runs every service's goose migrations as the OWNER/MIGRATOR role, then #
   # reassigns SECURITY DEFINER functions to ledgercore_maint and grants    #
-  # EXECUTE to the runtime roles (infra/postgres/migrate/grants.sql).      #
+  # EXECUTE to the runtime roles (infra/postgres/migrate/grants.sql), then #
+  # refreshes the read-only role's grants (reader-grants.sql).             #
   # Exits when done; the Go services below run with DDL-less runtime roles  #
   # (LEDGERCORE_AUTO_MIGRATE=false) and wait for it to complete.           #
   # The migrator password is the dev-only value seeded by 01-init.sql.     #
@@ -75,6 +76,7 @@ services:
         goose -dir /repo/services/reconciliation/internal/adapters/postgres/migrations postgres "$$MIGRATOR_DSN&search_path=recon"    up
         goose -dir /repo/services/webhooks/internal/adapters/postgres/migrations       postgres "$$MIGRATOR_DSN&search_path=webhooks" up
         psql "$$MIGRATOR_DSN" -v ON_ERROR_STOP=1 -f /repo/infra/postgres/migrate/grants.sql
+        psql "$$MIGRATOR_DSN" -v ON_ERROR_STOP=1 -f /repo/infra/postgres/migrate/reader-grants.sql
     restart: "no"
     depends_on:
       postgres:

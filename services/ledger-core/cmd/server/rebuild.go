@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/pgxutil"
 
 	"github.com/ASanchezT85/ledgercore/services/ledger-core/internal/adapters/postgres"
@@ -60,6 +61,7 @@ func rebuildBalances(ctx context.Context, args []string, stdout io.Writer) error
 	}
 	defer pool.Close()
 
+	ctx = audit.WithActor(ctx, audit.ActorOperator)
 	drift, err := postgres.NewStore(pool).RebuildBalances(ctx, tenantID, ledgerID, accountID, *apply)
 	if err != nil {
 		return err

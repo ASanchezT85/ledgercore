@@ -19,6 +19,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/events"
 	"github.com/ASanchezT85/ledgercore/libs/go/obs"
 	"github.com/ASanchezT85/ledgercore/libs/go/pgxutil"
@@ -107,6 +108,14 @@ func hardeningChecks(cfg config) error {
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	if len(os.Args) > 1 && os.Args[1] == "audit-log" {
+		// Operator tool: print a tenant's audit trail (libs/go/audit).
+		if err := audit.RunCLI(context.Background(), os.Args[2:], schemaName, os.Stdout); err != nil {
+			slog.Error("audit-log", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		slog.Error("identity service exited with error", "error", err)
 		os.Exit(1)

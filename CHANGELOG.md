@@ -7,6 +7,30 @@ breaking change; each one is listed here explicitly.
 
 ## [Unreleased]
 
+### Security
+
+- **Audit log of privileged actions.** Every service keeps an append-only
+  `audit_log` in its schema (actor, tenant, action, resource, minimal
+  before/after without secrets or PII, request id, time), written in the same
+  transaction as the action. Covered: identity's admin API (tenant create, API
+  key create/revoke) and sandbox sweeper; ledger-core's account PATCH, hold
+  create/capture/release, `rebuild-balances -apply` and tenant purge; webhooks'
+  subscription create/update/secret rotation and purge; reconciliation's
+  discrepancy triage and purge. A trigger rejects UPDATE, DELETE and TRUNCATE for
+  every role, superuser included. Read it with the new `audit-log -tenant …
+  [-from …] [-to …]` subcommand of each service binary. Shared code in
+  `libs/go/audit`; migrations ledger-core `0014`, identity `0004`,
+  reconciliation `0003`, webhooks `0005`. Census in `docs/audit-log.md`.
+- **Read-only Postgres role `ledgercore_reader`** for reports, BI and support:
+  column-level `SELECT` on the four schemas except secret columns (API key
+  hashes, signing keys, webhook secrets), no writes, `NOBYPASSRLS` (tenant RLS
+  still applies). Created `NOLOGIN` by `infra/postgres/init/02-reader-role.sql`;
+  its grants are refreshed by the `migrate` one-shot
+  (`infra/postgres/migrate/reader-grants.sql`). Runbook to enable it on an
+  existing server in `docs/postgres-reader-role.md`.
+- The `SECURITY DEFINER` maintenance functions are no longer executable by
+  `PUBLIC`; only their schema's runtime role (explicit grant) can call them.
+
 ### Operations
 
 - **Daily encrypted Postgres backups for the hosted demo**: `pg_dumpall` → `gzip` →

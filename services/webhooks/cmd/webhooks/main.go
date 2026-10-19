@@ -18,6 +18,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/obs"
 	"github.com/ASanchezT85/ledgercore/libs/go/pgxutil"
 	"github.com/ASanchezT85/ledgercore/services/webhooks/internal/adapters/httpapi"
@@ -34,6 +35,14 @@ const serviceName = "webhooks"
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	if len(os.Args) > 1 && os.Args[1] == "audit-log" {
+		// Operator tool: print a tenant's audit trail (libs/go/audit).
+		if err := audit.RunCLI(context.Background(), os.Args[2:], postgres.SchemaName, os.Stdout); err != nil {
+			slog.Error("audit-log", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		slog.Error("service exited with error", "service", serviceName, "error", err)
 		os.Exit(1)

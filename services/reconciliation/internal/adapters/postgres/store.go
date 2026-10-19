@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/events"
 	"github.com/ASanchezT85/ledgercore/libs/go/pgxutil"
 
@@ -443,6 +444,10 @@ func (t *txStore) UpdateDiscrepancy(ctx context.Context, d domain.Discrepancy) e
 		return fmt.Errorf("postgres: update discrepancy: %w", err)
 	}
 	return nil
+}
+
+func (t *txStore) RecordAudit(ctx context.Context, e audit.Event) error {
+	return audit.Record(ctx, t.tx, e)
 }
 
 func (t *txStore) SourceSummaries(ctx context.Context) ([]domain.SourceSummary, error) {

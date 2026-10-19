@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/events"
 	"github.com/ASanchezT85/ledgercore/libs/go/pgxutil"
 )
@@ -70,7 +71,18 @@ func Tenant(ctx context.Context, pool *pgxpool.Pool, tenantID uuid.UUID) (map[st
 			}
 			counts[st.table] = tag.RowsAffected()
 		}
-		return nil
+		total := int64(0)
+		for _, n := range counts {
+			total += n
+		}
+		// A redelivery deletes nothing and leaves no second row.
+		if total == 0 {
+			return nil
+		}
+		return audit.Record(audit.WithActor(ctx, audit.ActorSystem), tx, audit.Event{
+			TenantID: tenantID, Action: "tenant.purge", ResourceType: "tenant", ResourceID: tenantID.String(),
+			After: map[string]any{"rows_deleted": total},
+		})
 	})
 	if err != nil {
 		return nil, err

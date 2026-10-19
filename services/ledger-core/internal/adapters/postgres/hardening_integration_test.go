@@ -26,6 +26,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/money"
 	"github.com/ASanchezT85/ledgercore/libs/go/pgxutil"
 
@@ -414,6 +415,19 @@ func TestPurgeExpiredSandboxTenant(t *testing.T) {
 	// Idempotent: a second purge finds nothing.
 	if again, err := natsconsumer.PurgeTenant(ctx, pool, f.tenantID); err != nil || again != 0 {
 		t.Errorf("second purge = (%d, %v), want (0, nil)", again, err)
+	}
+
+	// The purge is audited once (the redelivery deleted nothing), and the
+	// audit trail outlives the data it describes.
+	var purges []audit.Entry
+	for _, e := range auditTrail(t, pool, f.tenantID) {
+		if e.Action == "tenant.purge" {
+			purges = append(purges, e)
+		}
+	}
+	if len(purges) != 1 || purges[0].Actor != audit.ActorSystem ||
+		jsonField(t, purges[0].After, "rows_deleted") != float64(deleted) {
+		t.Errorf("tenant.purge audit rows = %+v, want one by system with rows_deleted=%d", purges, deleted)
 	}
 }
 
