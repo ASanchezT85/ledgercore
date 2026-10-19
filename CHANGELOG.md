@@ -77,6 +77,13 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **TypeScript and PHP SDKs in sync with the OpenAPI contract**: `holds`
+  (create/get/capture/release), accounting `periods` (create/list/transition),
+  maker-checker `adjustmentRequests` (create/list/get/approve/reject/cancel/
+  execute), `accounts.entries`/`entriesAll` (`GET /v1/accounts/{id}/entries`),
+  `hold_id` and `adjusts_period_id` on transaction creation, and the matching
+  types. Holds and adjustment requests auto-generate the `idempotency_key`
+  like `transactions.create`.
 - **"Why LedgerCore" README section**: an honest comparison table against
   Formance Ledger, TigerBeetle and Modern Treasury Ledgers, including what
   LedgerCore does not do.

@@ -19,7 +19,13 @@ final class Transactions
      * Creates a balanced transaction. `idempotency_key` is first-class: pass
      * your own to make retries safe, or the SDK generates a UUID v4.
      *
-     * @param array{ledger_id: string, idempotency_key?: string, reference?: string, description?: string, status?: string, postings: list<array{account_id: string, direction: string, amount: array{asset: string, amount: string}}>, effective_at?: string, metadata?: array<string, string|int|float|bool>} $params
+     * `hold_id` settles an active hold with this payment (only with
+     * `status: posted`): the hold is captured and linked in the same database
+     * transaction. `adjusts_period_id` makes it an adjustment of a closed
+     * period; the server only accepts those through an executed adjustment
+     * request (otherwise 422 `approval_required`).
+     *
+     * @param array{ledger_id: string, idempotency_key?: string, reference?: string, description?: string, status?: string, postings: list<array{account_id: string, direction: string, amount: array{asset: string, amount: string}}>, effective_at?: string, metadata?: array<string, string|int|float|bool>, hold_id?: string, adjusts_period_id?: string} $params
      *
      * @return array<string, mixed> The created (posted) transaction.
      */

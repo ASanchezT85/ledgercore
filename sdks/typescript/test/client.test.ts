@@ -309,3 +309,182 @@ describe("webhooks", () => {
     expect(rotated.secret).toBe("lcwh_new");
   });
 });
+
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+describe("holds", () => {
+  it("create auto-generates the idempotency key and keeps a given one", async () => {
+    const hold = { id: "h1", status: "active", transaction_id: null };
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(201, hold),
+      () => json(200, hold),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const params = { account_id: "a1", amount: { asset: "USD", amount: "2500" } };
+    await lc.holds.create(params);
+    await lc.holds.create({ ...params, idempotencyKey: "auth-1" });
+    expect(calls[1]!.method).toBe("POST");
+    expect(calls[1]!.url).toBe("http://api.test/v1/holds");
+    expect((calls[1]!.body as { idempotency_key: string }).idempotency_key).toMatch(UUID_V4);
+    expect(calls[1]!.body).toMatchObject(params);
+    expect((calls[2]!.body as { idempotency_key: string }).idempotency_key).toBe("auth-1");
+  });
+
+  it("get, capture and release hit the right paths", async () => {
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(200, { id: "h1", status: "active" }),
+      () => json(200, { id: "h1", status: "captured", transaction_id: "t1" }),
+      () => json(200, { id: "h1", status: "released" }),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    await lc.holds.get("h1");
+    const captured = await lc.holds.capture("h1", {
+      amount: { asset: "USD", amount: "2000" },
+      transaction_id: "t1",
+    });
+    const released = await lc.holds.release("h1");
+    expect(captured.status).toBe("captured");
+    expect(released.status).toBe("released");
+    expect(calls[1]!.url).toBe("http://api.test/v1/holds/h1");
+    expect(calls[2]!.method).toBe("POST");
+    expect(calls[2]!.url).toBe("http://api.test/v1/holds/h1/capture");
+    expect(calls[2]!.body).toEqual({ amount: { asset: "USD", amount: "2000" }, transaction_id: "t1" });
+    expect(calls[3]!.url).toBe("http://api.test/v1/holds/h1/release");
+    expect(calls[3]!.body).toBeUndefined();
+  });
+
+  it("transactions.create passes hold_id and adjusts_period_id through", async () => {
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(201, { id: "t1", status: "posted", adjusts_period_id: "p1" }),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const txn = await lc.transactions.create({
+      ledger_id: "l1",
+      postings: [],
+      hold_id: "h1",
+      adjusts_period_id: "p1",
+    });
+    expect(txn.adjusts_period_id).toBe("p1");
+    expect(calls[1]!.body).toMatchObject({ hold_id: "h1", adjusts_period_id: "p1" });
+  });
+});
+
+describe("periods", () => {
+  it("create, list (ledger_id) and transition (PATCH status)", async () => {
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(201, { id: "p1", status: "open" }),
+      () => json(200, { data: [{ id: "p1" }], next_cursor: null }),
+      () => json(200, { id: "p1", status: "hard_closed" }),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const body = {
+      ledger_id: "l1",
+      name: "2026-09",
+      starts_at: "2026-09-01T00:00:00Z",
+      ends_at: "2026-10-01T00:00:00Z",
+    };
+    await lc.periods.create(body);
+    const page = await lc.periods.list({ ledgerId: "l1", limit: 5 });
+    const closed = await lc.periods.transition("p1", "hard_closed");
+    expect(calls[1]!.url).toBe("http://api.test/v1/periods");
+    expect(calls[1]!.body).toEqual(body);
+    expect(page.data).toHaveLength(1);
+    expect(calls[2]!.url).toBe("http://api.test/v1/periods?ledger_id=l1&limit=5");
+    expect(closed.status).toBe("hard_closed");
+    expect(calls[3]!.method).toBe("PATCH");
+    expect(calls[3]!.url).toBe("http://api.test/v1/periods/p1");
+    expect(calls[3]!.body).toEqual({ status: "hard_closed" });
+  });
+});
+
+describe("adjustmentRequests", () => {
+  it("create auto-generates the idempotency key", async () => {
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(201, { id: "r1", status: "pending", request_hash: "ab" }),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    await lc.adjustmentRequests.create({
+      ledger_id: "l1",
+      effective_at: "2026-09-30T23:00:00Z",
+      adjusts_period_id: "p1",
+      postings: [
+        { account_id: "a1", direction: "DEBIT", amount: { asset: "USD", amount: "5000" } },
+        { account_id: "a2", direction: "CREDIT", amount: { asset: "USD", amount: "5000" } },
+      ],
+    });
+    expect(calls[1]!.url).toBe("http://api.test/v1/adjustment-requests");
+    expect(calls[1]!.method).toBe("POST");
+    expect((calls[1]!.body as { idempotency_key: string }).idempotency_key).toMatch(UUID_V4);
+    expect(calls[1]!.body).toMatchObject({ adjusts_period_id: "p1" });
+  });
+
+  it("list filters by ledger_id and status; listAll follows next_cursor", async () => {
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(200, { data: [{ id: "r1" }], next_cursor: "c1" }),
+      () => json(200, { data: [{ id: "r2" }], next_cursor: null }),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const ids: string[] = [];
+    for await (const r of lc.adjustmentRequests.listAll({ ledgerId: "l1", status: "pending", limit: 1 })) {
+      ids.push(r.id);
+    }
+    expect(ids).toEqual(["r1", "r2"]);
+    expect(calls[1]!.url).toBe("http://api.test/v1/adjustment-requests?ledger_id=l1&status=pending&limit=1");
+    expect(calls[2]!.url).toBe(
+      "http://api.test/v1/adjustment-requests?ledger_id=l1&status=pending&limit=1&cursor=c1",
+    );
+  });
+
+  it("get, approve, reject, cancel and execute hit the right paths", async () => {
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(200, { id: "r1", status: "pending" }),
+      () => json(200, { id: "r1", status: "pending", approvals: [{ approver: "api_key:x" }] }),
+      () => json(200, { id: "r1", status: "rejected" }),
+      () => json(200, { id: "r1", status: "cancelled" }),
+      () => json(201, { id: "t1", status: "posted", adjusts_period_id: "p1" }),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const hash = "a".repeat(64);
+    await lc.adjustmentRequests.get("r1");
+    await lc.adjustmentRequests.approve("r1", hash);
+    await lc.adjustmentRequests.reject("r1");
+    await lc.adjustmentRequests.cancel("r1");
+    const txn = await lc.adjustmentRequests.execute("r1");
+    expect(txn.adjusts_period_id).toBe("p1");
+    expect(calls.slice(1).map((c) => `${c.method} ${c.url}`)).toEqual([
+      "GET http://api.test/v1/adjustment-requests/r1",
+      "POST http://api.test/v1/adjustment-requests/r1/approve",
+      "POST http://api.test/v1/adjustment-requests/r1/reject",
+      "POST http://api.test/v1/adjustment-requests/r1/cancel",
+      "POST http://api.test/v1/adjustment-requests/r1/execute",
+    ]);
+    expect(calls[2]!.body).toEqual({ request_hash: hash });
+  });
+});
+
+describe("account entries", () => {
+  it("entries sends asset/limit/cursor and entriesAll follows next_cursor", async () => {
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(200, { data: [{ id: "e1" }], next_cursor: "c1" }),
+      () => json(200, { data: [{ id: "e2" }], next_cursor: "c2" }),
+      () => json(200, { data: [{ id: "e3" }], next_cursor: null }),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const page = await lc.accounts.entries("a1", { asset: "USD", limit: 1 });
+    expect(page.next_cursor).toBe("c1");
+    expect(calls[1]!.url).toBe("http://api.test/v1/accounts/a1/entries?asset=USD&limit=1");
+    const ids: string[] = [];
+    for await (const e of lc.accounts.entriesAll("a1", { asset: "USD", limit: 1 })) ids.push(e.id);
+    expect(ids).toEqual(["e2", "e3"]);
+    expect(calls[2]!.url).toBe("http://api.test/v1/accounts/a1/entries?asset=USD&limit=1");
+    expect(calls[3]!.url).toBe("http://api.test/v1/accounts/a1/entries?asset=USD&limit=1&cursor=c2");
+  });
+});

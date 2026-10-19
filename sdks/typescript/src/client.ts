@@ -6,14 +6,24 @@ import { verifySignature, type VerifySignatureOptions } from "./webhook-signatur
 import type {
   Account,
   AccountCreateParams,
+  AccountEntry,
   AccountUpdateParams,
   AccountType,
+  AdjustmentRequest,
+  AdjustmentRequestCreateParams,
+  AdjustmentStatus,
   Balance,
   Coverage,
+  Hold,
+  HoldCaptureParams,
+  HoldCreateParams,
   Ledger,
   LedgerCreateParams,
   MetadataPolicy,
   Page,
+  Period,
+  PeriodCreateParams,
+  PeriodStatus,
   ProviderPositions,
   RotatedSecret,
   Statement,
@@ -256,6 +266,20 @@ export class LedgerCore {
     /** For a parent account, `aggregate` is true and the rows sum its subtree. */
     balances: (id: string): Promise<{ data: Balance[]; aggregate: boolean }> =>
       this.request(`/v1/accounts/${encodeURIComponent(id)}/balances`),
+    /** Postings that hit the account, newest first; optionally one asset. */
+    entries: (
+      id: string,
+      params: { asset?: string; limit?: number; cursor?: string } = {},
+    ): Promise<Page<AccountEntry>> =>
+      this.request(`/v1/accounts/${encodeURIComponent(id)}/entries`, {
+        query: { asset: params.asset, limit: params.limit, cursor: params.cursor },
+      }),
+    /** Iterates every entry of the account, following next_cursor automatically. */
+    entriesAll: (
+      id: string,
+      params: { asset?: string; limit?: number } = {},
+    ): AsyncGenerator<AccountEntry, void, undefined> =>
+      this.paginate((cursor) => this.accounts.entries(id, { ...params, cursor })),
   };
 
   readonly transactions = {
@@ -305,6 +329,102 @@ export class LedgerCore {
         method: "POST",
         body: { idempotency_key: params.idempotencyKey ?? uuid(), reason: params.reason },
       }),
+  };
+
+  readonly holds = {
+    /**
+     * Reserves funds on an account until captured or released.
+     * `idempotencyKey` is required by the API: pass your own to make retries
+     * safe, or let the SDK generate a UUID v4.
+     */
+    create: (params: HoldCreateParams): Promise<Hold> => {
+      const { idempotencyKey, ...rest } = params;
+      return this.request("/v1/holds", {
+        method: "POST",
+        body: { ...rest, idempotency_key: idempotencyKey ?? uuid() },
+      });
+    },
+    get: (id: string): Promise<Hold> => this.request(`/v1/holds/${encodeURIComponent(id)}`),
+    /**
+     * Finalizes the hold, fully or partially (the remainder is released).
+     * Does not create the transaction: post it and link it via `transaction_id`.
+     */
+    capture: (id: string, params: HoldCaptureParams = {}): Promise<Hold> =>
+      this.request(`/v1/holds/${encodeURIComponent(id)}/capture`, { method: "POST", body: params }),
+    /** Frees the reserved funds without moving money. */
+    release: (id: string): Promise<Hold> =>
+      this.request(`/v1/holds/${encodeURIComponent(id)}/release`, { method: "POST" }),
+  };
+
+  readonly periods = {
+    /** Appends an `open` period to a ledger; periods are contiguous. */
+    create: (params: PeriodCreateParams): Promise<Period> =>
+      this.request("/v1/periods", { method: "POST", body: params }),
+    list: (params: { ledgerId: string; limit?: number; cursor?: string }): Promise<Page<Period>> =>
+      this.request("/v1/periods", {
+        query: { ledger_id: params.ledgerId, limit: params.limit, cursor: params.cursor },
+      }),
+    /** Iterates every period of the ledger, following next_cursor automatically. */
+    listAll: (params: { ledgerId: string; limit?: number }): AsyncGenerator<Period, void, undefined> =>
+      this.paginate((cursor) => this.periods.list({ ...params, cursor })),
+    /**
+     * Moves the period forward (open -> soft_closed -> hard_closed). Going
+     * back is a 409; repeating the current status is a no-op.
+     */
+    transition: (id: string, status: PeriodStatus): Promise<Period> =>
+      this.request(`/v1/periods/${encodeURIComponent(id)}`, { method: "PATCH", body: { status } }),
+  };
+
+  readonly adjustmentRequests = {
+    /** Proposes an adjustment (maker). `idempotencyKey` defaults to a UUID v4. */
+    create: (params: AdjustmentRequestCreateParams): Promise<AdjustmentRequest> => {
+      const { idempotencyKey, ...rest } = params;
+      return this.request("/v1/adjustment-requests", {
+        method: "POST",
+        body: { ...rest, idempotency_key: idempotencyKey ?? uuid() },
+      });
+    },
+    list: (params: {
+      ledgerId: string;
+      status?: AdjustmentStatus;
+      limit?: number;
+      cursor?: string;
+    }): Promise<Page<AdjustmentRequest>> =>
+      this.request("/v1/adjustment-requests", {
+        query: {
+          ledger_id: params.ledgerId,
+          status: params.status,
+          limit: params.limit,
+          cursor: params.cursor,
+        },
+      }),
+    /** Iterates every matching request, following next_cursor automatically. */
+    listAll: (params: {
+      ledgerId: string;
+      status?: AdjustmentStatus;
+      limit?: number;
+    }): AsyncGenerator<AdjustmentRequest, void, undefined> =>
+      this.paginate((cursor) => this.adjustmentRequests.list({ ...params, cursor })),
+    get: (id: string): Promise<AdjustmentRequest> =>
+      this.request(`/v1/adjustment-requests/${encodeURIComponent(id)}`),
+    /**
+     * Records your approval (checker) of the `request_hash` you reviewed. The
+     * maker cannot approve; the second approval moves it to `approved`.
+     */
+    approve: (id: string, requestHash: string): Promise<AdjustmentRequest> =>
+      this.request(`/v1/adjustment-requests/${encodeURIComponent(id)}/approve`, {
+        method: "POST",
+        body: { request_hash: requestHash },
+      }),
+    /** `pending` -> `rejected`, final. */
+    reject: (id: string): Promise<AdjustmentRequest> =>
+      this.request(`/v1/adjustment-requests/${encodeURIComponent(id)}/reject`, { method: "POST" }),
+    /** `pending` or `approved` -> `cancelled`, final. */
+    cancel: (id: string): Promise<AdjustmentRequest> =>
+      this.request(`/v1/adjustment-requests/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
+    /** Writes the approved request's transaction; repeating returns the same transaction. */
+    execute: (id: string): Promise<Transaction> =>
+      this.request(`/v1/adjustment-requests/${encodeURIComponent(id)}/execute`, { method: "POST" }),
   };
 
   readonly statements = {
