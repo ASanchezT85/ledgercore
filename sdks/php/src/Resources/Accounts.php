@@ -74,9 +74,42 @@ final class Accounts
         return $this->client->request('PATCH', '/v1/accounts/' . rawurlencode($id), [], $params);
     }
 
-    /** @return array<string, mixed> ['data' => Balance[]] one row per asset. */
+    /**
+     * For a parent account, `aggregate` is true and the rows sum its subtree.
+     *
+     * @return array<string, mixed> ['data' => Balance[] (one row per asset), 'aggregate' => bool]
+     */
     public function balances(string $id): array
     {
         return $this->client->request('GET', '/v1/accounts/' . rawurlencode($id) . '/balances');
+    }
+
+    /**
+     * Postings that hit the account, newest first; optionally one asset.
+     *
+     * @return array<string, mixed> Page: ['data' => AccountEntry[], 'next_cursor' => ?string]
+     */
+    public function entries(string $id, ?string $asset = null, ?int $limit = null, ?string $cursor = null): array
+    {
+        return $this->client->request('GET', '/v1/accounts/' . rawurlencode($id) . '/entries', [
+            'asset' => $asset,
+            'limit' => $limit,
+            'cursor' => $cursor,
+        ]);
+    }
+
+    /**
+     * Iterates every entry of the account, following next_cursor automatically.
+     *
+     * @return \Generator<int, array<string, mixed>>
+     */
+    public function entriesAll(string $id, ?string $asset = null, ?int $limit = null): \Generator
+    {
+        $cursor = null;
+        do {
+            $page = $this->entries($id, $asset, $limit, $cursor);
+            yield from $page['data'];
+            $cursor = $page['next_cursor'] ?? null;
+        } while ($cursor !== null);
     }
 }

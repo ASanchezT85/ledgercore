@@ -153,6 +153,8 @@ export interface Transaction {
   metadata: Metadata;
   reversed_by: string | null;
   reverses: string | null;
+  /** The accounting period this transaction adjusts, when it is an adjustment. */
+  adjusts_period_id?: string | null;
   effective_at: string;
   created_at: string;
   posted_at: string | null;
@@ -167,6 +169,136 @@ export interface TransactionCreateParams {
   status?: "draft" | "posted";
   postings: Array<{ account_id: string; direction: Direction; amount: MoneyValue }>;
   effective_at?: string;
+  metadata?: MetadataInput;
+  /**
+   * An active hold this payment settles (only with `status: "posted"`): it is
+   * captured and linked in the same database transaction.
+   */
+  hold_id?: string;
+  /**
+   * Makes this an adjustment of a soft/hard-closed period. The server only
+   * writes adjustments through an executed adjustment request; sent here a
+   * valid one is 422 `approval_required`.
+   */
+  adjusts_period_id?: string;
+}
+
+// ---- Account entries ------------------------------------------------------
+
+/** One posting that hit an account (`GET /v1/accounts/{id}/entries`), newest first. */
+export interface AccountEntry {
+  id: string;
+  transaction_id: string;
+  account_id: string;
+  direction: Direction;
+  amount: MoneyValue;
+  created_at: string;
+}
+
+// ---- Holds ----------------------------------------------------------------
+
+export interface Hold {
+  id: string;
+  ledger_id: string;
+  account_id: string;
+  idempotency_key: string;
+  amount: MoneyValue;
+  status: HoldStatus;
+  /** The transaction linked on capture; null otherwise. */
+  transaction_id?: string | null;
+  expires_at?: string;
+  metadata?: Metadata;
+  created_at: string;
+}
+
+export interface HoldCreateParams {
+  /** Optional; derived from the account when omitted. */
+  ledger_id?: string;
+  account_id: string;
+  /** Generated (UUID v4) by the SDK when omitted. */
+  idempotencyKey?: string;
+  amount: MoneyValue;
+  /** When the hold auto-releases; the server defaults to 7 days. */
+  expires_at?: string;
+  metadata?: MetadataInput;
+}
+
+/** Body of `POST /v1/holds/{id}/capture`; both fields optional. */
+export interface HoldCaptureParams {
+  /** Amount to capture; defaults to the full hold amount (a partial capture releases the rest). */
+  amount?: MoneyValue;
+  /** Posted transaction to link as the money movement of this capture. */
+  transaction_id?: string;
+}
+
+// ---- Accounting periods ---------------------------------------------------
+
+export type PeriodStatus = "open" | "soft_closed" | "hard_closed";
+
+export interface Period {
+  id: string;
+  ledger_id: string;
+  name: string;
+  starts_at: string;
+  ends_at: string;
+  status: PeriodStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Periods of a ledger are contiguous: `starts_at` must equal the last period's `ends_at`. */
+export interface PeriodCreateParams {
+  ledger_id: string;
+  name: string;
+  /** Inclusive start. */
+  starts_at: string;
+  /** Exclusive end; after `starts_at`. */
+  ends_at: string;
+}
+
+// ---- Adjustment requests (maker-checker) ----------------------------------
+
+export type AdjustmentStatus = "pending" | "approved" | "executed" | "rejected" | "cancelled";
+
+export interface AdjustmentApproval {
+  /** Identity that approved (e.g. `api_key:<id>`). */
+  approver: string;
+  request_hash: string;
+  approved_at: string;
+}
+
+export interface AdjustmentRequest {
+  id: string;
+  ledger_id: string;
+  idempotency_key: string;
+  status: AdjustmentStatus;
+  /** SHA-256 of the canonical form, hex-encoded. Approvers send it back to approve. */
+  request_hash: string;
+  /** Identity that created the request (e.g. `api_key:<id>`). */
+  maker: string;
+  reference?: string;
+  description?: string;
+  effective_at: string;
+  adjusts_period_id: string | null;
+  metadata: Metadata;
+  postings: Posting[];
+  approvals: AdjustmentApproval[];
+  /** The transaction written by the execution, once `executed`. */
+  transaction_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdjustmentRequestCreateParams {
+  ledger_id: string;
+  /** Generated (UUID v4) by the SDK when omitted. */
+  idempotencyKey?: string;
+  reference?: string;
+  description?: string;
+  /** Required: the date is part of what is approved. */
+  effective_at: string;
+  adjusts_period_id?: string;
+  postings: Array<{ account_id: string; direction: Direction; amount: MoneyValue }>;
   metadata?: MetadataInput;
 }
 

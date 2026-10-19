@@ -274,6 +274,178 @@ final class LedgerCoreTest extends TestCase
         self::assertSame(self::BASE . '/v1/transactions/t1/discard', $this->transport->calls[1]['url']);
     }
 
+    private const UUID_V4 = '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/';
+
+    public function testHoldCreateGeneratesIdempotencyKeyAndKeepsGivenOne(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(201, ['id' => 'h1', 'status' => 'active']);
+        $this->transport->queue(200, ['id' => 'h1', 'status' => 'active']);
+
+        $lc = $this->client();
+        $params = ['account_id' => 'a1', 'amount' => ['asset' => 'USD', 'amount' => '2500']];
+        $lc->holds->create($params);
+        $lc->holds->create($params + ['idempotency_key' => 'auth-1']);
+
+        self::assertSame('POST', $this->transport->calls[1]['method']);
+        self::assertSame(self::BASE . '/v1/holds', $this->transport->calls[1]['url']);
+        self::assertMatchesRegularExpression(self::UUID_V4, $this->transport->calls[1]['body']['idempotency_key']);
+        self::assertSame($params['amount'], $this->transport->calls[1]['body']['amount']);
+        self::assertSame('auth-1', $this->transport->calls[2]['body']['idempotency_key']);
+    }
+
+    public function testHoldGetCaptureAndRelease(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(200, ['id' => 'h1', 'status' => 'active']);
+        $this->transport->queue(200, ['id' => 'h1', 'status' => 'captured', 'transaction_id' => 't1']);
+        $this->transport->queue(200, ['id' => 'h1', 'status' => 'released']);
+
+        $lc = $this->client();
+        $lc->holds->get('h1');
+        $captured = $lc->holds->capture('h1', ['amount' => ['asset' => 'USD', 'amount' => '2000'], 'transaction_id' => 't1']);
+        $released = $lc->holds->release('h1');
+
+        self::assertSame('captured', $captured['status']);
+        self::assertSame('released', $released['status']);
+        self::assertSame(self::BASE . '/v1/holds/h1', $this->transport->calls[1]['url']);
+        self::assertSame('POST', $this->transport->calls[2]['method']);
+        self::assertSame(self::BASE . '/v1/holds/h1/capture', $this->transport->calls[2]['url']);
+        self::assertSame(
+            ['amount' => ['asset' => 'USD', 'amount' => '2000'], 'transaction_id' => 't1'],
+            $this->transport->calls[2]['body'],
+        );
+        self::assertSame(self::BASE . '/v1/holds/h1/release', $this->transport->calls[3]['url']);
+        self::assertNull($this->transport->calls[3]['body']);
+    }
+
+    public function testTransactionCreatePassesHoldIdAndAdjustsPeriodId(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(201, ['id' => 't1', 'status' => 'posted', 'adjusts_period_id' => 'p1']);
+
+        $this->client()->transactions->create([
+            'ledger_id' => 'l1',
+            'postings' => [],
+            'hold_id' => 'h1',
+            'adjusts_period_id' => 'p1',
+        ]);
+
+        self::assertSame('h1', $this->transport->calls[1]['body']['hold_id']);
+        self::assertSame('p1', $this->transport->calls[1]['body']['adjusts_period_id']);
+    }
+
+    public function testPeriodsCreateListAndTransition(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(201, ['id' => 'p1', 'status' => 'open']);
+        $this->transport->queue(200, ['data' => [['id' => 'p1']], 'next_cursor' => null]);
+        $this->transport->queue(200, ['id' => 'p1', 'status' => 'hard_closed']);
+
+        $lc = $this->client();
+        $body = ['ledger_id' => 'l1', 'name' => '2026-09', 'starts_at' => '2026-09-01T00:00:00Z', 'ends_at' => '2026-10-01T00:00:00Z'];
+        $lc->periods->create($body);
+        $page = $lc->periods->list('l1', limit: 5);
+        $closed = $lc->periods->transition('p1', 'hard_closed');
+
+        self::assertSame(self::BASE . '/v1/periods', $this->transport->calls[1]['url']);
+        self::assertSame($body, $this->transport->calls[1]['body']);
+        self::assertCount(1, $page['data']);
+        self::assertSame(self::BASE . '/v1/periods?ledger_id=l1&limit=5', $this->transport->calls[2]['url']);
+        self::assertSame('hard_closed', $closed['status']);
+        self::assertSame('PATCH', $this->transport->calls[3]['method']);
+        self::assertSame(self::BASE . '/v1/periods/p1', $this->transport->calls[3]['url']);
+        self::assertSame(['status' => 'hard_closed'], $this->transport->calls[3]['body']);
+    }
+
+    public function testAdjustmentRequestCreateGeneratesIdempotencyKey(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(201, ['id' => 'r1', 'status' => 'pending', 'request_hash' => 'ab']);
+
+        $this->client()->adjustmentRequests->create([
+            'ledger_id' => 'l1',
+            'effective_at' => '2026-09-30T23:00:00Z',
+            'adjusts_period_id' => 'p1',
+            'postings' => [
+                ['account_id' => 'a1', 'direction' => 'DEBIT', 'amount' => ['asset' => 'USD', 'amount' => '5000']],
+                ['account_id' => 'a2', 'direction' => 'CREDIT', 'amount' => ['asset' => 'USD', 'amount' => '5000']],
+            ],
+        ]);
+
+        self::assertSame(self::BASE . '/v1/adjustment-requests', $this->transport->calls[1]['url']);
+        self::assertMatchesRegularExpression(self::UUID_V4, $this->transport->calls[1]['body']['idempotency_key']);
+        self::assertSame('p1', $this->transport->calls[1]['body']['adjusts_period_id']);
+    }
+
+    public function testAdjustmentRequestListAllFiltersByStatusAndFollowsCursor(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(200, ['data' => [['id' => 'r1']], 'next_cursor' => 'c1']);
+        $this->transport->queue(200, ['data' => [['id' => 'r2']], 'next_cursor' => null]);
+
+        $ids = [];
+        foreach ($this->client()->adjustmentRequests->listAll('l1', 'pending', 1) as $request) {
+            $ids[] = $request['id'];
+        }
+
+        self::assertSame(['r1', 'r2'], $ids);
+        self::assertSame(self::BASE . '/v1/adjustment-requests?ledger_id=l1&status=pending&limit=1', $this->transport->calls[1]['url']);
+        self::assertSame(self::BASE . '/v1/adjustment-requests?ledger_id=l1&status=pending&limit=1&cursor=c1', $this->transport->calls[2]['url']);
+    }
+
+    public function testAdjustmentRequestGetApproveRejectCancelExecute(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(200, ['id' => 'r1', 'status' => 'pending']);
+        $this->transport->queue(200, ['id' => 'r1', 'status' => 'pending']);
+        $this->transport->queue(200, ['id' => 'r1', 'status' => 'rejected']);
+        $this->transport->queue(200, ['id' => 'r1', 'status' => 'cancelled']);
+        $this->transport->queue(201, ['id' => 't1', 'status' => 'posted', 'adjusts_period_id' => 'p1']);
+
+        $lc = $this->client();
+        $hash = str_repeat('a', 64);
+        $lc->adjustmentRequests->get('r1');
+        $lc->adjustmentRequests->approve('r1', $hash);
+        $lc->adjustmentRequests->reject('r1');
+        $lc->adjustmentRequests->cancel('r1');
+        $txn = $lc->adjustmentRequests->execute('r1');
+
+        self::assertSame('p1', $txn['adjusts_period_id']);
+        $seen = array_map(
+            static fn (array $c): string => $c['method'] . ' ' . $c['url'],
+            array_slice($this->transport->calls, 1),
+        );
+        self::assertSame([
+            'GET ' . self::BASE . '/v1/adjustment-requests/r1',
+            'POST ' . self::BASE . '/v1/adjustment-requests/r1/approve',
+            'POST ' . self::BASE . '/v1/adjustment-requests/r1/reject',
+            'POST ' . self::BASE . '/v1/adjustment-requests/r1/cancel',
+            'POST ' . self::BASE . '/v1/adjustment-requests/r1/execute',
+        ], $seen);
+        self::assertSame(['request_hash' => $hash], $this->transport->calls[2]['body']);
+    }
+
+    public function testAccountEntriesAndEntriesAll(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(200, ['data' => [['id' => 'e1']], 'next_cursor' => 'c1']);
+        $this->transport->queue(200, ['data' => [['id' => 'e2']], 'next_cursor' => 'c2']);
+        $this->transport->queue(200, ['data' => [['id' => 'e3']], 'next_cursor' => null]);
+
+        $lc = $this->client();
+        $page = $lc->accounts->entries('a1', 'USD', 1);
+        $ids = [];
+        foreach ($lc->accounts->entriesAll('a1', 'USD', 1) as $entry) {
+            $ids[] = $entry['id'];
+        }
+
+        self::assertSame('c1', $page['next_cursor']);
+        self::assertSame(self::BASE . '/v1/accounts/a1/entries?asset=USD&limit=1', $this->transport->calls[1]['url']);
+        self::assertSame(['e2', 'e3'], $ids);
+        self::assertSame(self::BASE . '/v1/accounts/a1/entries?asset=USD&limit=1&cursor=c2', $this->transport->calls[3]['url']);
+    }
+
     public function testBuildsQueryStringsFromParams(): void
     {
         $this->transport->queueToken();
