@@ -22,6 +22,45 @@ The accounting invariants are enforced by PostgreSQL, not by application code.
 
 ---
 
+## Why LedgerCore
+
+LedgerCore is a small, readable ledger on plain PostgreSQL that you run yourself.
+It is not the fastest, the most featureful or the most mature option, and the
+table says where. Other products' cells come from their public docs, checked on
+2026-10-19; "not documented" means we did not find it, not that it is absent.
+
+| | LedgerCore | [Formance Ledger](https://github.com/formancehq/ledger) | [TigerBeetle](https://docs.tigerbeetle.com) | [Modern Treasury Ledgers](https://docs.moderntreasury.com/ledgers/docs/ledgers-overview) |
+|---|---|---|---|---|
+| License / hosting | FSL-1.1-ALv2 (source-available, Apache-2.0 after two years). Self-hosted; hosted demo only | MIT open source; Private Cloud and assisted self-hosting are paid | Apache-2.0. Self-hosted; no managed offering documented | Commercial, fully managed cloud service |
+| Data store | PostgreSQL 17, one instance | v2: PostgreSQL. v3 (release candidate): embedded Pebble over Raft | Its own storage engine; six replicas recommended | Managed by the vendor; not documented |
+| Double-entry enforcement | Per asset, by a deferred constraint trigger at `COMMIT`; direct SQL is checked too | Postings and Numscript; enforcement mechanism not documented | Every transfer debits one account and credits another | Debits equal credits per currency, per transaction |
+| Idempotency | Key required on every mutation; DB unique constraint over a payload fingerprint | Idempotency keys; references unique per ledger | Client-chosen transfer `id`; a retry returns `exists` | Idempotency keys on `POST` |
+| Holds / reservations | Yes: reduce `available`, never touch `posted`; capture links a separately posted transaction | Not documented | Yes: pending transfers, post/void/expire, partial post | Pending transactions and an `available` balance |
+| Reversals | New posted transaction; a second distinct reversal is a `conflict` | Revert, with `force` and `atEffectiveDate` modes | New transfers (immutable transfers) | Reversal endpoint, posted transactions only |
+| Multi-currency | Per-asset balancing. **No FX**: mixed assets are rejected | Per-asset volumes; FX not documented | `ledger` field per currency; exchange via linked transfers | Balanced per currency; FX not documented |
+| Accounting periods / close | `open` → `soft_closed` → `hard_closed`, adjustments need a maker and two checkers | Not documented | Not documented (account-closing recipe only) | Settlements for payout cut-offs; period close not documented |
+| Audit / hash chain | Gap-free SHA-256 chain per ledger, plus daily anchoring; append-only postings | Raft-replicated audit log; integrity check verifies a hash chain | Storage is checksummed and hash-chained; no per-ledger audit chain documented | Entries behind each `lock_version` are queryable; no hash chain documented |
+| Reconciliation | Narrow: matches imported external records to postings. Not settlement | Enterprise-only module (proprietary) | Not documented | Reconciles bank or vendor balances against ledger accounts |
+| Throughput claims | ~390 tx/s per ledger, ~1,170 tx/s across ledgers; one laptop, public API ([benchmark](docs/benchmark.md)) | ~106,000 tx/s, 3 Raft nodes, bulk of 50 per request (vendor staging test) | Design target of 1 million tx/s | None found |
+| Who it is for | Teams that want an auditable ledger in their own PostgreSQL, and to read all of it | Teams that want a programmable ledger (Numscript) with open source or a vendor | Teams with very high transfer volume and a separate store for names and metadata | Teams that want no database to operate, tied to Modern Treasury payments |
+
+What LedgerCore does **not** do: no HA, no KMS-backed keys, no compliance
+(KYC, AML, PCI, SOC 2), no payment processing, no FX, no independent security
+review, and it is pre-1.0. See [what it does not guarantee](#what-ledgercore-does-not-guarantee).
+
+- **Pick LedgerCore when** you already run PostgreSQL, want the accounting rules
+  enforced inside it, and need to audit or fork the whole system.
+- **Pick LedgerCore when** you need closed periods with a maker-checker adjustment
+  flow and a tamper-evident journal, at hundreds of tx/s per ledger.
+- **Pick Formance when** you want Numscript, open source under MIT, or throughput
+  well beyond a single PostgreSQL ledger, and accept a larger system to run.
+- **Pick TigerBeetle when** raw transfer volume and latency dominate and you can
+  keep names, metadata and policy in another database.
+- **Pick Modern Treasury when** you want a managed service and are not
+  willing to operate a ledger yourself.
+
+---
+
 ## Quickstart
 
 Requires Docker with Compose v2. Nothing else.
