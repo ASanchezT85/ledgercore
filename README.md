@@ -182,7 +182,9 @@ cannot escalate to the maintenance role.
 - **Key management is not production-grade.** Signing keys live encrypted in the
   database under a master key supplied by the environment. A managed KMS is the
   right answer and is not implemented.
-- **No independent security review**, no published benchmarks, no HA story.
+- **No independent security review**, no HA story. Benchmarks are from one
+  laptop ([docs/benchmark.md](docs/benchmark.md)): ~390 tx/s per ledger (the
+  journal chain serialises commits within a ledger), ~1,170 tx/s across ledgers.
   Backups are automated only for the hosted demo ([docs/backups.md](docs/backups.md)).
 
 ## Core concepts

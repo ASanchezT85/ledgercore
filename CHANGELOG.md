@@ -71,6 +71,14 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Benchmark** (`services/ledger-core/cmd/bench`, results in
+  `docs/benchmark.md`). Stdlib Go load generator over the public API: posts
+  balanced transactions with N concurrent workers and reports tx/s and
+  p50/p95/p99 per scenario — independent accounts in one ledger, a hot shared
+  fee account, and one ledger per worker. First published run (laptop, stock
+  compose): ~390 tx/s per ledger, bounded by the per-ledger journal-chain lock;
+  ~1,170 tx/s across ledgers; zero errors.
+
 - **Demo data** (`examples/demo-data.sh`). Loads a realistic wallet scenario
   through the public API so the console is not empty: a `demo-wallets` ledger,
   three customer wallets, a bank and a fee revenue account, three deposits and
