@@ -18,6 +18,25 @@ that holds `infra/compose/.env`, and stops at the first failure:
    accounts → one balanced USD transaction → trial balance `balanced: true`. The tenant is
    swept after 14 days and uses one of the day's sandbox signups.
 
+## Observability
+
+The demo can show live traces and HTTP metrics in Grafana (`grafana/otel-lgtm`, profile `obs`).
+Off by default; the memory cap is 1 GB and nothing is exposed publicly.
+
+- **Enable**: in `infra/compose/.env` set `LEDGERCORE_OBS=1` and
+  `LEDGERCORE_OTEL_ENDPOINT=http://otel-lgtm:4318`, then run the update script. It adds
+  `--profile obs` and the Go services start exporting OTLP/HTTP (health checks are not traced).
+- **View**: Grafana listens on `127.0.0.1:3100` of the server only. Open a tunnel and browse
+  to <http://localhost:3100>:
+
+  ```sh
+  ssh -i ~/.ssh/hetzner_ledgercore -L 3100:127.0.0.1:3100 root@46.225.130.182
+  ```
+
+- **Disable**: remove both variables (or set them empty) and run the update script again; the
+  services go back to no-op telemetry. Stop the container with
+  `docker compose ... --profile obs stop otel-lgtm` (or `rm -sf otel-lgtm`) if you want the memory back.
+
 ## When it fails
 
 - **pull refuses** (local changes or a diverged branch on the server): look with

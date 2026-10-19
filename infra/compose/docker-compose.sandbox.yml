@@ -11,6 +11,10 @@
 #   LEDGERCORE_MASTER_KEY   32-byte hex (openssl rand -hex 32); encrypts the
 #                           JWT signing keys at rest (AES-256-GCM)
 #   LEDGERCORE_ACME_EMAIL   email for Let's Encrypt registration
+# Optional (observability, off by default):
+#   LEDGERCORE_OBS=1        update-demo.sh also starts the `obs` profile
+#   LEDGERCORE_OTEL_ENDPOINT  e.g. http://otel-lgtm:4318 — the Go services
+#                           export traces/metrics there; empty = telemetry off
 #   POSTGRES_PASSWORD       strong random superuser password
 #   Per-role DB passwords (R-003) — generate one random value PER ROLE
 #   (openssl rand -hex 24) so a repo-known "*_dev" value can never reach a
@@ -87,6 +91,7 @@ services:
     environment:
       LEDGERCORE_ENV: "sandbox-public"
       LEDGERCORE_AUTH_DISABLED: "false"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${LEDGERCORE_OTEL_ENDPOINT:-}"
     ports: !override []
 
   identity:
@@ -98,6 +103,7 @@ services:
       LEDGERCORE_MASTER_KEY: "${LEDGERCORE_MASTER_KEY:?set the signing-key master key (openssl rand -hex 32)}"
       LEDGERCORE_SANDBOX_SIGNUPS_PER_DAY: "${LEDGERCORE_SANDBOX_SIGNUPS_PER_DAY:-20}"
       LEDGERCORE_SANDBOX_SWEEP_INTERVAL: "${LEDGERCORE_SANDBOX_SWEEP_INTERVAL:-1h}"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${LEDGERCORE_OTEL_ENDPOINT:-}"
     ports: !override []
 
   reconciliation:
@@ -105,6 +111,7 @@ services:
     environment:
       LEDGERCORE_ENV: "sandbox-public"
       LEDGERCORE_AUTH_DISABLED: "false"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${LEDGERCORE_OTEL_ENDPOINT:-}"
     ports: !override []
 
   webhooks:
@@ -116,6 +123,7 @@ services:
       # (it encrypts subscription secrets at rest). REQUIRED here, same as
       # identity, so the base dev default can never reach a public host.
       LEDGERCORE_MASTER_KEY: "${LEDGERCORE_MASTER_KEY:?set the signing-key master key (openssl rand -hex 32)}"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${LEDGERCORE_OTEL_ENDPOINT:-}"
     ports: !override []
 
   console:
@@ -125,6 +133,15 @@ services:
       # browser talks to the public domain (same origin, /v1/*).
       NEXT_PUBLIC_API_URL: "https://${LEDGERCORE_DOMAIN:?set the public domain}"
     ports: !override []
+
+  # Profile `obs` (update-demo.sh adds it when LEDGERCORE_OBS=1). Grafana is
+  # bound to loopback only (reach it through an SSH tunnel, see
+  # docs/update-demo.md); OTLP is reachable only inside the compose network.
+  otel-lgtm:
+    restart: unless-stopped
+    mem_limit: 1g
+    ports: !override
+      - "127.0.0.1:3100:3000"
 
 volumes:
   letsencrypt_data:

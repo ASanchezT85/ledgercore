@@ -124,7 +124,7 @@ func run(logger *slog.Logger) error {
 	handler := httpapi.NewHandler(svc, pool, cfg.JWKSURL, cfg.AuthDisabled)
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           handler,
+		Handler:           obs.HTTP(handler, serviceName),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

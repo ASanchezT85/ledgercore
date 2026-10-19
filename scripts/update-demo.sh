@@ -23,8 +23,12 @@ cd "$(dirname "$0")/.."
 [ -f infra/compose/.env ] || { echo "infra/compose/.env not found: is this the server checkout?"; exit 1; }
 DOMAIN="$(sed -n 's/^LEDGERCORE_DOMAIN=//p' infra/compose/.env | tr -d '"'"'")"
 [ -n "$DOMAIN" ] || { echo "LEDGERCORE_DOMAIN is not set in infra/compose/.env"; exit 1; }
+OBS="$(sed -n 's/^LEDGERCORE_OBS=//p' infra/compose/.env | tr -d '"'"'")"
 API="https://$DOMAIN"
-dc() { docker compose -f infra/compose/docker-compose.yml -f infra/compose/docker-compose.sandbox.yml --profile web "$@"; }
+PROFILES=(--profile web)
+# LEDGERCORE_OBS=1 in .env also starts the obs profile (Grafana, see docs/update-demo.md).
+[ "$OBS" = 1 ] && PROFILES+=(--profile obs)
+dc() { docker compose -f infra/compose/docker-compose.yml -f infra/compose/docker-compose.sandbox.yml "${PROFILES[@]}" "$@"; }
 
 step() { printf '\n\033[1m== %s\033[0m\n' "$1"; }
 
