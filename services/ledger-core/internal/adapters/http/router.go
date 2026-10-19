@@ -57,6 +57,15 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("GET /v1/periods", read(http.HandlerFunc(h.listPeriods)))
 	api.Handle("PATCH /v1/periods/{id}", write(http.HandlerFunc(h.transitionPeriod)))
 
+	// Adjustment requests (maker-checker): every adjustment goes through them.
+	api.Handle("POST /v1/adjustment-requests", write(http.HandlerFunc(h.createAdjustmentRequest)))
+	api.Handle("GET /v1/adjustment-requests", read(http.HandlerFunc(h.listAdjustmentRequests)))
+	api.Handle("GET /v1/adjustment-requests/{id}", read(http.HandlerFunc(h.getAdjustmentRequest)))
+	api.Handle("POST /v1/adjustment-requests/{id}/approve", write(http.HandlerFunc(h.approveAdjustmentRequest)))
+	api.Handle("POST /v1/adjustment-requests/{id}/reject", write(h.closeAdjustmentRequest((*app.Service).RejectAdjustmentRequest)))
+	api.Handle("POST /v1/adjustment-requests/{id}/cancel", write(h.closeAdjustmentRequest((*app.Service).CancelAdjustmentRequest)))
+	api.Handle("POST /v1/adjustment-requests/{id}/execute", write(http.HandlerFunc(h.executeAdjustmentRequest)))
+
 	// Holds.
 	api.Handle("POST /v1/holds", write(http.HandlerFunc(h.createHold)))
 	api.Handle("GET /v1/holds/{id}", read(http.HandlerFunc(h.getHold)))

@@ -41,6 +41,9 @@ al cliente sólo le llega `internal`.
 | `account_not_postable` | 422 | La transacción o el hold toca una cuenta padre (hay cuentas bajo su nombre, separadas por `:`). Postea a una hoja; el saldo del padre es el agregado de su subárbol. |
 | `parent_account_has_activity` | 422 | `POST /v1/accounts`: el nombre pone la cuenta bajo otra que ya tiene apuntes (incluidos drafts) o holds activos. |
 | `period_closed` | 422 | La `effective_at` de la transacción (al crearla o al postear un draft) cae en un periodo contable cerrado: `hard_closed` no acepta nada; `soft_closed` solo ajustes de ese mismo periodo (`adjusts_period_id`). Corrige con un ajuste fechado en un periodo abierto. |
+| `approval_required` | 422 | Un ajuste (`adjusts_period_id`) enviado a `POST /v1/transactions`: los ajustes solo se escriben ejecutando una solicitud aprobada (`POST /v1/adjustment-requests`, [maker-checker.md](maker-checker.md)). |
+| `self_approval` | 403 | Quien creó la solicitud de ajuste intentó aprobarla. |
+| `request_hash_mismatch` | 409 | La aprobación nombra un `request_hash` distinto al de la solicitud. |
 | `metadata_not_scalar` | 422 | Un valor de `metadata` es un objeto, un array o `null`; solo se aceptan strings, números y booleanos. |
 | `metadata_too_large` | 422 | Más de 50 claves de `metadata`, una clave vacía o de más de 64 bytes, o un valor de más de 500 bytes. |
 | `metadata_pii_detected` | 422 | Una clave o un valor de `metadata` parece un email, una tarjeta, un teléfono o un IBAN. El mensaje nunca repite el valor ([metadata-y-cobertura.md](metadata-y-cobertura.md)). |

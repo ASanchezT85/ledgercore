@@ -19,6 +19,10 @@ ya son append-only y su historia es el propio libro.
 | identity | `api_key.revoke` | `DELETE /v1/api-keys/{id}` (admin API) | `admin` | `revoked_at: null` → fecha; revocar dos veces no deja segunda fila |
 | identity | `tenant.expire` | barrido de sandbox: anuncia el vencimiento | `system` | — → `purging` |
 | identity | `tenant.purge` | barrido de sandbox: borra las API keys | `system` | `purging` → `purged`, keys borradas |
+| ledger-core | `adjustment_request.create` | `POST /v1/adjustment-requests` | `api_key:<id>` (maker) | — → status, approvals, request_hash; un replay idempotente no deja fila |
+| ledger-core | `adjustment_request.approve` | `POST …/{id}/approve` | `api_key:<id>` (checker) | approvals n → n+1; la segunda pasa `pending` → `approved` |
+| ledger-core | `adjustment_request.reject` · `.cancel` | `POST …/{id}/reject` · `/cancel` | `api_key:<id>` | status → `rejected` / `cancelled`; repetirlo no deja fila |
+| ledger-core | `adjustment_request.execute` | `POST …/{id}/execute` | `api_key:<id>` | `approved` → `executed`, transaction_id; re-ejecutar no deja fila |
 | ledger-core | `period.transition` | `PATCH /v1/periods/{id}` | `api_key:<id>` | status (`open` → `soft_closed` → `hard_closed`); repetir el estado actual no deja fila |
 | ledger-core | `account.update` | `PATCH /v1/accounts/{id}` (freeze, close, sobregiro, clase de fondos) | `api_key:<id>` | status, allow_negative, fund_class; un PATCH que no cambia nada no deja fila |
 | ledger-core | `ledger.metadata_policy.update` | `PUT /v1/ledgers/{id}/metadata-policy` | `api_key:<id>` | transaction_keys, account_keys; repetir la política vigente no deja fila |
@@ -45,7 +49,9 @@ Fuera del censo, a propósito:
 
 El actor `api_key:<id>` es el `sub` del JWT, así que se cruza directo con
 `identity.api_keys`. El token de admin es compartido: `admin` es todo lo preciso
-que se puede ser hasta que haya identidades de operador (maker-checker).
+que se puede ser hasta que haya identidades de operador. El maker-checker de
+ajustes ([maker-checker.md](maker-checker.md)) usa este mismo actor como
+identidad del autor y de cada aprobador.
 `request_id` es el `X-Request-Id` de la petición (nulo en subcomandos y
 consumidores).
 

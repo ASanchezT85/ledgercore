@@ -158,14 +158,17 @@ const (
 	CodeUnauthorized          = "unauthorized"                // 401: missing/invalid credentials or tenant context
 	CodeForbidden             = "forbidden"                   // 403: authenticated but not allowed
 	CodeNotFound              = "not_found"                   // 404: resource does not exist within the tenant
+	CodeSelfApproval          = "self_approval"               // 403: the maker of an adjustment request cannot approve it
 	CodeConflict              = "conflict"                    // 409: uniqueness or lifecycle-state conflict
 	CodeIdempotencyConflict   = "idempotency_conflict"        // 409: idempotency key reused with a different payload
+	CodeRequestHashMismatch   = "request_hash_mismatch"       // 409: an approval names a hash other than the request's
 	CodeUnbalancedTransaction = "unbalanced_transaction"      // 422: postings do not balance per asset
 	CodeInsufficientFunds     = "insufficient_funds"          // 422: available balance cannot cover the operation
 	CodeAccountInactive       = "account_inactive"            // 422: a frozen or closed account cannot be moved
 	CodeAccountNotPostable    = "account_not_postable"        // 422: a parent (aggregate) account cannot be moved
 	CodeParentHasActivity     = "parent_account_has_activity" // 422: a child cannot go under an account with postings or holds
 	CodePeriodClosed          = "period_closed"               // 422: effective_at falls in a closed accounting period
+	CodeApprovalRequired      = "approval_required"           // 422: an adjustment must go through an approved adjustment request
 	CodeMetadataNotScalar     = "metadata_not_scalar"         // 422: a metadata value is an object, array or null
 	CodeMetadataTooLarge      = "metadata_too_large"          // 422: too many metadata keys, or a key/value too long
 	CodeMetadataPII           = "metadata_pii_detected"       // 422: a metadata key or value looks like personal data

@@ -221,10 +221,7 @@ func TestHardClosedPeriodRejectsEntries(t *testing.T) {
 	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, posted.ID, "", "closed period", time.Now().UTC()); err != nil {
 		t.Fatalf("reversal dated in the open period: %v", err)
 	}
-	adj := datedTx(f, "hard-adjust", time.Now().UTC(), &last.ID)
-	if _, _, err := s.CreateTransaction(ctx, adj); err != nil {
-		t.Fatalf("adjustment in the open period: %v", err)
-	}
+	adj := executeAdjustment(t, s, f, "hard-adjust", time.Now().UTC(), &last.ID)
 	if got, err := s.GetTransaction(ctx, f.tenantID, adj.ID); err != nil || got.AdjustsPeriodID == nil || *got.AdjustsPeriodID != last.ID {
 		t.Fatalf("stored adjustment = (%v, %v), want adjusts_period_id %s", got.AdjustsPeriodID, err, last.ID)
 	}
@@ -262,9 +259,7 @@ func TestSoftClosedPeriodAcceptsOnlyItsAdjustments(t *testing.T) {
 	if _, _, err := s.CreateTransaction(ctx, datedTx(f, "soft-regular", inLast, nil)); !errors.Is(err, domain.ErrPeriodClosed) {
 		t.Fatalf("regular entry in soft_closed period: err = %v, want ErrPeriodClosed", err)
 	}
-	if _, _, err := s.CreateTransaction(ctx, datedTx(f, "soft-adjust", inLast, &last.ID)); err != nil {
-		t.Fatalf("adjustment of the soft_closed period: %v", err)
-	}
+	executeAdjustment(t, s, f, "soft-adjust", inLast, &last.ID)
 	if _, _, err := s.CreateTransaction(ctx, datedTx(f, "soft-adjust-open", time.Now().UTC(), &current.ID)); !errors.Is(err, domain.ErrInvalidAdjustment) {
 		t.Fatalf("adjustment of an open period: err = %v, want ErrInvalidAdjustment", err)
 	}

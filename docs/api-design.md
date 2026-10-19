@@ -85,7 +85,10 @@ the verification transcript:
 | `account_not_postable` | 422 | Transaction or hold touches a parent account (other accounts live under its `:`-separated name) |
 | `parent_account_has_activity` | 422 | New account would sit under an account that already has postings or active holds |
 | `period_closed` | 422 | Transaction dated in a closed accounting period (`hard_closed`, or `soft_closed` without `adjusts_period_id` naming it) |
-| `conflict` | 409 | Already reversed, already captured, already released, or a period transition backwards |
+| `approval_required` | 422 | Adjustment (`adjusts_period_id`) sent to `POST /v1/transactions` instead of an approved adjustment request |
+| `self_approval` | 403 | The maker of an adjustment request tried to approve it |
+| `request_hash_mismatch` | 409 | An approval names a `request_hash` other than the request's |
+| `conflict` | 409 | Already reversed, already captured, already released, a period transition backwards, or an adjustment request step out of order |
 | `metadata_not_scalar` | 422 | A metadata value is an object, an array or null |
 | `metadata_too_large` | 422 | Over 50 metadata keys, a key of 0 or over 64 bytes, or a value over 500 bytes |
 | `metadata_pii_detected` | 422 | A metadata key or value looks like an email, card number, phone or IBAN (never echoed) |

@@ -65,14 +65,18 @@ func mapErr(err error) error {
 }
 
 // checkSentinels maps the check_violation constraints raised by the period
-// guards (migration 0016) onto the domain errors the application raises for
-// the same rules, so a writer that slips past the domain check gets the same
-// typed answer.
+// guards (migration 0016) and the maker-checker guards (0018) onto the domain
+// errors the application raises for the same rules, so a writer that slips
+// past the domain check gets the same typed answer.
 var checkSentinels = map[string]error{
-	"transaction_period_closed":        domain.ErrPeriodClosed,
-	"transaction_adjustment_reference": domain.ErrInvalidAdjustment,
-	"accounting_periods_contiguous":    domain.ErrPeriodNotContiguous,
-	"accounting_periods_forward_only":  domain.ErrPeriodBackward,
+	"transaction_period_closed":         domain.ErrPeriodClosed,
+	"transaction_adjustment_reference":  domain.ErrInvalidAdjustment,
+	"accounting_periods_contiguous":     domain.ErrPeriodNotContiguous,
+	"accounting_periods_forward_only":   domain.ErrPeriodBackward,
+	"transaction_requires_approval":     domain.ErrApprovalRequired,
+	"adjustment_approvals_not_maker":    domain.ErrSelfApproval,
+	"adjustment_approvals_pending_only": domain.ErrAdjustmentState,
+	"adjustment_requests_forward_only":  domain.ErrAdjustmentState,
 }
 
 func isUniqueViolation(err error) bool {
@@ -995,6 +999,81 @@ func lookupIdempotentTx(ctx context.Context, tx pgx.Tx, key string) (domain.Tran
 	return t, hash, true, nil
 }
 
+// createTransactionTx is CreateTransaction inside the caller's database
+// transaction; adjustment execution shares it, so an adjustment is written
+// exactly like any other entry. The bool result reports an idempotent replay.
+func createTransactionTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, fingerprint []byte) (domain.Transaction, bool, error) {
+	// 1. Idempotency first: an existing key returns the stored response,
+	// but only when the request payload matches its fingerprint; a reused
+	// key with a different payload is a conflict (LC-006).
+	stored, storedHash, ok, err := lookupIdempotentTx(ctx, tx, t.IdempotencyKey)
+	if err != nil {
+		return domain.Transaction{}, false, err
+	}
+	if ok {
+		if len(storedHash) > 0 && !bytes.Equal(storedHash, fingerprint) {
+			return domain.Transaction{}, false, fmt.Errorf("%w: idempotency key reused with a different payload", app.ErrIdempotencyConflict)
+		}
+		return stored, true, nil
+	}
+	// 2. Referential checks. The ledger lock comes first so the accounts
+	// read next see every committed child (see lockLedger). The metadata
+	// allowlist is judged before the row is written, so what the hash
+	// chain covers is what passed it.
+	policy, err := lockLedgerPolicy(ctx, tx, t.LedgerID, "KEY SHARE")
+	if err != nil {
+		return domain.Transaction{}, false, err
+	}
+	if err := domain.CheckAllowedKeys(t.Metadata, policy.TransactionKeys); err != nil {
+		return domain.Transaction{}, false, err
+	}
+	accounts, err := lockPostingAccounts(ctx, tx, t.LedgerID, t.Postings)
+	if err != nil {
+		return domain.Transaction{}, false, err
+	}
+	if err := checkPostable(accounts, t.Postings); err != nil {
+		return domain.Transaction{}, false, err
+	}
+	if err := checkPeriodTx(ctx, tx, t); err != nil {
+		return domain.Transaction{}, false, err
+	}
+	// 3. Transaction + postings.
+	if err := insertTransactionTx(ctx, tx, t); err != nil {
+		return domain.Transaction{}, false, err
+	}
+	// 4. Balances + outbox when posted; pending when draft.
+	if t.Status == domain.TransactionPosted {
+		var settled *domain.Hold
+		if t.HoldID != nil {
+			h, err := captureHoldForTx(ctx, tx, t, accounts)
+			if err != nil {
+				return domain.Transaction{}, false, err
+			}
+			settled = &h
+		}
+		if err := postBalances(ctx, tx, t.TenantID, accounts, t.Postings, settled); err != nil {
+			return domain.Transaction{}, false, err
+		}
+		postedAt := t.CreatedAt
+		if t.PostedAt != nil {
+			postedAt = *t.PostedAt
+		}
+		payload := app.NewTransactionPostedEvent(t, postedAt)
+		if err := insertOutbox(ctx, tx, events.TopicTransactionPosted, t.TenantID, payload); err != nil {
+			return domain.Transaction{}, false, err
+		}
+	} else {
+		if _, err := applyBalances(ctx, tx, t.TenantID, domain.BalanceDeltas(t.Postings), upsertPendingBalance); err != nil {
+			return domain.Transaction{}, false, err
+		}
+	}
+	// 5. Idempotency record with the response snapshot and payload fingerprint.
+	if err := storeIdempotentResponse(ctx, tx, t.TenantID, t.IdempotencyKey, 201, t, fingerprint); err != nil {
+		return domain.Transaction{}, false, err
+	}
+	return t, false, nil
+}
+
 // CreateTransaction persists the transaction atomically: idempotency check,
 // domain rows, balance application, outbox event and idempotency record all
 // commit together or not at all.
@@ -1003,77 +1082,9 @@ func (s *Store) CreateTransaction(ctx context.Context, t domain.Transaction) (do
 	var out domain.Transaction
 	replayed := false
 	err := pgxutil.WithTenantTx(ctx, s.pool, t.TenantID, func(tx pgx.Tx) error {
-		// 1. Idempotency first: an existing key returns the stored response,
-		// but only when the request payload matches its fingerprint; a reused
-		// key with a different payload is a conflict (LC-006).
-		stored, storedHash, ok, err := lookupIdempotentTx(ctx, tx, t.IdempotencyKey)
-		if err != nil {
-			return err
-		}
-		if ok {
-			if len(storedHash) > 0 && !bytes.Equal(storedHash, fingerprint) {
-				return fmt.Errorf("%w: idempotency key reused with a different payload", app.ErrIdempotencyConflict)
-			}
-			out, replayed = stored, true
-			return nil
-		}
-		// 2. Referential checks. The ledger lock comes first so the accounts
-		// read next see every committed child (see lockLedger). The metadata
-		// allowlist is judged before the row is written, so what the hash
-		// chain covers is what passed it.
-		policy, err := lockLedgerPolicy(ctx, tx, t.LedgerID, "KEY SHARE")
-		if err != nil {
-			return err
-		}
-		if err := domain.CheckAllowedKeys(t.Metadata, policy.TransactionKeys); err != nil {
-			return err
-		}
-		accounts, err := lockPostingAccounts(ctx, tx, t.LedgerID, t.Postings)
-		if err != nil {
-			return err
-		}
-		if err := checkPostable(accounts, t.Postings); err != nil {
-			return err
-		}
-		if err := checkPeriodTx(ctx, tx, t); err != nil {
-			return err
-		}
-		// 3. Transaction + postings.
-		if err := insertTransactionTx(ctx, tx, t); err != nil {
-			return err
-		}
-		// 4. Balances + outbox when posted; pending when draft.
-		if t.Status == domain.TransactionPosted {
-			var settled *domain.Hold
-			if t.HoldID != nil {
-				h, err := captureHoldForTx(ctx, tx, t, accounts)
-				if err != nil {
-					return err
-				}
-				settled = &h
-			}
-			if err := postBalances(ctx, tx, t.TenantID, accounts, t.Postings, settled); err != nil {
-				return err
-			}
-			postedAt := t.CreatedAt
-			if t.PostedAt != nil {
-				postedAt = *t.PostedAt
-			}
-			payload := app.NewTransactionPostedEvent(t, postedAt)
-			if err := insertOutbox(ctx, tx, events.TopicTransactionPosted, t.TenantID, payload); err != nil {
-				return err
-			}
-		} else {
-			if _, err := applyBalances(ctx, tx, t.TenantID, domain.BalanceDeltas(t.Postings), upsertPendingBalance); err != nil {
-				return err
-			}
-		}
-		// 5. Idempotency record with the response snapshot and payload fingerprint.
-		if err := storeIdempotentResponse(ctx, tx, t.TenantID, t.IdempotencyKey, 201, t, fingerprint); err != nil {
-			return err
-		}
-		out = t
-		return nil
+		var err error
+		out, replayed, err = createTransactionTx(ctx, tx, t, fingerprint)
+		return err
 	})
 	if err != nil {
 		// Concurrent duplicate: another request with the same key won the
