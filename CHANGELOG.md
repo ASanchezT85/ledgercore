@@ -9,6 +9,12 @@ breaking change; each one is listed here explicitly.
 
 ### Fixed
 
+- **Sandbox signups with the same company name no longer collide** (identity).
+  The slug suffix came from the first 6 hex digits of the tenant's UUIDv7,
+  which are its millisecond timestamp and repeat for about 4.6 hours, so a
+  second signup with the same name in that window got 409 `conflict` ("a tenant
+  with that slug already exists"). It now comes from the UUID's random tail.
+
 - **`scripts/update-demo.sh` smoke right after the gateway restart**: it now waits
   up to 60 s for the public routes (`/.well-known/jwks.json`) and reports a
   network error as `FAIL … HTTP 000` instead of exiting silently under `set -e`.
