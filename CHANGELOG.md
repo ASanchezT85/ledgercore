@@ -231,6 +231,16 @@ breaking change; each one is listed here explicitly.
 
 ### Changed
 
+- **Landing: source-available pitch instead of "ledger as a service"**
+  (console). The marketing figures (94% / 52% / "6 figures") are replaced by
+  the measured benchmark (~390 tx/s per ledger, ~1,170 tx/s across ledgers, p99
+  42 ms at 32 workers, linked to `docs/benchmark.md`); "What's included" becomes
+  the README guarantees, linked to "What LedgerCore guarantees"; a new "Try it
+  in 1 minute" section gives `docker compose up`, `examples/demo-data.sh` and
+  `examples/golden-scenarios.sh`. The hero links to that section and to the
+  GitHub repo; the hosted sandbox and demo console stay in the closing CTA. The
+  login and signup taglines drop "as a service".
+
 - **Behaviour change for clients that create liability accounts without
   `allow_negative`**: those accounts can no longer be overdrawn. Pass
   `"allow_negative": true` to keep the old behaviour. On such accounts, a
