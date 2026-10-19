@@ -7,6 +7,8 @@
 package httpapi
 
 import (
+	"context"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -89,8 +91,15 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, app.ErrInvalidState):
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, trimSentinel(err.Error()))
 	case errors.Is(err, domain.ErrAccountClosed), errors.Is(err, domain.ErrAccountNotEmpty),
-		errors.Is(err, domain.ErrPeriodBackward):
+		errors.Is(err, domain.ErrPeriodBackward), errors.Is(err, domain.ErrAdjustmentState),
+		errors.Is(err, domain.ErrAlreadyApproved):
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, err.Error())
+	case errors.Is(err, domain.ErrSelfApproval):
+		httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeSelfApproval, err.Error())
+	case errors.Is(err, domain.ErrRequestHashMismatch):
+		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeRequestHashMismatch, err.Error())
+	case errors.Is(err, domain.ErrApprovalRequired):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeApprovalRequired, err.Error())
 	case errors.Is(err, app.ErrInsufficientFunds):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeInsufficientFunds, trimSentinel(err.Error()))
 	case errors.Is(err, domain.ErrOverdraft):
@@ -948,4 +957,196 @@ func (h *handler) transitionPeriod(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, newPeriodView(p))
+}
+
+// ---- adjustment requests (maker-checker) --------------------------------------------
+
+type createAdjustmentRequestRequest struct {
+	LedgerID        uuid.UUID        `json:"ledger_id"`
+	IdempotencyKey  string           `json:"idempotency_key"`
+	Reference       string           `json:"reference"`
+	Description     string           `json:"description"`
+	EffectiveAt     *time.Time       `json:"effective_at"`
+	AdjustsPeriodID *uuid.UUID       `json:"adjusts_period_id"`
+	Metadata        metadataBody     `json:"metadata"`
+	Postings        []postingRequest `json:"postings"`
+}
+
+func (h *handler) createAdjustmentRequest(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	var req createAdjustmentRequestRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	if req.IdempotencyKey == "" {
+		req.IdempotencyKey = r.Header.Get("Idempotency-Key")
+	}
+	md, err := req.Metadata.toMap()
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	in := app.CreateAdjustmentRequestInput{
+		LedgerID:        req.LedgerID,
+		IdempotencyKey:  req.IdempotencyKey,
+		Reference:       req.Reference,
+		Description:     req.Description,
+		EffectiveAt:     req.EffectiveAt,
+		AdjustsPeriodID: req.AdjustsPeriodID,
+		Metadata:        md,
+		Postings:        make([]app.PostingInput, len(req.Postings)),
+	}
+	for i, p := range req.Postings {
+		amount, err := p.Amount.toAmount()
+		if err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed,
+				"postings["+strconv.Itoa(i)+"].amount.amount must be a string-encoded integer")
+			return
+		}
+		in.Postings[i] = app.PostingInput{
+			AccountID: p.AccountID,
+			Direction: domain.Direction(strings.ToUpper(p.Direction)),
+			Amount:    amount,
+		}
+	}
+	ar, replayed, err := h.svc.CreateAdjustmentRequest(r.Context(), tenantID, in)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	status := http.StatusCreated
+	if replayed {
+		w.Header().Set(idempotencyReplayHeader, "true")
+		status = http.StatusOK
+	}
+	httpx.WriteJSON(w, status, newAdjustmentRequestView(ar))
+}
+
+func (h *handler) getAdjustmentRequest(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	ar, err := h.svc.GetAdjustmentRequest(r.Context(), tenantID, id)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newAdjustmentRequestView(ar))
+}
+
+func (h *handler) listAdjustmentRequests(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	ledgerID, err := uuid.Parse(r.URL.Query().Get("ledger_id"))
+	if err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "ledger_id query parameter is required and must be a UUID")
+		return
+	}
+	var status *domain.AdjustmentStatus
+	if raw := r.URL.Query().Get("status"); raw != "" {
+		s := domain.AdjustmentStatus(strings.ToLower(raw))
+		status = &s
+	}
+	page, limit, ok := parsePage(w, r)
+	if !ok {
+		return
+	}
+	rs, err := h.svc.ListAdjustmentRequests(r.Context(), tenantID, ledgerID, status, page)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	rs, next := httpx.Window(rs, limit, func(a domain.AdjustmentRequest) httpx.Cursor {
+		return httpx.Cursor{CreatedAt: a.CreatedAt, ID: a.ID}
+	})
+	resp := listResponse[adjustmentRequestView]{Data: make([]adjustmentRequestView, len(rs)), NextCursor: next}
+	for i, a := range rs {
+		resp.Data[i] = newAdjustmentRequestView(a)
+	}
+	httpx.WriteJSON(w, http.StatusOK, resp)
+}
+
+type approveAdjustmentRequestRequest struct {
+	RequestHash string `json:"request_hash"`
+}
+
+func (h *handler) approveAdjustmentRequest(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req approveAdjustmentRequestRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	hash, err := hex.DecodeString(req.RequestHash)
+	if err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "request_hash must be hex-encoded")
+		return
+	}
+	ar, err := h.svc.ApproveAdjustmentRequest(r.Context(), tenantID, id, hash)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newAdjustmentRequestView(ar))
+}
+
+// closeAdjustmentRequest serves reject and cancel, which differ only in the
+// service call.
+func (h *handler) closeAdjustmentRequest(close func(*app.Service, context.Context, uuid.UUID, uuid.UUID) (domain.AdjustmentRequest, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		tenantID, ok := h.tenant(w, r)
+		if !ok {
+			return
+		}
+		id, ok := pathID(w, r)
+		if !ok {
+			return
+		}
+		ar, err := close(h.svc, r.Context(), tenantID, id)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, newAdjustmentRequestView(ar))
+	}
+}
+
+func (h *handler) executeAdjustmentRequest(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	t, replayed, err := h.svc.ExecuteAdjustmentRequest(r.Context(), tenantID, id)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	status := http.StatusCreated
+	if replayed {
+		w.Header().Set(idempotencyReplayHeader, "true")
+		status = http.StatusOK
+	}
+	httpx.WriteJSON(w, status, newTransactionView(t))
 }

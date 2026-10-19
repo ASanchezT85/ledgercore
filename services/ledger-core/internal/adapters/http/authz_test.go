@@ -120,6 +120,24 @@ func (fakeStore) SetMetadataPolicy(context.Context, uuid.UUID, uuid.UUID, domain
 func (fakeStore) Coverage(context.Context, uuid.UUID, uuid.UUID) ([]domain.CoverageRow, error) {
 	return nil, nil
 }
+func (fakeStore) CreateAdjustmentRequest(_ context.Context, r domain.AdjustmentRequest) (domain.AdjustmentRequest, bool, error) {
+	return r, false, nil
+}
+func (fakeStore) GetAdjustmentRequest(context.Context, uuid.UUID, uuid.UUID) (domain.AdjustmentRequest, error) {
+	return domain.AdjustmentRequest{}, nil
+}
+func (fakeStore) ListAdjustmentRequests(context.Context, uuid.UUID, uuid.UUID, *domain.AdjustmentStatus, app.Page) ([]domain.AdjustmentRequest, error) {
+	return nil, nil
+}
+func (fakeStore) ApproveAdjustmentRequest(context.Context, uuid.UUID, uuid.UUID, string, []byte, time.Time) (domain.AdjustmentRequest, error) {
+	return domain.AdjustmentRequest{}, nil
+}
+func (fakeStore) CloseAdjustmentRequest(context.Context, uuid.UUID, uuid.UUID, domain.AdjustmentStatus, time.Time) (domain.AdjustmentRequest, error) {
+	return domain.AdjustmentRequest{}, nil
+}
+func (fakeStore) ExecuteAdjustmentRequest(context.Context, uuid.UUID, uuid.UUID, time.Time) (domain.Transaction, bool, error) {
+	return domain.Transaction{}, false, nil
+}
 
 func newAuthzHarness(t *testing.T) (http.Handler, func(scopes []string, aud []string) string) {
 	t.Helper()
@@ -199,6 +217,18 @@ func TestLedgerAuthorization(t *testing.T) {
 		tok := mint([]string{ident.ScopeLedgerRead}, goodAud)
 		if code := call(http.MethodPut, "/v1/ledgers/"+uuid.NewString()+"/metadata-policy", tok); code != http.StatusForbidden {
 			t.Fatalf("status = %d, want 403", code)
+		}
+	})
+
+	t.Run("adjustment request steps with read-only token are 403", func(t *testing.T) {
+		tok := mint([]string{ident.ScopeLedgerRead}, goodAud)
+		id := uuid.NewString()
+		for _, path := range []string{"/v1/adjustment-requests", "/v1/adjustment-requests/" + id + "/approve",
+			"/v1/adjustment-requests/" + id + "/reject", "/v1/adjustment-requests/" + id + "/cancel",
+			"/v1/adjustment-requests/" + id + "/execute"} {
+			if code := call(http.MethodPost, path, tok); code != http.StatusForbidden {
+				t.Errorf("POST %s with read-only scope = %d, want 403", path, code)
+			}
 		}
 	})
 

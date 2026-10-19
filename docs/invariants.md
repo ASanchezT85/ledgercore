@@ -396,6 +396,35 @@ transition writes a `period.transition` audit row in the same transaction.
 `TestHardClosedPeriodRejectsEntries`,
 `TestSoftClosedPeriodAcceptsOnlyItsAdjustments`.
 
+## I-10e · An adjustment takes a maker and two other checkers
+
+Every adjustment (a transaction with `adjusts_period_id`, I-10d) is written by
+executing an adjustment request, never directly. The request holds the
+complete proposed transaction and its `request_hash`, the SHA-256 of a
+canonical form computed by the database; after creation its content never
+changes. Two distinct actors, neither of them the maker, approve that exact
+hash; the second approval makes it `approved`. One execution writes the
+transaction through the normal path (periods, metadata allowlist, journal
+chain) and links it to the request; any further execution returns that same
+transaction. Status only moves forward. Every step is audited.
+
+**Enforced by:** DB + App. `domain.AdjustmentRequest.Approve/Close/Transaction`
+answer with typed errors. Migration `0018`: `adjustment_requests_hash` sets the
+hash and makes every request start `pending`; `adjustment_requests_guard`
+freezes the content and allows only forward transitions (`approved` needs two
+approvals); `adjustment_approvals` has `PRIMARY KEY (request_id, approver)`,
+`CHECK (approver <> maker)` and a foreign key to the request's
+`(id, request_hash, maker)`; `transactions_require_approval` refuses any
+adjustment row without an executed request linked to it. Approval and
+execution lock the request `FOR UPDATE`, so they are judged one at a time.
+The database cannot authenticate actors: identities come from the API
+(`audit.ActorFromContext`).
+
+**Tests:** `TestApproveNeedsTwoDistinctCheckersOnTheSameHash`,
+`TestCloseAndExecuteOnlyMoveForward`, `TestAdjustmentRequestMakerChecker`,
+`TestAdjustmentRequestConcurrentExecutionWritesOnce`,
+`TestAdjustmentRequestLifecycleAndDatabaseGuards`.
+
 ## I-11 · Webhook delivery is at-least-once, and signatures are verifiable
 
 Deliveries retry with backoff and are marked dead after a maximum number of

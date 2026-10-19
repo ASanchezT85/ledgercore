@@ -70,6 +70,8 @@ header `X-Tenant-Id` si `LEDGERCORE_AUTH_DISABLED=true`):
 | `POST /v1/transactions/{id}/reverse` | Crea y postea la transacción espejo |
 | `POST /v1/periods` · `GET /v1/periods?ledger_id=...` | Periodos contables del libro (contiguos, nacen `open`) |
 | `PATCH /v1/periods/{id}` | `open` → `soft_closed` → `hard_closed`, solo hacia adelante (auditado) |
+| `POST /v1/adjustment-requests` · `GET /v1/adjustment-requests?ledger_id=...` · `GET /v1/adjustment-requests/{id}` | Maker-checker: solicitud de ajuste inmutable con `request_hash` ([docs/maker-checker.md](../../docs/maker-checker.md)) |
+| `POST /v1/adjustment-requests/{id}/approve` · `/reject` · `/cancel` · `/execute` | Dos aprobadores distintos del autor, una sola ejecución (todo auditado) |
 | `POST /v1/holds` · `GET /v1/holds/{id}` | Reservar fondos (verifica available) |
 | `POST /v1/holds/{id}/capture` · `POST /v1/holds/{id}/release` | Ciclo de vida del hold |
 | `GET /v1/trial-balance?ledger_id=...` | Balanza de comprobación con totales por activo |

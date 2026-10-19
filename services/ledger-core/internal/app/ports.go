@@ -107,4 +107,25 @@ type Store interface {
 	// Coverage sums, per asset, the posted balances of the ledger's
 	// customer-class asset and liability accounts, read from account_balances.
 	Coverage(ctx context.Context, tenantID, ledgerID uuid.UUID) ([]domain.CoverageRow, error)
+
+	// CreateAdjustmentRequest validates the proposed transaction against the
+	// ledger (accounts, allowlist, periods) and stores the request, whose
+	// request_hash the database computes. The bool result is true on an
+	// idempotent replay of the same key and content.
+	CreateAdjustmentRequest(ctx context.Context, r domain.AdjustmentRequest) (domain.AdjustmentRequest, bool, error)
+	GetAdjustmentRequest(ctx context.Context, tenantID, id uuid.UUID) (domain.AdjustmentRequest, error)
+	// ListAdjustmentRequests pages through a ledger's requests, newest first.
+	ListAdjustmentRequests(ctx context.Context, tenantID, ledgerID uuid.UUID, status *domain.AdjustmentStatus, page Page) ([]domain.AdjustmentRequest, error)
+	// ApproveAdjustmentRequest locks the request FOR UPDATE, applies
+	// domain.AdjustmentRequest.Approve and writes the approval, the status
+	// change and an audit row together.
+	ApproveAdjustmentRequest(ctx context.Context, tenantID, id uuid.UUID, approver string, requestHash []byte, now time.Time) (domain.AdjustmentRequest, error)
+	// CloseAdjustmentRequest rejects or cancels a request (domain
+	// AdjustmentRequest.Close), audited.
+	CloseAdjustmentRequest(ctx context.Context, tenantID, id uuid.UUID, to domain.AdjustmentStatus, now time.Time) (domain.AdjustmentRequest, error)
+	// ExecuteAdjustmentRequest locks the request FOR UPDATE and, when it is
+	// approved, writes its transaction through the CreateTransaction path and
+	// links both, audited. An executed request returns its transaction with
+	// the bool result true.
+	ExecuteAdjustmentRequest(ctx context.Context, tenantID, id uuid.UUID, now time.Time) (domain.Transaction, bool, error)
 }

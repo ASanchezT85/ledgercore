@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/money"
 
 	"github.com/ASanchezT85/ledgercore/services/ledger-core/internal/domain"
@@ -279,15 +280,16 @@ func (s *Service) CreateTransaction(ctx context.Context, tenantID uuid.UUID, in 
 	if in.HoldID != nil && status != domain.TransactionPosted {
 		return domain.Transaction{}, false, fmt.Errorf("%w: hold_id requires status posted", ErrValidation)
 	}
-	if len(in.Postings) > 1000 {
-		return domain.Transaction{}, false, fmt.Errorf("%w: at most 1000 postings per transaction", ErrValidation)
-	}
 	// Shape and PII here; the ledger's allowlist is checked by the store
 	// before the row — and so the hash chain's canonical form — is written.
 	if err := domain.ValidateMetadata(in.Metadata); err != nil {
 		return domain.Transaction{}, false, err
 	}
 
+	postings, err := buildPostings(in.Postings)
+	if err != nil {
+		return domain.Transaction{}, false, err
+	}
 	now := s.now()
 	id, err := newID()
 	if err != nil {
@@ -306,7 +308,7 @@ func (s *Service) CreateTransaction(ctx context.Context, tenantID uuid.UUID, in 
 		HoldID:          in.HoldID,
 		AdjustsPeriodID: in.AdjustsPeriodID,
 		CreatedAt:       now,
-		Postings:        make([]domain.Posting, len(in.Postings)),
+		Postings:        postings,
 	}
 	if in.EffectiveAt != nil {
 		t.EffectiveAt = in.EffectiveAt.UTC()
@@ -316,24 +318,27 @@ func (s *Service) CreateTransaction(ctx context.Context, tenantID uuid.UUID, in 
 		postedAt := now
 		t.PostedAt = &postedAt
 	}
-	for i, p := range in.Postings {
+	return s.store.CreateTransaction(ctx, t)
+}
+
+// buildPostings assigns ids to the submitted legs and checks the central
+// invariant: per asset, debits == credits.
+func buildPostings(in []PostingInput) ([]domain.Posting, error) {
+	if len(in) > 1000 {
+		return nil, fmt.Errorf("%w: at most 1000 postings per transaction", ErrValidation)
+	}
+	out := make([]domain.Posting, len(in))
+	for i, p := range in {
 		pid, err := newID()
 		if err != nil {
-			return domain.Transaction{}, false, err
+			return nil, err
 		}
-		t.Postings[i] = domain.Posting{
-			ID:        pid,
-			AccountID: p.AccountID,
-			Direction: p.Direction,
-			Amount:    p.Amount,
-		}
+		out[i] = domain.Posting{ID: pid, AccountID: p.AccountID, Direction: p.Direction, Amount: p.Amount}
 	}
-
-	// The central invariant: per asset, debits == credits.
-	if err := domain.ValidateBalanced(t.Postings); err != nil {
-		return domain.Transaction{}, false, err
+	if err := domain.ValidateBalanced(out); err != nil {
+		return nil, err
 	}
-	return s.store.CreateTransaction(ctx, t)
+	return out, nil
 }
 
 // GetTransaction fetches one transaction with its postings.
@@ -438,6 +443,108 @@ func (s *Service) TransitionPeriod(ctx context.Context, tenantID, id uuid.UUID, 
 		return domain.AccountingPeriod{}, fmt.Errorf("%w: status must be one of open|soft_closed|hard_closed", ErrValidation)
 	}
 	return s.store.TransitionPeriod(ctx, tenantID, id, to, s.now())
+}
+
+// ---- Adjustment requests (maker-checker) --------------------------------------------
+
+// CreateAdjustmentRequestInput is the complete proposed adjustment. Unlike a
+// transaction, effective_at is required: it is part of what is approved.
+type CreateAdjustmentRequestInput struct {
+	LedgerID        uuid.UUID
+	IdempotencyKey  string
+	Reference       string
+	Description     string
+	EffectiveAt     *time.Time
+	AdjustsPeriodID *uuid.UUID
+	Metadata        map[string]string
+	Postings        []PostingInput
+}
+
+// CreateAdjustmentRequest records a proposed adjustment made by the calling
+// actor (the maker). Its request_hash is computed when it is stored and its
+// content never changes after. Two other actors must approve it before it can
+// be executed. The bool result reports an idempotent replay.
+func (s *Service) CreateAdjustmentRequest(ctx context.Context, tenantID uuid.UUID, in CreateAdjustmentRequestInput) (domain.AdjustmentRequest, bool, error) {
+	if in.IdempotencyKey == "" || len(in.IdempotencyKey) > 255 {
+		return domain.AdjustmentRequest{}, false, fmt.Errorf("%w: idempotency_key must be 1-255 characters", ErrValidation)
+	}
+	if in.LedgerID == uuid.Nil {
+		return domain.AdjustmentRequest{}, false, fmt.Errorf("%w: ledger_id is required", ErrValidation)
+	}
+	if in.EffectiveAt == nil {
+		return domain.AdjustmentRequest{}, false, fmt.Errorf("%w: effective_at is required", ErrValidation)
+	}
+	if err := domain.ValidateMetadata(in.Metadata); err != nil {
+		return domain.AdjustmentRequest{}, false, err
+	}
+	postings, err := buildPostings(in.Postings)
+	if err != nil {
+		return domain.AdjustmentRequest{}, false, err
+	}
+	id, err := newID()
+	if err != nil {
+		return domain.AdjustmentRequest{}, false, err
+	}
+	now := s.now()
+	return s.store.CreateAdjustmentRequest(ctx, domain.AdjustmentRequest{
+		ID:              id,
+		TenantID:        tenantID,
+		LedgerID:        in.LedgerID,
+		IdempotencyKey:  in.IdempotencyKey,
+		Reference:       in.Reference,
+		Description:     in.Description,
+		EffectiveAt:     in.EffectiveAt.UTC(),
+		AdjustsPeriodID: in.AdjustsPeriodID,
+		Metadata:        in.Metadata,
+		Postings:        postings,
+		Maker:           audit.ActorFromContext(ctx),
+		Status:          domain.AdjustmentPending,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	})
+}
+
+// GetAdjustmentRequest fetches one request with its approvals.
+func (s *Service) GetAdjustmentRequest(ctx context.Context, tenantID, id uuid.UUID) (domain.AdjustmentRequest, error) {
+	return s.store.GetAdjustmentRequest(ctx, tenantID, id)
+}
+
+// ListAdjustmentRequests pages through a ledger's requests, newest first,
+// optionally only those in one status (e.g. pending, for checkers).
+func (s *Service) ListAdjustmentRequests(ctx context.Context, tenantID, ledgerID uuid.UUID, status *domain.AdjustmentStatus, page Page) ([]domain.AdjustmentRequest, error) {
+	if ledgerID == uuid.Nil {
+		return nil, fmt.Errorf("%w: ledger_id is required", ErrValidation)
+	}
+	if status != nil && !status.Valid() {
+		return nil, fmt.Errorf("%w: status must be one of pending|approved|executed|rejected|cancelled", ErrValidation)
+	}
+	return s.store.ListAdjustmentRequests(ctx, tenantID, ledgerID, status, page)
+}
+
+// ApproveAdjustmentRequest records the calling actor's approval of the
+// request_hash they reviewed (domain.AdjustmentRequest.Approve).
+func (s *Service) ApproveAdjustmentRequest(ctx context.Context, tenantID, id uuid.UUID, requestHash []byte) (domain.AdjustmentRequest, error) {
+	if len(requestHash) == 0 {
+		return domain.AdjustmentRequest{}, fmt.Errorf("%w: request_hash is required", ErrValidation)
+	}
+	return s.store.ApproveAdjustmentRequest(ctx, tenantID, id, audit.ActorFromContext(ctx), requestHash, s.now())
+}
+
+// RejectAdjustmentRequest closes a pending request without executing it.
+func (s *Service) RejectAdjustmentRequest(ctx context.Context, tenantID, id uuid.UUID) (domain.AdjustmentRequest, error) {
+	return s.store.CloseAdjustmentRequest(ctx, tenantID, id, domain.AdjustmentRejected, s.now())
+}
+
+// CancelAdjustmentRequest withdraws a pending or approved request.
+func (s *Service) CancelAdjustmentRequest(ctx context.Context, tenantID, id uuid.UUID) (domain.AdjustmentRequest, error) {
+	return s.store.CloseAdjustmentRequest(ctx, tenantID, id, domain.AdjustmentCancelled, s.now())
+}
+
+// ExecuteAdjustmentRequest writes the transaction of an approved request,
+// exactly once: a repeated or concurrent execution returns the transaction
+// already written, with the bool result true.
+func (s *Service) ExecuteAdjustmentRequest(ctx context.Context, tenantID, id uuid.UUID) (domain.Transaction, bool, error) {
+	return s.store.ExecuteAdjustmentRequest(ctx, tenantID, id, s.now())
 }
 
 // ---- Holds --------------------------------------------------------------------

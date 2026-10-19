@@ -26,6 +26,9 @@ final class ErrorCode
     public const ACCOUNT_NOT_POSTABLE = 'account_not_postable';
     public const PARENT_ACCOUNT_HAS_ACTIVITY = 'parent_account_has_activity';
     public const PERIOD_CLOSED = 'period_closed';
+    public const APPROVAL_REQUIRED = 'approval_required';
+    public const SELF_APPROVAL = 'self_approval';
+    public const REQUEST_HASH_MISMATCH = 'request_hash_mismatch';
     public const METADATA_NOT_SCALAR = 'metadata_not_scalar';
     public const METADATA_TOO_LARGE = 'metadata_too_large';
     public const METADATA_PII_DETECTED = 'metadata_pii_detected';
@@ -49,6 +52,9 @@ final class ErrorCode
         self::ACCOUNT_NOT_POSTABLE,
         self::PARENT_ACCOUNT_HAS_ACTIVITY,
         self::PERIOD_CLOSED,
+        self::APPROVAL_REQUIRED,
+        self::SELF_APPROVAL,
+        self::REQUEST_HASH_MISMATCH,
         self::METADATA_NOT_SCALAR,
         self::METADATA_TOO_LARGE,
         self::METADATA_PII_DETECTED,

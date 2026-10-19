@@ -5,6 +5,7 @@ package httpapi
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"strconv"
 	"strings"
@@ -521,4 +522,65 @@ func newPeriodView(p domain.AccountingPeriod) periodView {
 		CreatedAt: p.CreatedAt,
 		UpdatedAt: p.UpdatedAt,
 	}
+}
+
+type requestPostingView struct {
+	AccountID uuid.UUID `json:"account_id"`
+	Direction string    `json:"direction"`
+	Amount    moneyView `json:"amount"`
+}
+
+type approvalView struct {
+	Approver    string    `json:"approver"`
+	RequestHash string    `json:"request_hash"`
+	ApprovedAt  time.Time `json:"approved_at"`
+}
+
+// adjustmentRequestView carries the request_hash in hex: an approver sends it
+// back verbatim to approve.
+type adjustmentRequestView struct {
+	ID              uuid.UUID            `json:"id"`
+	LedgerID        uuid.UUID            `json:"ledger_id"`
+	IdempotencyKey  string               `json:"idempotency_key"`
+	Status          string               `json:"status"`
+	RequestHash     string               `json:"request_hash"`
+	Maker           string               `json:"maker"`
+	Reference       string               `json:"reference,omitempty"`
+	Description     string               `json:"description,omitempty"`
+	EffectiveAt     time.Time            `json:"effective_at"`
+	AdjustsPeriodID *uuid.UUID           `json:"adjusts_period_id"`
+	Metadata        map[string]string    `json:"metadata"`
+	Postings        []requestPostingView `json:"postings"`
+	Approvals       []approvalView       `json:"approvals"`
+	TransactionID   *uuid.UUID           `json:"transaction_id"`
+	CreatedAt       time.Time            `json:"created_at"`
+	UpdatedAt       time.Time            `json:"updated_at"`
+}
+
+func newAdjustmentRequestView(r domain.AdjustmentRequest) adjustmentRequestView {
+	v := adjustmentRequestView{
+		ID:              r.ID,
+		LedgerID:        r.LedgerID,
+		IdempotencyKey:  r.IdempotencyKey,
+		Status:          string(r.Status),
+		RequestHash:     hex.EncodeToString(r.RequestHash),
+		Maker:           r.Maker,
+		Reference:       r.Reference,
+		Description:     r.Description,
+		EffectiveAt:     r.EffectiveAt,
+		AdjustsPeriodID: r.AdjustsPeriodID,
+		Metadata:        orEmpty(r.Metadata),
+		Postings:        make([]requestPostingView, len(r.Postings)),
+		Approvals:       make([]approvalView, len(r.Approvals)),
+		TransactionID:   r.TransactionID,
+		CreatedAt:       r.CreatedAt,
+		UpdatedAt:       r.UpdatedAt,
+	}
+	for i, p := range r.Postings {
+		v.Postings[i] = requestPostingView{AccountID: p.AccountID, Direction: string(p.Direction), Amount: newMoneyView(p.Amount)}
+	}
+	for i, a := range r.Approvals {
+		v.Approvals[i] = approvalView{Approver: a.Approver, RequestHash: hex.EncodeToString(a.RequestHash), ApprovedAt: a.ApprovedAt}
+	}
+	return v
 }

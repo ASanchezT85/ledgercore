@@ -9,6 +9,24 @@ breaking change; each one is listed here explicitly.
 
 ### Security
 
+- **Maker-checker for adjustments** (ledger-core). Every adjustment (a
+  transaction with `adjusts_period_id`, which every entry dated in a
+  `soft_closed` period is) is now written only by executing an adjustment
+  request: `POST /v1/adjustment-requests` stores the complete proposed
+  transaction and its `request_hash` (SHA-256 of a canonical form computed by
+  the database; the content never changes after), two identities other than
+  the maker approve that exact hash (`POST …/{id}/approve`), and one execution
+  (`POST …/{id}/execute`) posts it through the normal path (periods, metadata
+  allowlist, journal hash chain) and links request and transaction; a repeated
+  or concurrent execution returns the same transaction. Requests can be
+  rejected or cancelled, status only moves forward, and every step is audited
+  in the same transaction. The database enforces it too (migration `0018`:
+  immutable content, distinct approvers, approver ≠ maker, approvals bound to
+  the hash, forward-only status, no adjustment row without an executed
+  request) and the tenant purge clears the new tables. New error codes
+  `approval_required` (422), `self_approval` (403) and `request_hash_mismatch`
+  (409). Docs in `docs/maker-checker.md` (I-10e). **Breaking:** an adjustment
+  sent to `POST /v1/transactions` is now 422 `approval_required`.
 - **Metadata rules and a per-ledger allowlist** (ledger-core). Metadata of
   ledgers, accounts, transactions and holds must be a flat object of scalars
   (numbers and booleans are stored as their JSON text), within 50 keys, 64-byte
