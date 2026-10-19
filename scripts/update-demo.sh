@@ -54,6 +54,12 @@ done
 
 step "smoke: one balanced transaction at $API"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+# The gateway was just restarted: wait until it serves the public routes again.
+for i in $(seq 1 30); do
+  curl -sf -m 5 -o /dev/null "$API/.well-known/jwks.json" && break
+  [ "$i" = 30 ] && { echo "FAIL $API/.well-known/jwks.json did not answer in 60 s"; exit 1; }
+  sleep 2
+done
 jget() { python3 -c "
 import json,sys
 d=json.load(open(sys.argv[1]))
@@ -65,8 +71,8 @@ AUTH=""
 call() { # call METHOD PATH [BODY] -> response in $TMP/r.json; fails on non-2xx
   local code
   code="$(curl -s -m 20 -X "$1" "$API$2" ${AUTH:+-H "$AUTH"} -H 'Content-Type: application/json' \
-    ${3:+-d "$3"} -o "$TMP/r.json" -w '%{http_code}')"
-  case "$code" in 2*) ;; *) echo "FAIL $1 $2 -> HTTP $code: $(head -c 300 "$TMP/r.json")"; exit 1 ;; esac
+    ${3:+-d "$3"} -o "$TMP/r.json" -w '%{http_code}')" || true  # 000 on a network error: report it, don't let set -e exit silently
+  case "$code" in 2*) ;; *) echo "FAIL $1 $2 -> HTTP $code: $(head -c 300 "$TMP/r.json" 2>/dev/null)"; exit 1 ;; esac
 }
 RUN="$(date -u +%Y%m%dT%H%M%SZ)"
 

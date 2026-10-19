@@ -7,6 +7,12 @@ breaking change; each one is listed here explicitly.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`scripts/update-demo.sh` smoke right after the gateway restart**: it now waits
+  up to 60 s for the public routes (`/.well-known/jwks.json`) and reports a
+  network error as `FAIL … HTTP 000` instead of exiting silently under `set -e`.
+
 ## [0.2.0] — 2026-10-19
 
 ### Security
