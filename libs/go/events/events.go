@@ -24,6 +24,7 @@ const (
 	TopicHoldCreated         = "ledger.hold.created"
 	TopicHoldCaptured        = "ledger.hold.captured"
 	TopicHoldReleased        = "ledger.hold.released"
+	TopicAccountUpdated      = "ledger.account.updated"
 	TopicDiscrepancyDetected = "recon.discrepancy.detected"
 	// TopicTenantExpired announces that a sandbox tenant passed its TTL.
 	// Every service owning tenant data consumes it and purges its schema.

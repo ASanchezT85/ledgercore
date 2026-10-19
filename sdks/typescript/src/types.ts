@@ -74,6 +74,15 @@ export interface AccountCreateParams {
   metadata?: Metadata;
 }
 
+/**
+ * Fields of `PATCH /v1/accounts/{id}`; send at least one. `closed` is final
+ * and requires an empty account (no balance, holds or pending drafts).
+ */
+export interface AccountUpdateParams {
+  status?: AccountStatus;
+  allow_negative?: boolean;
+}
+
 export interface Balance {
   asset: string;
   exponent: number;
@@ -195,6 +204,7 @@ export type WebhookEventType =
   | "ledger.hold.created"
   | "ledger.hold.captured"
   | "ledger.hold.released"
+  | "ledger.account.updated"
   | "recon.discrepancy.detected"
   | "*";
 

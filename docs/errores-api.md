@@ -33,7 +33,7 @@ al cliente sólo le llega `internal`.
 | `unauthorized` | 401 | Credenciales ausentes o inválidas (token faltante/expirado, API key desconocida o revocada, tenant sin contexto, token de admin incorrecto). |
 | `forbidden` | 403 | Autenticado pero sin permiso para la operación (reservado; hoy los scopes se validan de forma binaria en el gateway). |
 | `not_found` | 404 | El recurso no existe dentro del tenant. |
-| `conflict` | 409 | Conflicto de unicidad (slug/nombre duplicado) o de estado del ciclo de vida (postear una transacción revertida, reintentar una entrega no reintentable). |
+| `conflict` | 409 | Conflicto de unicidad (slug/nombre duplicado) o de estado del ciclo de vida (postear una transacción revertida, reintentar una entrega no reintentable, cambiar una cuenta cerrada, cerrar una cuenta con saldo, holds o drafts pendientes). |
 | `idempotency_conflict` | 409 | Reservado: misma idempotency key con un payload distinto. Hoy la reutilización de una key devuelve la respuesta original con la cabecera `X-Idempotent-Replay: true`. |
 | `unbalanced_transaction` | 422 | Los apuntes no cuadran por activo (débitos ≠ créditos) o hay overflow monetario. |
 | `insufficient_funds` | 422 | El saldo disponible no cubre la operación: un hold, o un asiento (al postearse, incluida una reversa) que dejaría en negativo una cuenta con `allow_negative: false`. |

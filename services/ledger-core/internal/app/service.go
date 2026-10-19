@@ -150,6 +150,33 @@ func (s *Service) ListAccounts(ctx context.Context, tenantID uuid.UUID, filter A
 	return s.store.ListAccounts(ctx, tenantID, filter, page)
 }
 
+// UpdateAccountInput carries the account controls a client may change. A nil
+// field is left as it is; at least one must be set.
+type UpdateAccountInput struct {
+	Status        *string // active | frozen | closed
+	AllowNegative *bool
+}
+
+// UpdateAccount changes an account's status and/or overdraft policy. Freezing
+// waits for the postings already in flight on the account and blocks new ones
+// until it commits; closing is final and requires an empty account (see
+// domain.Account.Apply). The change emits ledger.account.updated.
+//
+// Naturally idempotent: the request states the target values, so a retry
+// finds them already applied and is a no-op that emits nothing.
+func (s *Service) UpdateAccount(ctx context.Context, tenantID, id uuid.UUID, in UpdateAccountInput) (domain.Account, error) {
+	if in.Status == nil && in.AllowNegative == nil {
+		return domain.Account{}, fmt.Errorf("%w: at least one of status, allow_negative is required", ErrValidation)
+	}
+	if in.Status != nil && !domain.ValidAccountStatus(*in.Status) {
+		return domain.Account{}, fmt.Errorf("%w: status must be one of active|frozen|closed", ErrValidation)
+	}
+	return s.store.UpdateAccount(ctx, tenantID, id, domain.AccountUpdate{
+		Status:        in.Status,
+		AllowNegative: in.AllowNegative,
+	}, s.now())
+}
+
 // GetBalances returns the account plus one Balance row per asset it has
 // touched. Available is derived from the account's normal balance.
 func (s *Service) GetBalances(ctx context.Context, tenantID, accountID uuid.UUID) (domain.Account, []domain.Balance, error) {

@@ -53,6 +53,7 @@ var KnownEventTypes = []string{
 	"ledger.hold.created",
 	"ledger.hold.captured",
 	"ledger.hold.released",
+	"ledger.account.updated",
 	"recon.discrepancy.detected",
 }
 

@@ -50,6 +50,11 @@ post() { # post PATH BODY OUTFILE -> echoes status code, newline-terminated
 '
 }
 
+patch() { # patch PATH BODY OUTFILE -> echoes status code, newline-terminated
+  curl -s -X PATCH "$API$1" -H "$H_TENANT" -H "$H_JSON" -d "$2" -o "$3" -w '%{http_code}
+'
+}
+
 expect_code() { # expect_code DESCRIPTION EXPECTED_ERROR_CODE FILE
   local got; got="$(jget "$3" error.code)"
   [ "$got" = "$2" ] && ok "$1" || bad "$1" "expected error.code=$2, got '${got:-<none>}': $(head -c 200 "$3")"
@@ -296,6 +301,45 @@ expect_code "posting to a parent -> account_not_postable" account_not_postable "
 post /v1/accounts "{\"ledger_id\":\"$LEDGER\",\"name\":\"assets:cash:usd\",\"type\":\"asset\",\"normal_balance\":\"DEBIT\"}" \
   "$TMP/e.json" >/dev/null
 expect_code "child under an account with postings -> parent_account_has_activity" parent_account_has_activity "$TMP/e.json"
+
+# ---------------------------------------------------------------------------
+head1 "I · Account controls — freeze, close"
+
+deposit() { # deposit KEY AMOUNT ACCOUNT -> cash to ACCOUNT
+  post /v1/transactions "{\"ledger_id\":\"$LEDGER\",\"idempotency_key\":\"$1\",\"postings\":[
+    {\"account_id\":\"$CASH\",\"direction\":\"DEBIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"$2\"}},
+    {\"account_id\":\"$3\",\"direction\":\"CREDIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"$2\"}}]}" \
+    "$TMP/d.json"
+}
+
+code="$(patch "/v1/accounts/$WALLET" '{"status":"frozen"}' "$TMP/acc.json" | tr -d "[:space:]")"
+[ "$code" = "200" ] && [ "$(jget "$TMP/acc.json" status)" = "frozen" ] \
+  && ok "wallet frozen (200)" || bad "freeze" "HTTP $code: $(head -c 200 "$TMP/acc.json")"
+deposit "frozen-dep-$RUN" 100 "$WALLET" >/dev/null
+expect_code "transaction on a frozen account -> account_inactive" account_inactive "$TMP/d.json"
+post /v1/holds "{\"ledger_id\":\"$LEDGER\",\"account_id\":\"$WALLET\",\"idempotency_key\":\"frozen-hold-$RUN\",
+  \"amount\":{\"asset\":\"USD\",\"amount\":\"1\"}}" "$TMP/e.json" >/dev/null
+expect_code "hold on a frozen account -> account_inactive" account_inactive "$TMP/e.json"
+
+patch "/v1/accounts/$WALLET" '{"status":"active"}' "$TMP/acc.json" >/dev/null
+code="$(deposit "thawed-dep-$RUN" 100 "$WALLET" | tr -d "[:space:]")"
+[ "$code" = "201" ] && ok "unfrozen, a deposit posts again (201)" || bad "deposit after unfreeze" "HTTP $code: $(head -c 200 "$TMP/d.json")"
+
+patch "/v1/accounts/$WALLET" '{"status":"closed"}' "$TMP/e.json" >/dev/null
+expect_code "closing an account with a balance -> conflict" conflict "$TMP/e.json"
+
+EMPTY="$(mkacct "liabilities:closing:$RUN" liability CREDIT)"
+code="$(patch "/v1/accounts/$EMPTY" '{"status":"closed"}' "$TMP/acc.json" | tr -d "[:space:]")"
+[ "$code" = "200" ] && [ "$(jget "$TMP/acc.json" status)" = "closed" ] \
+  && ok "an empty account closes (200)" || bad "close" "HTTP $code: $(head -c 200 "$TMP/acc.json")"
+patch "/v1/accounts/$EMPTY" '{"status":"active"}' "$TMP/e.json" >/dev/null
+expect_code "reopening a closed account -> conflict" conflict "$TMP/e.json"
+deposit "closed-dep-$RUN" 100 "$EMPTY" >/dev/null
+expect_code "transaction on a closed account -> account_inactive" account_inactive "$TMP/d.json"
+
+# A parent receives no movements: freezing it would govern nothing.
+patch "/v1/accounts/$PARENT" '{"status":"frozen"}' "$TMP/e.json" >/dev/null
+expect_code "freezing a parent account -> account_not_postable" account_not_postable "$TMP/e.json"
 
 # ---------------------------------------------------------------------------
 printf '\n\033[1m%s\033[0m\n' "Result"

@@ -23,6 +23,7 @@ isolation level.
 | Two holds against the same funds | `SELECT ... FOR UPDATE` on the balance row |
 | Two payments against the same funds | Row lock taken by the balance write, checked on the figures it returned |
 | Two transfers between the same accounts in opposite directions | Balance rows always locked in `(account_id, asset)` order |
+| A movement and a freeze/close of one of its accounts | Account row: `FOR SHARE` by the movement, `FOR UPDATE` by the status change |
 | Two reversals of one transaction | Conditional update on `transactions.status` |
 | Unbalanced write from any path | Deferred constraint trigger at `COMMIT` |
 | Event published without its state change | Same-transaction outbox insert |
@@ -112,6 +113,34 @@ directions lock the same rows in the same order and cannot deadlock.
 against a balance of 1000 — exactly one is accepted and the wallet ends at 400.
 `TestOppositeTransfersDoNotDeadlock` fires 40 alternating-direction transfers
 between two accounts; all succeed.
+
+## Freezing or closing an account under traffic
+
+Every transaction and new hold reads the accounts it touches `FOR SHARE`, in id
+order, and checks their status there. `PATCH /v1/accounts/{id}` reads the
+account `FOR UPDATE`. Both take the ledger row `FOR KEY SHARE` first, so the
+lock order is the same and the account's `postable` flag is settled against a
+concurrent child creation. The two account lock modes conflict, so:
+
+- a freeze waits for the postings already in flight on the account to commit;
+- a posting that arrives during a freeze waits for it, and under Read Committed
+  re-reads the locked row — it sees `frozen` and fails with `account_inactive`;
+- postings among themselves only share-lock the account, so they are not
+  serialised by it.
+
+The `FOR UPDATE` is taken before anything is read, not just by the final
+`UPDATE`. The `UPDATE` alone would also wait, but a close judges emptiness on
+the balances it read first: without the lock up front it could read an empty
+account, wait for a deposit in flight, and then close an account holding that
+deposit. With it, the balances are read only once no movement can still be
+running.
+
+**Tested.** `TestFreezeAndPostingsSerializeOnTheAccountRow` holds the account
+lock in one transaction and races the other side against it: a freeze waits for
+a share-locked posting; a close waits for an in-flight deposit and then refuses
+with `conflict`; a payment and a hold that arrive during a freeze wait and are
+rejected with `account_inactive`. Removing either lock makes the matching
+subtest fail.
 
 ## Concurrent reversals
 

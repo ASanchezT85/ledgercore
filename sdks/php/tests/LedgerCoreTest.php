@@ -231,6 +231,19 @@ final class LedgerCoreTest extends TestCase
         self::assertSame('2026-07-29T12:00:00Z', $rotated['previous_secret_expires_at']);
     }
 
+    public function testAccountUpdateSendsPatchWithGivenFields(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(200, ['id' => 'a1', 'status' => 'frozen', 'allow_negative' => false]);
+
+        $account = $this->client()->accounts->update('a1', ['status' => 'frozen']);
+
+        self::assertSame('frozen', $account['status']);
+        self::assertSame('PATCH', $this->transport->calls[1]['method']);
+        self::assertSame(self::BASE . '/v1/accounts/a1', $this->transport->calls[1]['url']);
+        self::assertSame(['status' => 'frozen'], $this->transport->calls[1]['body']);
+    }
+
     public function testBuildsQueryStringsFromParams(): void
     {
         $this->transport->queueToken();

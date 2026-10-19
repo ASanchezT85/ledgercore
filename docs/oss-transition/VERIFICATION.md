@@ -291,11 +291,13 @@ Setup                      3 assertions
 A · Deposit                4
 B · Invalid transactions   6
 C · Idempotency            4
-D · Holds                  9
-E · Reversal               6
+D · Holds                  13
+E · Reversal               8
 F · Concurrency            4
 G · Trial balance          1
-Result   passed: 37   failed: 0
+H · Account tree           4
+I · Account controls       9
+Result   passed: 56   failed: 0
 ```
 
 Writing it surfaced one more thing worth recording. An early draft asserted that

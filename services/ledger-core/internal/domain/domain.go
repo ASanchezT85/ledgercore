@@ -94,12 +94,18 @@ const (
 	HoldExpired  HoldStatus = "expired"
 )
 
-// Account statuses. Only active accounts accept movements.
+// Account statuses. Only active accounts accept movements. active and frozen
+// move freely into each other; closed is terminal.
 const (
 	AccountActive = "active"
 	AccountFrozen = "frozen"
 	AccountClosed = "closed"
 )
+
+// ValidAccountStatus reports whether s is one of the known account statuses.
+func ValidAccountStatus(s string) bool {
+	return s == AccountActive || s == AccountFrozen || s == AccountClosed
+}
 
 // DefaultAllowNegative is the overdraft policy of a new account when the
 // client does not choose one. Liabilities are what the ledger owes its
@@ -422,6 +428,8 @@ var (
 	ErrOverdraft         = errors.New("domain: available balance would go negative")
 	ErrNotPostable       = errors.New("domain: account has child accounts and cannot receive postings")
 	ErrParentHasActivity = errors.New("domain: parent account already has postings or active holds")
+	ErrAccountClosed     = errors.New("domain: a closed account cannot be changed")
+	ErrAccountNotEmpty   = errors.New("domain: only an empty account can be closed")
 )
 
 // PathSeparator splits an account path into tree levels.
@@ -484,6 +492,67 @@ func (a Account) CheckActive() error {
 		return fmt.Errorf("%w: account %s is %s", ErrAccountInactive, a.ID, a.Status)
 	}
 	return nil
+}
+
+// AccountUpdate is a partial change to an account's controls. A nil field is
+// left as it is.
+type AccountUpdate struct {
+	Status        *string
+	AllowNegative *bool
+}
+
+// Apply returns the account with u applied and whether anything changed.
+//
+// Closed is terminal: a closed account accepts no change (a request that
+// changes nothing is still a no-op, so a retried close succeeds). Closing
+// requires the account to be empty in every asset it has touched — zero
+// posted net, no active holds and no draft amounts pending — because a closed
+// account can never move again: whatever it still held, reserved or awaited
+// would be stranded. balances are the account's rows, read after its row lock
+// so no movement can land between this check and the commit.
+//
+// Lowering allow_negative on an account that is already below zero is
+// allowed: the overdraft check only judges movements that lower the balance,
+// so the account can be refilled but not taken further down.
+//
+// Only a postable (leaf) account can be changed: a parent receives no
+// movements, so its status and policy would govern nothing.
+func (a Account) Apply(u AccountUpdate, balances []Balance) (Account, bool, error) {
+	next := a
+	if u.Status != nil {
+		next.Status = *u.Status
+	}
+	if u.AllowNegative != nil {
+		next.AllowNegative = *u.AllowNegative
+	}
+	if next.Status == a.Status && next.AllowNegative == a.AllowNegative {
+		return a, false, nil
+	}
+	if !a.Postable {
+		// Movements only ever check the leaf they land on, so a parent's
+		// status or policy would govern nothing.
+		return a, false, fmt.Errorf("%w: account %s (%s) has child accounts; change them instead",
+			ErrNotPostable, a.ID, a.Path)
+	}
+	if a.Status == AccountClosed {
+		return a, false, fmt.Errorf("%w: account %s is closed", ErrAccountClosed, a.ID)
+	}
+	if next.Status == AccountClosed {
+		for _, b := range balances {
+			switch {
+			case b.PostedDebits != b.PostedCredits:
+				return a, false, fmt.Errorf("%w: account %s has a posted balance of %d %s",
+					ErrAccountNotEmpty, a.ID, b.PostedNet(a.NormalBalance), b.Asset)
+			case b.Held != 0:
+				return a, false, fmt.Errorf("%w: account %s has %d %s held by active holds",
+					ErrAccountNotEmpty, a.ID, b.Held, b.Asset)
+			case b.PendingDebits != 0 || b.PendingCredits != 0:
+				return a, false, fmt.Errorf("%w: account %s has draft transactions pending in %s",
+					ErrAccountNotEmpty, a.ID, b.Asset)
+			}
+		}
+	}
+	return next, true, nil
 }
 
 // BalanceDelta is the net effect of a transaction on one (account, asset)

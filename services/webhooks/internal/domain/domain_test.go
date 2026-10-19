@@ -20,6 +20,7 @@ func TestKnownEventTypesStayInSyncWithEventsLib(t *testing.T) {
 		events.TopicHoldCreated,
 		events.TopicHoldCaptured,
 		events.TopicHoldReleased,
+		events.TopicAccountUpdated,
 		events.TopicDiscrepancyDetected,
 	}
 	if len(domain.KnownEventTypes) != len(want) {

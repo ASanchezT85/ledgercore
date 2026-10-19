@@ -49,6 +49,11 @@ type Store interface {
 	CreateAccount(ctx context.Context, a domain.Account) (domain.Account, error)
 	GetAccount(ctx context.Context, tenantID, id uuid.UUID) (domain.Account, error)
 	ListAccounts(ctx context.Context, tenantID uuid.UUID, filter AccountFilter, page Page) ([]domain.Account, error)
+	// UpdateAccount locks the account row FOR UPDATE, applies u under
+	// domain.Account.Apply and, when something changed, writes it together
+	// with a ledger.account.updated outbox event. An update that changes
+	// nothing returns the account untouched and emits nothing.
+	UpdateAccount(ctx context.Context, tenantID, id uuid.UUID, u domain.AccountUpdate, now time.Time) (domain.Account, error)
 	GetBalances(ctx context.Context, tenantID, accountID uuid.UUID) (domain.Account, []domain.Balance, error)
 	ListEntries(ctx context.Context, tenantID, accountID uuid.UUID, asset string, page Page) ([]domain.Entry, error)
 

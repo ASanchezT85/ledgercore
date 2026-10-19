@@ -6,6 +6,7 @@ import { verifySignature, type VerifySignatureOptions } from "./webhook-signatur
 import type {
   Account,
   AccountCreateParams,
+  AccountUpdateParams,
   AccountType,
   Balance,
   Ledger,
@@ -230,6 +231,12 @@ export class LedgerCore {
       }),
     get: (id: string): Promise<Account> =>
       this.request(`/v1/accounts/${encodeURIComponent(id)}`),
+    /**
+     * Freezes, unfreezes or closes the account, or changes its overdraft
+     * policy. Repeating a request that is already applied is a no-op.
+     */
+    update: (id: string, params: AccountUpdateParams): Promise<Account> =>
+      this.request(`/v1/accounts/${encodeURIComponent(id)}`, { method: "PATCH", body: params }),
     /** Iterates every matching account, following next_cursor automatically. */
     listAll: (
       params: { ledgerId?: string; type?: AccountType; limit?: number } = {},

@@ -56,7 +56,23 @@ breaking change; each one is listed here explicitly.
 - **Frozen and closed accounts reject movements**: transactions (create, post,
   reverse) and new holds touching them fail with the new 422
   `account_inactive` error code (OpenAPI, SDK catalogs and error guides
-  updated). There is no endpoint to change an account's status yet.
+  updated).
+
+- **`PATCH /v1/accounts/{id}`** changes an account's `status` and/or
+  `allow_negative` (write scope). `active` and `frozen` move freely into each
+  other; `closed` is **final** (no reopening, no further change: 409
+  `conflict`) and only an empty account can be closed — zero posted balance,
+  no active holds and no draft amounts pending, in every asset (409 `conflict`
+  otherwise). The account row is locked `FOR UPDATE`, so a freeze waits for the
+  postings in flight and new ones wait for it; new holds now share-lock the
+  account like postings already did. A parent account cannot be changed (422
+  `account_not_postable`): movements only check the leaf they land on, so its
+  status and policy would govern nothing. A change emits the new
+  **`ledger.account.updated`** event (schema in `contracts/events`,
+  subscribable from webhooks — `*` subscriptions receive it too) with the new
+  and previous values; a request that changes nothing is a no-op and emits
+  nothing. SDKs: `accounts.update` (TypeScript), `accounts->update` (PHP). No
+  migration.
 
 - **Authorship and licensing notices.** `NOTICE` now credits the author
   (Alexander J. Sánchez T.) with a link, and every first-party source file

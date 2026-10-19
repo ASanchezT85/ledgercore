@@ -109,3 +109,30 @@ type HoldReleasedEvent struct {
 	Reason     string     `json:"reason"` // "released" | "expired"
 	ReleasedAt time.Time  `json:"released_at"`
 }
+
+// AccountUpdatedEvent is the payload of ledger.account.updated: an account's
+// status or overdraft policy changed. It carries the full new state and the
+// previous one, so a consumer needs no prior event to tell what changed.
+type AccountUpdatedEvent struct {
+	AccountID             uuid.UUID `json:"account_id"`
+	LedgerID              uuid.UUID `json:"ledger_id"`
+	Status                string    `json:"status"`
+	AllowNegative         bool      `json:"allow_negative"`
+	PreviousStatus        string    `json:"previous_status"`
+	PreviousAllowNegative bool      `json:"previous_allow_negative"`
+	UpdatedAt             time.Time `json:"updated_at"`
+}
+
+// NewAccountUpdatedEvent builds the payload from the account before and after
+// the change.
+func NewAccountUpdatedEvent(before, after domain.Account, updatedAt time.Time) AccountUpdatedEvent {
+	return AccountUpdatedEvent{
+		AccountID:             after.ID,
+		LedgerID:              after.LedgerID,
+		Status:                after.Status,
+		AllowNegative:         after.AllowNegative,
+		PreviousStatus:        before.Status,
+		PreviousAllowNegative: before.AllowNegative,
+		UpdatedAt:             updatedAt,
+	}
+}

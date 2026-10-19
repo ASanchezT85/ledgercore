@@ -18,6 +18,7 @@ contracts/
     ├── ledger.hold.created.schema.json
     ├── ledger.hold.captured.schema.json
     ├── ledger.hold.released.schema.json
+    ├── ledger.account.updated.schema.json
     └── recon.discrepancy.detected.schema.json
 ```
 
