@@ -10,7 +10,9 @@ confirman las dos o ninguna.
 
 "Privilegiada" = cambia credenciales o controles, o actúa fuera del flujo normal
 de asientos (operador, sistema, borrado). Las transacciones y asientos no entran:
-ya son append-only y su historia es el propio libro.
+ya son append-only y su historia es el propio libro. Las únicas excepciones son
+las que salen del flujo normal (ver `transaction.discard`); crear, postear y
+revertir una transacción siguen sin auditarse.
 
 | Servicio | Acción (`action`) | Disparo | Actor | Antes → después |
 |---|---|---|---|---|
@@ -26,6 +28,7 @@ ya son append-only y su historia es el propio libro.
 | ledger-core | `period.transition` | `PATCH /v1/periods/{id}` | `api_key:<id>` | status (`open` → `soft_closed` → `hard_closed`); repetir el estado actual no deja fila |
 | ledger-core | `account.update` | `PATCH /v1/accounts/{id}` (freeze, close, sobregiro, clase de fondos) | `api_key:<id>` | status, allow_negative, fund_class; un PATCH que no cambia nada no deja fila |
 | ledger-core | `ledger.metadata_policy.update` | `PUT /v1/ledgers/{id}/metadata-policy` | `api_key:<id>` | transaction_keys, account_keys; repetir la política vigente no deja fila |
+| ledger-core | `transaction.discard` | `POST /v1/transactions/{id}/discard` | `api_key:<id>` | `draft` → `discarded`; descartar una ya descartada no deja fila |
 | ledger-core | `hold.create` | `POST /v1/holds` | `api_key:<id>` | — → status, cuenta, monto, vencimiento; un replay idempotente no deja fila |
 | ledger-core | `hold.capture` | `POST /v1/holds/{id}/capture` | `api_key:<id>` | `active` → `captured`, monto capturado, transacción |
 | ledger-core | `hold.release` | `POST /v1/holds/{id}/release` | `api_key:<id>` | `active` → `released` |

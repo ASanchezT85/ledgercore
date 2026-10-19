@@ -19,13 +19,14 @@ import (
 
 // Canonical topic names. Topics are also NATS subjects.
 const (
-	TopicTransactionPosted   = "ledger.transaction.posted"
-	TopicTransactionReversed = "ledger.transaction.reversed"
-	TopicHoldCreated         = "ledger.hold.created"
-	TopicHoldCaptured        = "ledger.hold.captured"
-	TopicHoldReleased        = "ledger.hold.released"
-	TopicAccountUpdated      = "ledger.account.updated"
-	TopicDiscrepancyDetected = "recon.discrepancy.detected"
+	TopicTransactionPosted    = "ledger.transaction.posted"
+	TopicTransactionReversed  = "ledger.transaction.reversed"
+	TopicTransactionDiscarded = "ledger.transaction.discarded"
+	TopicHoldCreated          = "ledger.hold.created"
+	TopicHoldCaptured         = "ledger.hold.captured"
+	TopicHoldReleased         = "ledger.hold.released"
+	TopicAccountUpdated       = "ledger.account.updated"
+	TopicDiscrepancyDetected  = "recon.discrepancy.detected"
 	// TopicTenantExpired announces that a sandbox tenant passed its TTL.
 	// Every service owning tenant data consumes it and purges its schema.
 	TopicTenantExpired = "identity.tenant.expired"

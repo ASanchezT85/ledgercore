@@ -1189,8 +1189,8 @@ func (s *Store) PostTransaction(ctx context.Context, tenantID, id uuid.UUID, now
 		case domain.TransactionPosted:
 			out = t // idempotent no-op
 			return nil
-		case domain.TransactionReversed:
-			return fmt.Errorf("%w: transaction is reversed and cannot be posted", app.ErrInvalidState)
+		case domain.TransactionReversed, domain.TransactionDiscarded:
+			return fmt.Errorf("%w: transaction is %s and cannot be posted", app.ErrInvalidState, t.Status)
 		}
 		accounts, err := lockPostingAccounts(ctx, tx, t.LedgerID, t.Postings)
 		if err != nil {
@@ -1222,6 +1222,63 @@ func (s *Store) PostTransaction(ctx context.Context, tenantID, id uuid.UUID, now
 		return nil
 	})
 	return out, mapErr(err)
+}
+
+// DiscardTransaction transitions draft -> discarded (ADR-009): releases the
+// pending balance, writes a transaction.discard audit row and emits
+// ledger.transaction.discarded. The postings stay; the status excludes them.
+// No period check: discarding is the exit for a draft whose period closed.
+// Already-discarded transactions are returned unchanged (idempotent).
+func (s *Store) DiscardTransaction(ctx context.Context, tenantID, id uuid.UUID, now time.Time) (domain.Transaction, error) {
+	var out domain.Transaction
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		t, err := loadTransactionTx(ctx, tx, id, true)
+		if err != nil {
+			return err
+		}
+		switch t.Status {
+		case domain.TransactionDiscarded:
+			out = t // idempotent no-op
+			return nil
+		case domain.TransactionPosted, domain.TransactionReversed:
+			return fmt.Errorf("%w: transaction is %s and cannot be discarded", app.ErrInvalidState, t.Status)
+		}
+		// Same lock order as posting: accounts, then their balance rows.
+		if _, err := lockPostingAccounts(ctx, tx, t.LedgerID, t.Postings); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE transactions SET status = 'discarded' WHERE id = $1`, id); err != nil {
+			return err
+		}
+		if _, err := applyBalances(ctx, tx, t.TenantID, negate(domain.BalanceDeltas(t.Postings)), upsertPendingBalance); err != nil {
+			return err
+		}
+		t.Status = domain.TransactionDiscarded
+		payload := app.TransactionDiscardedEvent{
+			TransactionID: t.ID, LedgerID: t.LedgerID, IdempotencyKey: t.IdempotencyKey, DiscardedAt: now,
+		}
+		if err := insertOutbox(ctx, tx, events.TopicTransactionDiscarded, t.TenantID, payload); err != nil {
+			return err
+		}
+		out = t
+		return audit.Record(ctx, tx, audit.Event{
+			TenantID: t.TenantID, Action: "transaction.discard", ResourceType: "transaction",
+			ResourceID: t.ID.String(),
+			Before:     map[string]any{"status": domain.TransactionDraft},
+			After:      map[string]any{"status": domain.TransactionDiscarded},
+		})
+	})
+	return out, mapErr(err)
+}
+
+// negate flips the sign of every delta, to take back what they added.
+func negate(deltas []domain.BalanceDelta) []domain.BalanceDelta {
+	out := make([]domain.BalanceDelta, len(deltas))
+	for i, d := range deltas {
+		d.Debits, d.Credits = -d.Debits, -d.Credits
+		out[i] = d
+	}
+	return out
 }
 
 // reverseFingerprint is the SHA-256 of the semantic reversal request (R-008):

@@ -278,6 +278,20 @@ describe("ledgers", () => {
   });
 });
 
+describe("transactions", () => {
+  it("discard POSTs to /discard with no body", async () => {
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(200, { id: "t1", status: "discarded", posted_at: null }),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const txn = await lc.transactions.discard("t1");
+    expect(txn.status).toBe("discarded");
+    expect(calls[1]!.method).toBe("POST");
+    expect(calls[1]!.url).toBe("http://api.test/v1/transactions/t1/discard");
+  });
+});
+
 describe("webhooks", () => {
   it("rotateSecret returns previous_secret_expires_at typed", async () => {
     const { fetchMock } = makeFetch([

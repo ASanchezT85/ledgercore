@@ -78,6 +78,15 @@ type TransactionReversedEvent struct {
 	ReversedAt            time.Time `json:"reversed_at"`
 }
 
+// TransactionDiscardedEvent is the payload of ledger.transaction.discarded: a
+// draft left the books without ever becoming a fact.
+type TransactionDiscardedEvent struct {
+	TransactionID  uuid.UUID `json:"transaction_id"`
+	LedgerID       uuid.UUID `json:"ledger_id"`
+	IdempotencyKey string    `json:"idempotency_key"`
+	DiscardedAt    time.Time `json:"discarded_at"`
+}
+
 // HoldCreatedEvent is the payload of ledger.hold.created.
 type HoldCreatedEvent struct {
 	HoldID         uuid.UUID  `json:"hold_id"`

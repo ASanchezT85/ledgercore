@@ -78,6 +78,9 @@ func (fakeStore) ListTransactions(context.Context, uuid.UUID, app.TransactionFil
 func (fakeStore) PostTransaction(context.Context, uuid.UUID, uuid.UUID, time.Time) (domain.Transaction, error) {
 	return domain.Transaction{}, nil
 }
+func (fakeStore) DiscardTransaction(context.Context, uuid.UUID, uuid.UUID, time.Time) (domain.Transaction, error) {
+	return domain.Transaction{}, nil
+}
 func (fakeStore) ReverseTransaction(context.Context, uuid.UUID, uuid.UUID, string, string, time.Time) (domain.Transaction, bool, error) {
 	return domain.Transaction{}, false, nil
 }

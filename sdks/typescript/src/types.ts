@@ -9,7 +9,7 @@
 
 export type Direction = "DEBIT" | "CREDIT";
 export type Environment = "sandbox" | "live";
-export type TransactionStatus = "draft" | "posted" | "reversed";
+export type TransactionStatus = "draft" | "posted" | "reversed" | "discarded";
 export type AccountType = "asset" | "liability" | "equity" | "revenue" | "expense";
 export type AccountStatus = "active" | "frozen" | "closed";
 export type HoldStatus = "active" | "captured" | "released" | "expired";
@@ -239,6 +239,7 @@ export interface ProviderPositions {
 export type WebhookEventType =
   | "ledger.transaction.posted"
   | "ledger.transaction.reversed"
+  | "ledger.transaction.discarded"
   | "ledger.hold.created"
   | "ledger.hold.captured"
   | "ledger.hold.released"

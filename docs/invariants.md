@@ -64,8 +64,8 @@ commits.
 ## I-2 · Posted history is append-only
 
 A row in `postings` can never be updated or deleted. A `transactions` row moves
-only `draft → posted → reversed`, and a trigger validates which columns may
-change on that move.
+only `draft → posted → reversed` or `draft → discarded`, and a trigger validates
+which columns may change on that move.
 
 **Enforced by:** DB.
 `postings_append_only()` and `transactions_guard()` raise on
@@ -113,6 +113,44 @@ runbook in [`ledger-hash-chain.md`](ledger-hash-chain.md).
 - `TestVerifyChainDetectsTampering` — an amount edited behind the guards breaks
   its entry; re-hashing it moves the break to the next link; a consistently
   rewritten suffix passes the chain check but no longer matches the anchor.
+
+## I-2b · Only posted entries are financial facts; drafts are staging
+
+A *financial fact* is a `transactions` row with `journal_number IS NOT NULL`,
+that is, one that is `posted` or `reversed`. Every ledger guarantee is stated
+over facts only: the hash chain and its anchors, periods at post time,
+balances, reports, events and reconciliation. A `draft` and a `discarded` row
+are staging: they never enter the chain, never emit `ledger.transaction.posted`
+and never move `available`. They share the table, so a query over
+`transactions` that wants facts must filter by `journal_number IS NOT NULL` or
+by status. See [ADR-009](adr/ADR-009-posted-only-financial-facts.md).
+
+A draft has one exit besides posting: `POST /v1/transactions/{id}/discard`
+moves it to the terminal status `discarded`.
+
+- Its pending amounts are released (`pending_debits/credits` go back down). The
+  row never receives a `journal_number` and is never chained. Its postings stay
+  (they are append-only); the status alone excludes them, as `draft` already
+  does.
+- It is audited (`transaction.discard`) and emits `ledger.transaction.discarded`
+  in the same database transaction.
+- It is allowed when the draft's `effective_at` falls in a soft- or
+  hard-closed accounting period: it is the exit for a draft stuck there (I-10d).
+  It also unblocks closing an account that has pending draft amounts (I-10b).
+- It is idempotent: discarding an already-discarded transaction returns it
+  unchanged, with no second audit row or event.
+- A `posted` or `reversed` transaction cannot be discarded (409 `conflict`),
+  and a `discarded` one cannot be posted (409 `conflict`).
+
+**Enforced by:** DB + App. `transactions_guard()` allows `draft → discarded`
+and nothing out of `discarded`; the `transactions_chain_only_facts` CHECK
+(migration 0019) keeps a `journal_number` off every row that is not posted or
+reversed.
+
+**Tests:** scenario J of
+[`examples/golden-scenarios.sh`](../examples/golden-scenarios.sh) (create
+draft → discard → pending back to 0 → post is 409), `TestDiscardReleasesAStuckDraft`
+and `TestDiscardRefusesFacts`.
 
 ## I-3 · Money is exact
 
@@ -375,6 +413,9 @@ posted) and when a draft is posted:
 - `soft_closed`: only an **adjustment of that period** (`adjusts_period_id`
   naming it);
 - `hard_closed`: rejected with 422 `period_closed`.
+
+A draft left in a period that has since closed cannot be posted, but it can
+still be discarded (I-2b), which is its exit.
 
 A later correction is an adjustment dated in an open period whose
 `adjusts_period_id` names the closed period it corrects. The referenced period

@@ -566,8 +566,8 @@ func (h *handler) listTransactions(w http.ResponseWriter, r *http.Request) {
 	filter.LedgerID = ledgerID
 	if raw := r.URL.Query().Get("status"); raw != "" {
 		s := domain.TransactionStatus(strings.ToLower(raw))
-		if s != domain.TransactionDraft && s != domain.TransactionPosted && s != domain.TransactionReversed {
-			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "status must be draft, posted or reversed")
+		if s != domain.TransactionDraft && s != domain.TransactionPosted && s != domain.TransactionReversed && s != domain.TransactionDiscarded {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "status must be draft, posted, reversed or discarded")
 			return
 		}
 		filter.Status = &s
@@ -614,6 +614,23 @@ func (h *handler) postTransaction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t, err := h.svc.PostTransaction(r.Context(), tenantID, id)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newTransactionView(t))
+}
+
+func (h *handler) discardTransaction(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	t, err := h.svc.DiscardTransaction(r.Context(), tenantID, id)
 	if err != nil {
 		writeErr(w, r, err)
 		return

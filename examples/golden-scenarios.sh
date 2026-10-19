@@ -342,6 +342,34 @@ patch "/v1/accounts/$PARENT" '{"status":"frozen"}' "$TMP/e.json" >/dev/null
 expect_code "freezing a parent account -> account_not_postable" account_not_postable "$TMP/e.json"
 
 # ---------------------------------------------------------------------------
+head1 "J · Discarding a draft — staging has an exit"
+
+DA="$(mkacct "assets:discard:$RUN" asset DEBIT)"
+DB="$(mkacct "liabilities:discard:$RUN" liability CREDIT)"
+post /v1/transactions "{\"ledger_id\":\"$LEDGER\",\"idempotency_key\":\"draft-$RUN\",\"status\":\"draft\",\"postings\":[
+  {\"account_id\":\"$DA\",\"direction\":\"DEBIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"100\"}},
+  {\"account_id\":\"$DB\",\"direction\":\"CREDIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"100\"}}]}" \
+  "$TMP/dr.json" >/dev/null
+DRAFT="$(jget "$TMP/dr.json" id)"
+[ "$(jget "$TMP/dr.json" status)" = "draft" ] && [ "$(balance "$DA" pending)" = "100" ] \
+  && ok "a draft holds 100 pending" || bad "draft" "$(head -c 200 "$TMP/dr.json")"
+
+code="$(post "/v1/transactions/$DRAFT/discard" '' "$TMP/dr.json" | tr -d "[:space:]")"
+[ "$code" = "200" ] && [ "$(jget "$TMP/dr.json" status)" = "discarded" ] && [ -z "$(jget "$TMP/dr.json" posted_at)" ] \
+  && ok "discard -> status discarded, no posted_at (200)" || bad "discard" "HTTP $code: $(head -c 200 "$TMP/dr.json")"
+[ "$(balance "$DA" pending)" = "0" ] && [ "$(balance "$DA" posted)" = "0" ] \
+  && ok "pending is back to 0, posted untouched" || bad "pending after discard" "pending=$(balance "$DA" pending) posted=$(balance "$DA" posted)"
+
+code="$(post "/v1/transactions/$DRAFT/discard" '' "$TMP/dr.json" | tr -d "[:space:]")"
+[ "$code" = "200" ] && [ "$(jget "$TMP/dr.json" status)" = "discarded" ] \
+  && ok "discarding again is idempotent (200)" || bad "second discard" "HTTP $code: $(head -c 200 "$TMP/dr.json")"
+
+post "/v1/transactions/$DRAFT/post" '' "$TMP/e.json" >/dev/null
+expect_code "posting a discarded transaction -> conflict" conflict "$TMP/e.json"
+post "/v1/transactions/$TXID/discard" '' "$TMP/e.json" >/dev/null
+expect_code "discarding a posted transaction -> conflict" conflict "$TMP/e.json"
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1m%s\033[0m\n' "Result"
 printf '  passed: %d\n  failed: %d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

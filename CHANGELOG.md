@@ -182,6 +182,25 @@ breaking change; each one is listed here explicitly.
   nothing. SDKs: `accounts.update` (TypeScript), `accounts->update` (PHP). No
   migration.
 
+- **`POST /v1/transactions/{id}/discard`** gives a draft an exit
+  (ADR-009). A `draft` moves to the new terminal status `discarded`: its pending
+  amounts are released, it never receives a `journal_number` and never enters the
+  hash chain, and its postings stay (append-only), excluded by the status. It is
+  allowed even when the draft's `effective_at` falls in a soft- or hard-closed
+  period (the way out for a draft stuck there) and it unblocks closing an account
+  that has pending draft amounts. Idempotent: discarding a discarded transaction
+  returns it unchanged (200); a `posted` or `reversed` one is 409 `conflict`, and
+  posting a `discarded` one is 409 `conflict` too. Write scope; every discard
+  leaves a `transaction.discard` row in `audit_log` (create, post and reverse stay
+  unaudited) and emits the new **`ledger.transaction.discarded`** event (schema in
+  `contracts/events`, subscribable from webhooks — `*` subscriptions receive it
+  too). `TransactionStatus` gains `discarded` (also accepted by the `status`
+  filter of `GET /v1/transactions`). SDKs: `transactions.discard` (TypeScript),
+  `transactions->discard` (PHP); the console shows the status as neutral
+  "Discarded". Migration `0019`. `docs/invariants.md` now defines a *financial
+  fact* (a `transactions` row with `journal_number IS NOT NULL`: posted or
+  reversed) and states that drafts and discarded rows are staging.
+
 - **Authorship and licensing notices.** `NOTICE` now credits the author
   (Alexander J. Sánchez T.) with a link, and every first-party source file
   (Go, TypeScript, SQL, shell, Dockerfiles, PHP) carries a copyright line and an

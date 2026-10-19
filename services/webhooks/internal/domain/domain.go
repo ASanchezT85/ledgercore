@@ -50,6 +50,7 @@ const Wildcard = "*"
 var KnownEventTypes = []string{
 	"ledger.transaction.posted",
 	"ledger.transaction.reversed",
+	"ledger.transaction.discarded",
 	"ledger.hold.created",
 	"ledger.hold.captured",
 	"ledger.hold.released",
