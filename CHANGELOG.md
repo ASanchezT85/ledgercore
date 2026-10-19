@@ -19,7 +19,7 @@ breaking change; each one is listed here explicitly.
   discrepancy triage and purge. A trigger rejects UPDATE, DELETE and TRUNCATE for
   every role, superuser included. Read it with the new `audit-log -tenant …
   [-from …] [-to …]` subcommand of each service binary. Shared code in
-  `libs/go/audit`; migrations ledger-core `0014`, identity `0004`,
+  `libs/go/audit`; migrations ledger-core `0015`, identity `0004`,
   reconciliation `0003`, webhooks `0005`. Census in `docs/audit-log.md`.
 - **Read-only Postgres role `ledgercore_reader`** for reports, BI and support:
   column-level `SELECT` on the four schemas except secret columns (API key
@@ -38,6 +38,22 @@ breaking change; each one is listed here explicitly.
   Scripts in `infra/backup/`, runbook and restore drill in `docs/backups.md`.
 
 ### Added
+
+- **Journal sequence and hash chain per ledger.** Every posted entry now has a
+  gap-free `journal_number` per ledger plus `prev_hash` and `entry_hash`
+  (SHA-256 over a documented canonical form v1 that covers ids, ledger,
+  position, previous hash, effective date, reference, description, postings
+  and metadata; 32 zero bytes as genesis). The link is assigned at COMMIT by a
+  deferred constraint trigger under a per-ledger advisory lock, for every
+  posted transaction whatever wrote it; drafts get theirs when posted; the
+  guard makes it immutable. New operator commands: `ledger-core verify-chain
+  -tenant … -ledger … [-anchor file|-]` recomputes the chain, reports every
+  broken link and exits 1 when broken or when it no longer matches an anchor;
+  `ledger-core anchor-heads -tenant …` prints each ledger's head
+  (`ledgercore.anchor.v1` JSON lines) to publish outside the database.
+  Migration `0014_journal_hash_chain` backfills existing ledgers in posting
+  order (no post-deploy command). Invariant I-2a; format and anchoring runbook
+  in `docs/ledger-hash-chain.md`.
 
 - **Rebuild of the balance projections.** `ledger.rebuild_account_balances`
   recomputes `account_balances` from postings and active holds for a ledger or

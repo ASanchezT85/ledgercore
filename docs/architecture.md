@@ -148,6 +148,12 @@ window and no reconciliation job to catch up. A verifier
 holds on demand and reports drift; `ledger.rebuild_account_balances` (operator
 command `ledger-core rebuild-balances`) fixes it under the posting locks.
 
+Posted history is also **tamper-evident**: every entry of a ledger carries a
+gap-free `journal_number` and an `entry_hash` chained to the previous entry,
+assigned at COMMIT under a per-ledger lock. `ledger-core verify-chain`
+recomputes the chain and `ledger-core anchor-heads` exports each ledger's head
+for publishing outside the database ([ledger-hash-chain.md](ledger-hash-chain.md)).
+
 ## Holds
 
 A hold is a **reservation layer**, and the semantics are worth stating plainly

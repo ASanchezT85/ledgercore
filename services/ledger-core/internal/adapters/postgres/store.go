@@ -1846,6 +1846,108 @@ func (s *Store) RebuildBalances(ctx context.Context, tenantID, ledgerID uuid.UUI
 	return out, err
 }
 
+// chainHeadsTx reads the last link of the tenant's ledgers (one ledger when
+// ledgerID is set), in ledger id order. The head is found through the
+// (ledger_id, journal_number) unique index, so it costs one index probe per
+// ledger.
+func chainHeadsTx(ctx context.Context, tx pgx.Tx, ledgerID *uuid.UUID) ([]domain.ChainHead, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT l.tenant_id, l.id, COALESCE(h.journal_number, 0),
+		       COALESCE(h.entry_hash, decode(repeat('00', 32), 'hex')), h.posted_at
+		FROM ledgers l
+		LEFT JOIN LATERAL (
+			SELECT t.journal_number, t.entry_hash, COALESCE(t.posted_at, t.created_at) AS posted_at
+			FROM transactions t
+			WHERE t.ledger_id = l.id AND t.journal_number IS NOT NULL
+			ORDER BY t.journal_number DESC
+			LIMIT 1
+		) h ON true
+		WHERE ($1::uuid IS NULL OR l.id = $1)
+		ORDER BY l.id`, ledgerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.ChainHead
+	for rows.Next() {
+		var h domain.ChainHead
+		if err := rows.Scan(&h.TenantID, &h.LedgerID, &h.JournalNumber, &h.EntryHash, &h.PostedAt); err != nil {
+			return nil, err
+		}
+		if h.PostedAt != nil {
+			utc := h.PostedAt.UTC()
+			h.PostedAt = &utc
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// ChainHeads returns the head of every ledger of the tenant: what the daily
+// anchor publishes (docs/ledger-hash-chain.md).
+func (s *Store) ChainHeads(ctx context.Context, tenantID uuid.UUID) ([]domain.ChainHead, error) {
+	var out []domain.ChainHead
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		var err error
+		out, err = chainHeadsTx(ctx, tx, nil)
+		return err
+	})
+	return out, err
+}
+
+// VerifyChain recomputes a ledger's journal hash chain (migration 0014) and
+// returns its head and every broken link, in chain order; no breaks means the
+// stored chain is intact. Read-only and lock-free.
+func (s *Store) VerifyChain(ctx context.Context, tenantID, ledgerID uuid.UUID) (domain.ChainHead, []domain.ChainBreak, error) {
+	var head domain.ChainHead
+	var breaks []domain.ChainBreak
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		heads, err := chainHeadsTx(ctx, tx, &ledgerID)
+		if err != nil {
+			return err
+		}
+		if len(heads) == 0 {
+			return fmt.Errorf("ledger %s: %w", ledgerID, app.ErrNotFound)
+		}
+		head = heads[0]
+		rows, err := tx.Query(ctx, `SELECT * FROM verify_ledger_chain($1)`, ledgerID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var b domain.ChainBreak
+			if err := rows.Scan(&b.JournalNumber, &b.TransactionID, &b.Problem, &b.Stored, &b.Expected); err != nil {
+				return err
+			}
+			breaks = append(breaks, b)
+		}
+		return rows.Err()
+	})
+	return head, breaks, err
+}
+
+// ChainEntryHash returns the stored entry_hash at a position of a ledger's
+// chain, to compare against an anchor. ErrNotFound when the position does not
+// exist (an anchor ahead of the chain means entries were removed).
+func (s *Store) ChainEntryHash(ctx context.Context, tenantID, ledgerID uuid.UUID, journalNumber int64) ([]byte, error) {
+	var hash []byte
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		if journalNumber == 0 {
+			// Position 0 is the genesis an empty ledger's anchor carries.
+			hash = make([]byte, sha256.Size)
+			return nil
+		}
+		err := tx.QueryRow(ctx, `SELECT entry_hash FROM transactions WHERE ledger_id = $1 AND journal_number = $2`,
+			ledgerID, journalNumber).Scan(&hash)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("ledger %s journal_number %d: %w", ledgerID, journalNumber, app.ErrNotFound)
+		}
+		return err
+	})
+	return hash, err
+}
+
 // ProviderAccountBalances returns the per-account/asset posted sums of every
 // asset- or liability-type account of the tenant, straight from
 // account_balances (never postings).

@@ -59,12 +59,19 @@ type fixture struct {
 
 func newFixture(t *testing.T, s *Store) fixture {
 	t.Helper()
+	return newLedgerFixture(t, s, uuid.New(), "main")
+}
+
+// newLedgerFixture creates a ledger with the fixture's three accounts in an
+// existing (or new) tenant; name must be unique within the tenant.
+func newLedgerFixture(t *testing.T, s *Store, tenantID uuid.UUID, name string) fixture {
+	t.Helper()
 	ctx := context.Background()
 	now := time.Now().UTC()
-	f := fixture{tenantID: uuid.New()}
+	f := fixture{tenantID: tenantID}
 
 	f.ledger = domain.Ledger{
-		ID: uuid.New(), TenantID: f.tenantID, Name: "main",
+		ID: uuid.New(), TenantID: f.tenantID, Name: name,
 		Environment: "sandbox", CreatedAt: now,
 	}
 	if err := s.CreateLedger(ctx, f.ledger); err != nil {

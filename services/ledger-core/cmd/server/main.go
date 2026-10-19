@@ -3,15 +3,16 @@
 
 // Command server runs the ledger-core service: the double-entry transactional
 // engine of LedgerCore. See README.md for configuration and endpoints.
-// `server rebuild-balances` is the operator tool that rebuilds the balance
-// projections instead (see rebuild.go), and `server audit-log` prints a
-// tenant's audit trail (libs/go/audit).
+// `server rebuild-balances`, `server verify-chain`, `server anchor-heads` and
+// `server audit-log` are operator tools run instead of the server (see
+// subcommands).
 package main
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -77,21 +78,27 @@ func getenv(key, fallback string) string {
 	return fallback
 }
 
+// subcommands are the operator tools run inside the container instead of the
+// server: `/ledger-core <name> -flags...`.
+var subcommands = map[string]func(context.Context, []string, io.Writer) error{
+	"rebuild-balances": rebuildBalances, // rebuild.go
+	"verify-chain":     verifyChain,     // chain.go
+	"anchor-heads":     anchorHeads,     // chain.go
+	"audit-log": func(ctx context.Context, args []string, w io.Writer) error {
+		return audit.RunCLI(ctx, args, serviceSchema, w) // libs/go/audit
+	},
+}
+
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
-	if len(os.Args) > 1 && os.Args[1] == "rebuild-balances" {
-		if err := rebuildBalances(context.Background(), os.Args[2:], os.Stdout); err != nil {
-			slog.Error("rebuild-balances", "error", err)
-			os.Exit(1)
+	if len(os.Args) > 1 {
+		if cmd, ok := subcommands[os.Args[1]]; ok {
+			if err := cmd(context.Background(), os.Args[2:], os.Stdout); err != nil {
+				slog.Error(os.Args[1], "error", err)
+				os.Exit(1)
+			}
+			return
 		}
-		return
-	}
-	if len(os.Args) > 1 && os.Args[1] == "audit-log" {
-		if err := audit.RunCLI(context.Background(), os.Args[2:], serviceSchema, os.Stdout); err != nil {
-			slog.Error("audit-log", "error", err)
-			os.Exit(1)
-		}
-		return
 	}
 	if err := run(); err != nil {
 		slog.Error("fatal", "error", err)

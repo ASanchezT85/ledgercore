@@ -6,18 +6,13 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"os"
 
 	"github.com/google/uuid"
 
 	"github.com/ASanchezT85/ledgercore/libs/go/audit"
-	"github.com/ASanchezT85/ledgercore/libs/go/pgxutil"
-
-	"github.com/ASanchezT85/ledgercore/services/ledger-core/internal/adapters/postgres"
 )
 
 // rebuildBalances is the `rebuild-balances` subcommand: an operator tool run
@@ -51,18 +46,14 @@ func rebuildBalances(ctx context.Context, args []string, stdout io.Writer) error
 		}
 		accountID = &id
 	}
-	dsn := os.Getenv("LEDGERCORE_DATABASE_URL")
-	if dsn == "" {
-		return errors.New("LEDGERCORE_DATABASE_URL is required")
-	}
-	pool, err := pgxutil.NewPool(ctx, dsn, serviceSchema)
+	store, closePool, err := openStore(ctx)
 	if err != nil {
 		return err
 	}
-	defer pool.Close()
+	defer closePool()
 
 	ctx = audit.WithActor(ctx, audit.ActorOperator)
-	drift, err := postgres.NewStore(pool).RebuildBalances(ctx, tenantID, ledgerID, accountID, *apply)
+	drift, err := store.RebuildBalances(ctx, tenantID, ledgerID, accountID, *apply)
 	if err != nil {
 		return err
 	}
