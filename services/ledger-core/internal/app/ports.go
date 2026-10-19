@@ -88,4 +88,14 @@ type Store interface {
 	// VerifyBalances recomputes balances from postings and returns the rows
 	// where the derived account_balances table drifts from that source.
 	VerifyBalances(ctx context.Context, tenantID, ledgerID uuid.UUID) ([]domain.BalanceDiscrepancy, error)
+
+	// CreatePeriod appends an open period to its ledger; it must start where
+	// the ledger's last period ends (domain.CheckNextPeriod).
+	CreatePeriod(ctx context.Context, p domain.AccountingPeriod) (domain.AccountingPeriod, error)
+	// ListPeriods pages through a ledger's periods, newest first.
+	ListPeriods(ctx context.Context, tenantID, ledgerID uuid.UUID, page Page) ([]domain.AccountingPeriod, error)
+	// TransitionPeriod locks the period FOR UPDATE, applies
+	// domain.AccountingPeriod.Transition and, when the status changed, writes
+	// it together with a period.transition audit row.
+	TransitionPeriod(ctx context.Context, tenantID, id uuid.UUID, to domain.PeriodStatus, now time.Time) (domain.AccountingPeriod, error)
 }

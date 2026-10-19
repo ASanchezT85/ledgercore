@@ -178,12 +178,15 @@ type Transaction struct {
 	// settles: it is captured in the same database transaction, before the
 	// overdraft check, so the payment may spend the funds it reserved.
 	// Persisted on the hold (captured_transaction_id), not here.
-	HoldID       *uuid.UUID        `json:"hold_id,omitempty"`
-	ReversedByID *uuid.UUID        `json:"reversed_by,omitempty"` // set on the original when reversed
-	ReversesID   *uuid.UUID        `json:"reverses,omitempty"`    // set on the reversal, points at the original
-	Metadata     map[string]string `json:"metadata,omitempty"`
-	Postings     []Posting         `json:"postings"`
-	CreatedAt    time.Time         `json:"created_at"`
+	HoldID       *uuid.UUID `json:"hold_id,omitempty"`
+	ReversedByID *uuid.UUID `json:"reversed_by,omitempty"` // set on the original when reversed
+	ReversesID   *uuid.UUID `json:"reverses,omitempty"`    // set on the reversal, points at the original
+	// AdjustsPeriodID marks an adjustment: the closed accounting period of
+	// the ledger it corrects (see CheckPeriod).
+	AdjustsPeriodID *uuid.UUID        `json:"adjusts_period_id,omitempty"`
+	Metadata        map[string]string `json:"metadata,omitempty"`
+	Postings        []Posting         `json:"postings"`
+	CreatedAt       time.Time         `json:"created_at"`
 }
 
 // Entry is a posting as seen from an account's statement: the leg plus its

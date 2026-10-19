@@ -55,10 +55,24 @@ func mapErr(err error) error {
 		case "23503": // foreign_key_violation
 			return fmt.Errorf("%w: %s", app.ErrNotFound, pgErr.ConstraintName)
 		case "23514": // check_violation
+			if sentinel, ok := checkSentinels[pgErr.ConstraintName]; ok {
+				return fmt.Errorf("%w: %s", sentinel, pgErr.Message)
+			}
 			return fmt.Errorf("%w: %s", app.ErrValidation, pgErr.ConstraintName)
 		}
 	}
 	return err
+}
+
+// checkSentinels maps the check_violation constraints raised by the period
+// guards (migration 0016) onto the domain errors the application raises for
+// the same rules, so a writer that slips past the domain check gets the same
+// typed answer.
+var checkSentinels = map[string]error{
+	"transaction_period_closed":        domain.ErrPeriodClosed,
+	"transaction_adjustment_reference": domain.ErrInvalidAdjustment,
+	"accounting_periods_contiguous":    domain.ErrPeriodNotContiguous,
+	"accounting_periods_forward_only":  domain.ErrPeriodBackward,
 }
 
 func isUniqueViolation(err error) bool {
@@ -654,13 +668,13 @@ func captureHoldForTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, acco
 // ---- transactions ----------------------------------------------------------------
 
 const transactionColumns = `id, tenant_id, ledger_id, reference, description, idempotency_key,
-	status, effective_at, posted_at, reversed_by_id, reverses_id, metadata, created_at`
+	status, effective_at, posted_at, reversed_by_id, reverses_id, adjusts_period_id, metadata, created_at`
 
 func scanTransaction(row pgx.Row) (domain.Transaction, error) {
 	var t domain.Transaction
 	var status string
 	err := row.Scan(&t.ID, &t.TenantID, &t.LedgerID, &t.Reference, &t.Description, &t.IdempotencyKey,
-		&status, &t.EffectiveAt, &t.PostedAt, &t.ReversedByID, &t.ReversesID, &t.Metadata, &t.CreatedAt)
+		&status, &t.EffectiveAt, &t.PostedAt, &t.ReversedByID, &t.ReversesID, &t.AdjustsPeriodID, &t.Metadata, &t.CreatedAt)
 	t.Status = domain.TransactionStatus(status)
 	return t, err
 }
@@ -714,10 +728,10 @@ func loadTransactionTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, forUpdate b
 func insertTransactionTx(ctx context.Context, tx pgx.Tx, t domain.Transaction) error {
 	_, err := tx.Exec(ctx, `
 		INSERT INTO transactions (id, tenant_id, ledger_id, reference, description, idempotency_key,
-			status, effective_at, posted_at, reversed_by_id, reverses_id, metadata, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+			status, effective_at, posted_at, reversed_by_id, reverses_id, adjusts_period_id, metadata, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
 		t.ID, t.TenantID, t.LedgerID, t.Reference, t.Description, t.IdempotencyKey,
-		string(t.Status), t.EffectiveAt, t.PostedAt, t.ReversedByID, t.ReversesID, meta(t.Metadata), t.CreatedAt)
+		string(t.Status), t.EffectiveAt, t.PostedAt, t.ReversedByID, t.ReversesID, t.AdjustsPeriodID, meta(t.Metadata), t.CreatedAt)
 	if err != nil {
 		return err
 	}
@@ -847,18 +861,20 @@ func transactionFingerprint(t domain.Transaction) []byte {
 		EffectiveAt *string            `json:"effective_at"` // null when the client omitted it
 		Metadata    map[string]string  `json:"metadata"`
 		Postings    []canonicalPosting `json:"postings"`
-		// omitempty keeps the fingerprint of hold-less requests byte-identical
-		// to the ones stored before hold_id existed.
-		HoldID *uuid.UUID `json:"hold_id,omitempty"`
+		// omitempty keeps the fingerprint of hold-less (and non-adjustment)
+		// requests byte-identical to the ones stored before these fields existed.
+		HoldID          *uuid.UUID `json:"hold_id,omitempty"`
+		AdjustsPeriodID *uuid.UUID `json:"adjusts_period_id,omitempty"`
 	}{
-		HoldID:      t.HoldID,
-		LedgerID:    t.LedgerID.String(),
-		Reference:   t.Reference,
-		Description: t.Description,
-		Status:      string(t.Status),
-		EffectiveAt: effectiveAt,
-		Metadata:    meta(t.Metadata),
-		Postings:    ps,
+		HoldID:          t.HoldID,
+		AdjustsPeriodID: t.AdjustsPeriodID,
+		LedgerID:        t.LedgerID.String(),
+		Reference:       t.Reference,
+		Description:     t.Description,
+		Status:          string(t.Status),
+		EffectiveAt:     effectiveAt,
+		Metadata:        meta(t.Metadata),
+		Postings:        ps,
 	}
 	body, _ := json.Marshal(canon) // struct + sorted map: deterministic, cannot fail.
 	sum := sha256.Sum256(body)
@@ -958,6 +974,9 @@ func (s *Store) CreateTransaction(ctx context.Context, t domain.Transaction) (do
 			return err
 		}
 		if err := checkPostable(accounts, t.Postings); err != nil {
+			return err
+		}
+		if err := checkPeriodTx(ctx, tx, t); err != nil {
 			return err
 		}
 		// 3. Transaction + postings.
@@ -1107,6 +1126,10 @@ func (s *Store) PostTransaction(ctx context.Context, tenantID, id uuid.UUID, now
 		if err != nil {
 			return err
 		}
+		// The period may have closed since the draft was written.
+		if err := checkPeriodTx(ctx, tx, t); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE transactions SET status = 'posted', posted_at = $2 WHERE id = $1`, id, now); err != nil {
 			return err
@@ -1206,6 +1229,9 @@ func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, 
 		}
 		accounts, err := lockPostingAccounts(ctx, tx, original.LedgerID, rev.Postings)
 		if err != nil {
+			return err
+		}
+		if err := checkPeriodTx(ctx, tx, rev); err != nil {
 			return err
 		}
 		if err := insertTransactionTx(ctx, tx, rev); err != nil {

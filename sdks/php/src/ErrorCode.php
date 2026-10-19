@@ -25,6 +25,7 @@ final class ErrorCode
     public const ACCOUNT_INACTIVE = 'account_inactive';
     public const ACCOUNT_NOT_POSTABLE = 'account_not_postable';
     public const PARENT_ACCOUNT_HAS_ACTIVITY = 'parent_account_has_activity';
+    public const PERIOD_CLOSED = 'period_closed';
     public const RATE_LIMITED = 'rate_limited';
     public const SERVICE_UNAVAILABLE = 'service_unavailable';
     public const INTERNAL = 'internal';
@@ -43,6 +44,7 @@ final class ErrorCode
         self::ACCOUNT_INACTIVE,
         self::ACCOUNT_NOT_POSTABLE,
         self::PARENT_ACCOUNT_HAS_ACTIVITY,
+        self::PERIOD_CLOSED,
         self::RATE_LIMITED,
         self::SERVICE_UNAVAILABLE,
         self::INTERNAL,

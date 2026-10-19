@@ -213,6 +213,9 @@ type CreateTransactionInput struct {
 	Metadata       map[string]string
 	Postings       []PostingInput
 	HoldID         *uuid.UUID // optional hold captured by this (posted) transaction
+	// AdjustsPeriodID makes the transaction an adjustment of that closed
+	// period of the ledger (see domain.CheckPeriod).
+	AdjustsPeriodID *uuid.UUID
 }
 
 // CreateTransaction validates the double-entry invariant and persists the
@@ -246,18 +249,19 @@ func (s *Service) CreateTransaction(ctx context.Context, tenantID uuid.UUID, in 
 		return domain.Transaction{}, false, err
 	}
 	t := domain.Transaction{
-		ID:             id,
-		TenantID:       tenantID,
-		LedgerID:       in.LedgerID,
-		Reference:      in.Reference,
-		Description:    in.Description,
-		IdempotencyKey: in.IdempotencyKey,
-		Status:         status,
-		EffectiveAt:    now,
-		Metadata:       in.Metadata,
-		HoldID:         in.HoldID,
-		CreatedAt:      now,
-		Postings:       make([]domain.Posting, len(in.Postings)),
+		ID:              id,
+		TenantID:        tenantID,
+		LedgerID:        in.LedgerID,
+		Reference:       in.Reference,
+		Description:     in.Description,
+		IdempotencyKey:  in.IdempotencyKey,
+		Status:          status,
+		EffectiveAt:     now,
+		Metadata:        in.Metadata,
+		HoldID:          in.HoldID,
+		AdjustsPeriodID: in.AdjustsPeriodID,
+		CreatedAt:       now,
+		Postings:        make([]domain.Posting, len(in.Postings)),
 	}
 	if in.EffectiveAt != nil {
 		t.EffectiveAt = in.EffectiveAt.UTC()
@@ -329,6 +333,66 @@ func (s *Service) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID
 		return domain.Transaction{}, false, fmt.Errorf("%w: reason must be at most 1024 characters", ErrValidation)
 	}
 	return s.store.ReverseTransaction(ctx, tenantID, id, in.IdempotencyKey, in.Reason, s.now())
+}
+
+// ---- Accounting periods -----------------------------------------------------------
+
+// CreatePeriodInput carries the fields to create an accounting period.
+type CreatePeriodInput struct {
+	LedgerID uuid.UUID
+	Name     string
+	StartsAt time.Time
+	EndsAt   time.Time
+}
+
+// CreatePeriod appends an open period [StartsAt, EndsAt) to a ledger. The
+// first period of a ledger may start anywhere; each next one must start
+// exactly where the last one ends, so periods never overlap or leave gaps.
+func (s *Service) CreatePeriod(ctx context.Context, tenantID uuid.UUID, in CreatePeriodInput) (domain.AccountingPeriod, error) {
+	if in.LedgerID == uuid.Nil {
+		return domain.AccountingPeriod{}, fmt.Errorf("%w: ledger_id is required", ErrValidation)
+	}
+	if in.Name == "" || len(in.Name) > 255 {
+		return domain.AccountingPeriod{}, fmt.Errorf("%w: name must be 1-255 characters", ErrValidation)
+	}
+	if in.StartsAt.IsZero() || in.EndsAt.IsZero() {
+		return domain.AccountingPeriod{}, fmt.Errorf("%w: starts_at and ends_at are required", ErrValidation)
+	}
+	id, err := newID()
+	if err != nil {
+		return domain.AccountingPeriod{}, err
+	}
+	now := s.now()
+	return s.store.CreatePeriod(ctx, domain.AccountingPeriod{
+		ID:        id,
+		TenantID:  tenantID,
+		LedgerID:  in.LedgerID,
+		Name:      in.Name,
+		StartsAt:  in.StartsAt.UTC(),
+		EndsAt:    in.EndsAt.UTC(),
+		Status:    domain.PeriodOpen,
+		CreatedAt: now,
+		UpdatedAt: now,
+	})
+}
+
+// ListPeriods pages through a ledger's periods, newest first.
+func (s *Service) ListPeriods(ctx context.Context, tenantID, ledgerID uuid.UUID, page Page) ([]domain.AccountingPeriod, error) {
+	if ledgerID == uuid.Nil {
+		return nil, fmt.Errorf("%w: ledger_id is required", ErrValidation)
+	}
+	return s.store.ListPeriods(ctx, tenantID, ledgerID, page)
+}
+
+// TransitionPeriod moves a period forward (open -> soft_closed ->
+// hard_closed). Naturally idempotent: the request states the target status,
+// so a retry is a no-op. Going back, including reopening a hard close, is
+// refused (domain.ErrPeriodBackward).
+func (s *Service) TransitionPeriod(ctx context.Context, tenantID, id uuid.UUID, to domain.PeriodStatus) (domain.AccountingPeriod, error) {
+	if !to.Valid() {
+		return domain.AccountingPeriod{}, fmt.Errorf("%w: status must be one of open|soft_closed|hard_closed", ErrValidation)
+	}
+	return s.store.TransitionPeriod(ctx, tenantID, id, to, s.now())
 }
 
 // ---- Holds --------------------------------------------------------------------

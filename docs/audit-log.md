@@ -20,6 +20,7 @@ ya son append-only y su historia es el propio libro.
 | identity | `tenant.expire` | barrido de sandbox: anuncia el vencimiento | `system` | — → `purging` |
 | identity | `tenant.purge` | barrido de sandbox: borra las API keys | `system` | `purging` → `purged`, keys borradas |
 | ledger-core | `account.update` | `PATCH /v1/accounts/{id}` (freeze, close, sobregiro) | `api_key:<id>` | status, allow_negative; un PATCH que no cambia nada no deja fila |
+| ledger-core | `period.transition` | `PATCH /v1/periods/{id}` | `api_key:<id>` | status (`open` → `soft_closed` → `hard_closed`); repetir el estado actual no deja fila |
 | ledger-core | `hold.create` | `POST /v1/holds` | `api_key:<id>` | — → status, cuenta, monto, vencimiento; un replay idempotente no deja fila |
 | ledger-core | `hold.capture` | `POST /v1/holds/{id}/capture` | `api_key:<id>` | `active` → `captured`, monto capturado, transacción |
 | ledger-core | `hold.release` | `POST /v1/holds/{id}/release` | `api_key:<id>` | `active` → `released` |

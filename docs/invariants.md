@@ -361,6 +361,41 @@ included in their aggregate.
 child: never both), and scenario H of
 [`examples/golden-scenarios.sh`](../examples/golden-scenarios.sh).
 
+## I-10d · A closed accounting period takes no entries
+
+A ledger may define accounting periods `[starts_at, ends_at)`. They are
+contiguous: the first starts anywhere, each next one starts where the last one
+ends, none is resized or deleted, so they never overlap or leave gaps. A
+period's status only moves forward, `open` → `soft_closed` → `hard_closed`.
+A transaction is judged by its `effective_at` when it is written (draft or
+posted) and when a draft is posted:
+
+- `open`, or no period covers the date: accepted (a ledger without periods
+  behaves as before periods existed);
+- `soft_closed`: only an **adjustment of that period** (`adjusts_period_id`
+  naming it);
+- `hard_closed`: rejected with 422 `period_closed`.
+
+A later correction is an adjustment dated in an open period whose
+`adjusts_period_id` names the closed period it corrects. The referenced period
+must belong to the same ledger, be closed, and not start after the
+adjustment's `effective_at`. A reversal is dated now, so an entry of a closed
+period is still reversed from the open one. `adjusts_period_id` is immutable
+and covered by the journal hash (canonical form v2, `ledger-hash-chain.md`).
+
+**Enforced by:** DB + App. `domain.CheckPeriod` answers with the typed error;
+the `transactions_period_guard` triggers apply the same rules to every writer,
+and `accounting_periods_contiguous` / `accounting_periods_guard` keep periods
+contiguous and forward-only (migration `0016`). Closing locks the period row
+`FOR UPDATE` and every entry dated in it reads that row `FOR SHARE`, so a close
+waits for the entries in flight and no entry lands after it commits. Each
+transition writes a `period.transition` audit row in the same transaction.
+
+**Tests:** `TestCheckPeriod`, `TestPeriodTransition`, `TestCheckNextPeriod`,
+`TestPeriodsAreContiguous`, `TestPeriodTransitionsAreForwardOnlyAndAudited`,
+`TestHardClosedPeriodRejectsEntries`,
+`TestSoftClosedPeriodAcceptsOnlyItsAdjustments`.
+
 ## I-11 · Webhook delivery is at-least-once, and signatures are verifiable
 
 Deliveries retry with backoff and are marked dead after a maximum number of

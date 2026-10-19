@@ -66,6 +66,8 @@ header `X-Tenant-Id` si `LEDGERCORE_AUTH_DISABLED=true`):
 | `GET /v1/transactions` · `GET /v1/transactions/{id}` | Consulta |
 | `POST /v1/transactions/{id}/post` | draft → posted (idempotente si ya está posted) |
 | `POST /v1/transactions/{id}/reverse` | Crea y postea la transacción espejo |
+| `POST /v1/periods` · `GET /v1/periods?ledger_id=...` | Periodos contables del libro (contiguos, nacen `open`) |
+| `PATCH /v1/periods/{id}` | `open` → `soft_closed` → `hard_closed`, solo hacia adelante (auditado) |
 | `POST /v1/holds` · `GET /v1/holds/{id}` | Reservar fondos (verifica available) |
 | `POST /v1/holds/{id}/capture` · `POST /v1/holds/{id}/release` | Ciclo de vida del hold |
 | `GET /v1/trial-balance?ledger_id=...` | Balanza de comprobación con totales por activo |

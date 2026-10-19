@@ -39,6 +39,22 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Accounting periods per ledger.** `POST /v1/periods`, `GET
+  /v1/periods?ledger_id=…` and `PATCH /v1/periods/{id}`: contiguous periods
+  `[starts_at, ends_at)` (no overlaps, no gaps) whose status only moves forward,
+  `open` → `soft_closed` → `hard_closed`; each transition leaves a
+  `period.transition` audit row in the same transaction. A transaction dated in
+  a `hard_closed` period, or in a `soft_closed` one without being an adjustment
+  of it, is rejected with the new error code **422 `period_closed`** — in the
+  domain and, for any other writer, by triggers in the database. Corrections
+  are adjustments: the new optional `adjusts_period_id` on `POST
+  /v1/transactions` names the closed period they correct (same ledger, closed,
+  not dated before it). Adjustments hash as canonical form **v2** (v1 plus an
+  `adjusts_period=` line); every other entry stays v1, so no existing
+  `entry_hash` changes. Ledgers without periods behave as before. Migration
+  `0016_accounting_periods` (no backfill, no post-deploy command); invariant
+  I-10d. `period_closed` added to the SDK error catalogs.
+
 - **Journal sequence and hash chain per ledger.** Every posted entry now has a
   gap-free `journal_number` per ledger plus `prev_hash` and `entry_hash`
   (SHA-256 over a documented canonical form v1 that covers ids, ledger,

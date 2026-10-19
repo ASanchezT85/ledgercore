@@ -151,6 +151,7 @@ type transactionView struct {
 	Metadata       map[string]string `json:"metadata"`
 	ReversedBy     *uuid.UUID        `json:"reversed_by"`
 	Reverses       *uuid.UUID        `json:"reverses"`
+	AdjustsPeriod  *uuid.UUID        `json:"adjusts_period_id"`
 	EffectiveAt    time.Time         `json:"effective_at"`
 	CreatedAt      time.Time         `json:"created_at"`
 	PostedAt       *time.Time        `json:"posted_at"`
@@ -177,6 +178,7 @@ func newTransactionView(t domain.Transaction) transactionView {
 		Metadata:       orEmpty(t.Metadata),
 		ReversedBy:     t.ReversedByID,
 		Reverses:       t.ReversesID,
+		AdjustsPeriod:  t.AdjustsPeriodID,
 		EffectiveAt:    t.EffectiveAt,
 		CreatedAt:      t.CreatedAt,
 		PostedAt:       t.PostedAt,
@@ -425,4 +427,28 @@ func orEmpty(m map[string]string) map[string]string {
 		return map[string]string{}
 	}
 	return m
+}
+
+type periodView struct {
+	ID        uuid.UUID `json:"id"`
+	LedgerID  uuid.UUID `json:"ledger_id"`
+	Name      string    `json:"name"`
+	StartsAt  time.Time `json:"starts_at"`
+	EndsAt    time.Time `json:"ends_at"`
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func newPeriodView(p domain.AccountingPeriod) periodView {
+	return periodView{
+		ID:        p.ID,
+		LedgerID:  p.LedgerID,
+		Name:      p.Name,
+		StartsAt:  p.StartsAt,
+		EndsAt:    p.EndsAt,
+		Status:    string(p.Status),
+		CreatedAt: p.CreatedAt,
+		UpdatedAt: p.UpdatedAt,
+	}
 }
