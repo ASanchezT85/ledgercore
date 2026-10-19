@@ -7,6 +7,12 @@ breaking change; each one is listed here explicitly.
 
 ## [Unreleased]
 
+### Security
+
+- **`golang.org/x/net` v0.59.0 → v0.60.0** in every Go module. govulncheck
+  reports GO-2026-6603, -6610, -6611, -6612 and -6617 (HTTP/2) as reachable
+  from the services; `make verify` failed on all five modules until the bump.
+
 ### Operations
 
 - **Daily golden scenarios against the hosted demo**: `infra/host/ledgercore-golden`
