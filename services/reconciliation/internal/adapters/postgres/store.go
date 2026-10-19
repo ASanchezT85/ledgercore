@@ -359,24 +359,42 @@ func (t *txStore) InsertDiscrepancy(ctx context.Context, d domain.Discrepancy) e
 		return fmt.Errorf("postgres: marshal discrepancy details: %w", err)
 	}
 	_, err = t.tx.Exec(ctx, `
-		INSERT INTO discrepancies (id, tenant_id, run_id, kind, details, status, created_at)
-		VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)`,
-		d.ID, d.TenantID, d.RunID, string(d.Kind), details, string(d.Status), d.CreatedAt)
+		INSERT INTO discrepancies
+			(id, tenant_id, run_id, kind, details, status, severity, owner, due_at, resolved_at, created_at)
+		VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11)`,
+		d.ID, d.TenantID, d.RunID, string(d.Kind), details, string(d.Status),
+		string(d.Severity), nullable(d.Owner), d.DueAt, d.ResolvedAt, d.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("postgres: insert discrepancy: %w", err)
 	}
 	return nil
 }
 
+// nullable maps "" to SQL NULL.
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+const discrepancyColumns = `id, tenant_id, run_id, kind, details, status, severity, owner, due_at, resolved_at, created_at`
+
 func scanDiscrepancy(row pgx.Row) (domain.Discrepancy, error) {
 	var d domain.Discrepancy
-	var kind, status string
+	var kind, status, severity string
+	var owner *string
 	var details []byte
-	if err := row.Scan(&d.ID, &d.TenantID, &d.RunID, &kind, &details, &status, &d.CreatedAt); err != nil {
+	if err := row.Scan(&d.ID, &d.TenantID, &d.RunID, &kind, &details, &status,
+		&severity, &owner, &d.DueAt, &d.ResolvedAt, &d.CreatedAt); err != nil {
 		return domain.Discrepancy{}, err
 	}
 	d.Kind = domain.DiscrepancyKind(kind)
 	d.Status = domain.DiscrepancyStatus(status)
+	d.Severity = domain.Severity(severity)
+	if owner != nil {
+		d.Owner = *owner
+	}
 	if len(details) > 0 {
 		if err := json.Unmarshal(details, &d.Details); err != nil {
 			return domain.Discrepancy{}, fmt.Errorf("postgres: unmarshal discrepancy details: %w", err)
@@ -385,15 +403,21 @@ func scanDiscrepancy(row pgx.Row) (domain.Discrepancy, error) {
 	return d, nil
 }
 
-func (t *txStore) ListDiscrepancies(ctx context.Context, status domain.DiscrepancyStatus, limit int, cursor httpx.Cursor) ([]domain.Discrepancy, error) {
-	query := `
-		SELECT id, tenant_id, run_id, kind, details, status, created_at
-		FROM discrepancies`
+func (t *txStore) ListDiscrepancies(ctx context.Context, f domain.DiscrepancyFilter, limit int, cursor httpx.Cursor) ([]domain.Discrepancy, error) {
+	query := `SELECT ` + discrepancyColumns + ` FROM discrepancies`
 	where := []string{}
 	args := []any{}
-	if status != "" {
-		args = append(args, string(status))
-		where = append(where, fmt.Sprintf("status = $%d", len(args)))
+	eq := func(col, v string) {
+		if v != "" {
+			args = append(args, v)
+			where = append(where, fmt.Sprintf("%s = $%d", col, len(args)))
+		}
+	}
+	eq("status", string(f.Status))
+	eq("severity", string(f.Severity))
+	eq("owner", f.Owner)
+	if f.Overdue {
+		where = append(where, "status <> 'resolved' AND due_at < now()")
 	}
 	if !cursor.IsZero() {
 		args = append(args, cursor.CreatedAt, cursor.ID)
@@ -423,9 +447,8 @@ func (t *txStore) ListDiscrepancies(ctx context.Context, status domain.Discrepan
 }
 
 func (t *txStore) GetDiscrepancy(ctx context.Context, id uuid.UUID) (domain.Discrepancy, error) {
-	d, err := scanDiscrepancy(t.tx.QueryRow(ctx, `
-		SELECT id, tenant_id, run_id, kind, details, status, created_at
-		FROM discrepancies WHERE id = $1`, id))
+	d, err := scanDiscrepancy(t.tx.QueryRow(ctx,
+		`SELECT `+discrepancyColumns+` FROM discrepancies WHERE id = $1 FOR UPDATE`, id))
 	if err != nil {
 		return domain.Discrepancy{}, notFound(err)
 	}
@@ -438,8 +461,10 @@ func (t *txStore) UpdateDiscrepancy(ctx context.Context, d domain.Discrepancy) e
 		return fmt.Errorf("postgres: marshal discrepancy details: %w", err)
 	}
 	_, err = t.tx.Exec(ctx, `
-		UPDATE discrepancies SET status = $2, details = $3::jsonb WHERE id = $1`,
-		d.ID, string(d.Status), details)
+		UPDATE discrepancies
+		SET status = $2, details = $3::jsonb, severity = $4, owner = $5, due_at = $6, resolved_at = $7
+		WHERE id = $1`,
+		d.ID, string(d.Status), details, string(d.Severity), nullable(d.Owner), d.DueAt, d.ResolvedAt)
 	if err != nil {
 		return fmt.Errorf("postgres: update discrepancy: %w", err)
 	}
@@ -458,17 +483,19 @@ func (t *txStore) SourceSummaries(ctx context.Context) ([]domain.SourceSummary, 
 			COUNT(et.id) FILTER (WHERE et.match_status = 'matched'),
 			COUNT(et.id) FILTER (WHERE et.match_status = 'unmatched'),
 			COUNT(et.id) FILTER (WHERE et.match_status = 'disputed'),
-			COALESCE(od.open_count, 0)
+			COALESCE(od.open_count, 0),
+			COALESCE(od.overdue_count, 0)
 		FROM sources s
 		LEFT JOIN external_transactions et ON et.source_id = s.id
 		LEFT JOIN (
-			SELECT r.source_id, COUNT(*) AS open_count
+			SELECT r.source_id,
+				COUNT(*) FILTER (WHERE d.status = 'open') AS open_count,
+				COUNT(*) FILTER (WHERE d.status <> 'resolved' AND d.due_at < now()) AS overdue_count
 			FROM discrepancies d
 			JOIN reconciliation_runs r ON r.id = d.run_id
-			WHERE d.status = 'open'
 			GROUP BY r.source_id
 		) od ON od.source_id = s.id
-		GROUP BY s.id, s.name, od.open_count
+		GROUP BY s.id, s.name, od.open_count, od.overdue_count
 		ORDER BY s.name`)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: source summaries: %w", err)
@@ -479,7 +506,7 @@ func (t *txStore) SourceSummaries(ctx context.Context) ([]domain.SourceSummary, 
 	for rows.Next() {
 		var sum domain.SourceSummary
 		if err := rows.Scan(&sum.SourceID, &sum.SourceName,
-			&sum.Matched, &sum.Unmatched, &sum.Disputed, &sum.OpenDiscrepancies); err != nil {
+			&sum.Matched, &sum.Unmatched, &sum.Disputed, &sum.OpenDiscrepancies, &sum.OverdueDiscrepancies); err != nil {
 			return nil, fmt.Errorf("postgres: scan summary: %w", err)
 		}
 		out = append(out, sum)

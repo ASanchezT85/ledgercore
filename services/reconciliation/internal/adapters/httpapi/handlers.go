@@ -106,22 +106,37 @@ func toRunJSON(r domain.Run) runJSON {
 }
 
 type discrepancyJSON struct {
-	ID        uuid.UUID      `json:"id"`
-	RunID     uuid.UUID      `json:"run_id"`
-	Kind      string         `json:"kind"`
-	Details   map[string]any `json:"details"`
-	Status    string         `json:"status"`
-	CreatedAt time.Time      `json:"created_at"`
+	ID         uuid.UUID      `json:"id"`
+	RunID      uuid.UUID      `json:"run_id"`
+	Kind       string         `json:"kind"`
+	Details    map[string]any `json:"details"`
+	Status     string         `json:"status"`
+	Severity   string         `json:"severity"`
+	Owner      *string        `json:"owner"`
+	DueAt      time.Time      `json:"due_at"`
+	ResolvedAt *time.Time     `json:"resolved_at"`
+	// AgeSeconds and SLABreached are computed at read time: the clock stops
+	// at resolved_at.
+	AgeSeconds  int64     `json:"age_seconds"`
+	SLABreached bool      `json:"sla_breached"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
-func toDiscrepancyJSON(d domain.Discrepancy) discrepancyJSON {
+func toDiscrepancyJSON(d domain.Discrepancy, now time.Time) discrepancyJSON {
 	details := d.Details
 	if details == nil {
 		details = map[string]any{}
 	}
+	var owner *string
+	if d.Owner != "" {
+		owner = &d.Owner
+	}
 	return discrepancyJSON{
 		ID: d.ID, RunID: d.RunID, Kind: string(d.Kind),
-		Details: details, Status: string(d.Status), CreatedAt: d.CreatedAt,
+		Details: details, Status: string(d.Status),
+		Severity: string(d.Severity), Owner: owner, DueAt: d.DueAt, ResolvedAt: d.ResolvedAt,
+		AgeSeconds: int64(d.Age(now) / time.Second), SLABreached: d.SLABreached(now),
+		CreatedAt: d.CreatedAt,
 	}
 }
 
@@ -132,6 +147,8 @@ type summaryJSON struct {
 	Unmatched         int       `json:"unmatched"`
 	Disputed          int       `json:"disputed"`
 	OpenDiscrepancies int       `json:"open_discrepancies"`
+	// OverdueDiscrepancies counts unresolved exceptions past their SLA.
+	OverdueDiscrepancies int `json:"overdue_discrepancies"`
 }
 
 // ---- handlers ------------------------------------------------------------------
@@ -269,25 +286,28 @@ func (s *Server) getReports(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]summaryJSON, 0, len(summaries))
-	totalMatched, totalUnmatched, totalDisputed, totalOpen := 0, 0, 0, 0
+	totalMatched, totalUnmatched, totalDisputed, totalOpen, totalOverdue := 0, 0, 0, 0, 0
 	for _, sum := range summaries {
 		out = append(out, summaryJSON{
 			SourceID: sum.SourceID, SourceName: sum.SourceName,
 			Matched: sum.Matched, Unmatched: sum.Unmatched,
 			Disputed: sum.Disputed, OpenDiscrepancies: sum.OpenDiscrepancies,
+			OverdueDiscrepancies: sum.OverdueDiscrepancies,
 		})
 		totalMatched += sum.Matched
 		totalUnmatched += sum.Unmatched
 		totalDisputed += sum.Disputed
 		totalOpen += sum.OpenDiscrepancies
+		totalOverdue += sum.OverdueDiscrepancies
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"data": out,
 		"totals": map[string]int{
-			"matched":            totalMatched,
-			"unmatched":          totalUnmatched,
-			"disputed":           totalDisputed,
-			"open_discrepancies": totalOpen,
+			"matched":               totalMatched,
+			"unmatched":             totalUnmatched,
+			"disputed":              totalDisputed,
+			"open_discrepancies":    totalOpen,
+			"overdue_discrepancies": totalOverdue,
 		},
 	})
 }
@@ -301,7 +321,21 @@ func (s *Server) listDiscrepancies(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	discrepancies, err := s.svc.ListDiscrepancies(r.Context(), tenantID, r.URL.Query().Get("status"), page.FetchLimit(), page.Cursor)
+	q := r.URL.Query()
+	f := domain.DiscrepancyFilter{
+		Status:   domain.DiscrepancyStatus(q.Get("status")),
+		Severity: domain.Severity(q.Get("severity")),
+		Owner:    q.Get("owner"),
+	}
+	switch q.Get("overdue") {
+	case "", "false":
+	case "true":
+		f.Overdue = true
+	default:
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "overdue must be true or false")
+		return
+	}
+	discrepancies, err := s.svc.ListDiscrepancies(r.Context(), tenantID, f, page.FetchLimit(), page.Cursor)
 	if err != nil {
 		writeServiceError(w, r, err)
 		return
@@ -310,8 +344,9 @@ func (s *Server) listDiscrepancies(w http.ResponseWriter, r *http.Request) {
 		return httpx.Cursor{CreatedAt: d.CreatedAt, ID: d.ID}
 	})
 	resp := httpx.ListResponse[discrepancyJSON]{Data: make([]discrepancyJSON, 0, len(discrepancies)), NextCursor: next}
+	now := time.Now().UTC()
 	for _, d := range discrepancies {
-		resp.Data = append(resp.Data, toDiscrepancyJSON(d))
+		resp.Data = append(resp.Data, toDiscrepancyJSON(d, now))
 	}
 	httpx.WriteJSON(w, http.StatusOK, resp)
 }
@@ -326,17 +361,21 @@ func (s *Server) patchDiscrepancy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Status         string `json:"status"`
-		ResolutionNote string `json:"resolution_note"`
+		Status         *domain.DiscrepancyStatus `json:"status"`
+		Severity       *domain.Severity          `json:"severity"`
+		Owner          *string                   `json:"owner"`
+		ResolutionNote string                    `json:"resolution_note"`
 	}
 	if err := httpx.DecodeJSON(w, r, &body); err != nil {
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
 		return
 	}
-	d, err := s.svc.UpdateDiscrepancy(r.Context(), tenantID, id, domain.DiscrepancyStatus(body.Status), body.ResolutionNote)
+	d, err := s.svc.UpdateDiscrepancy(r.Context(), tenantID, id, app.DiscrepancyPatch{
+		Status: body.Status, Severity: body.Severity, Owner: body.Owner, ResolutionNote: body.ResolutionNote,
+	})
 	if err != nil {
 		writeServiceError(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, toDiscrepancyJSON(d))
+	httpx.WriteJSON(w, http.StatusOK, toDiscrepancyJSON(d, time.Now().UTC()))
 }

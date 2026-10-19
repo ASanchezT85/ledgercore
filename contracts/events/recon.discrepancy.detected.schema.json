@@ -29,6 +29,16 @@
       "description": "Discrepancy amount in minor units, string-encoded."
     },
     "detail": { "type": "string", "maxLength": 1024 },
+    "severity": {
+      "type": "string",
+      "enum": ["low", "medium", "high", "critical"],
+      "description": "Triage severity assigned at detection. Absent on events emitted before exceptions were introduced."
+    },
+    "due_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "SLA deadline: detection time plus the SLA of the severity. Absent on events emitted before exceptions were introduced."
+    },
     "detected_at": { "type": "string", "format": "date-time" }
   },
   "additionalProperties": false,
@@ -42,6 +52,8 @@
       "asset": "USD",
       "amount": "5000",
       "detail": "statement row has no matching ledger entry",
+      "severity": "medium",
+      "due_at": "2026-07-28T02:00:00Z",
       "detected_at": "2026-07-25T02:00:00Z"
     }
   ]

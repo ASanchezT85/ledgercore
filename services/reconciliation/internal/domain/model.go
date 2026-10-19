@@ -8,6 +8,7 @@ package domain
 
 import (
 	"errors"
+	"regexp"
 	"time"
 
 	"github.com/google/uuid"
@@ -175,7 +176,66 @@ type Run struct {
 	FinishedAt     *time.Time
 }
 
-// Discrepancy is a mismatch found by a run, kept for triage.
+// Severity ranks a discrepancy for triage. It sets the SLA (see SLA).
+type Severity string
+
+// Severities, lowest first.
+const (
+	SeverityLow      Severity = "low"
+	SeverityMedium   Severity = "medium"
+	SeverityHigh     Severity = "high"
+	SeverityCritical Severity = "critical"
+)
+
+// ValidSeverity reports whether s is one of the known severities.
+func ValidSeverity(s Severity) bool {
+	switch s {
+	case SeverityLow, SeverityMedium, SeverityHigh, SeverityCritical:
+		return true
+	}
+	return false
+}
+
+// SLA is the time a discrepancy of severity s may stay unresolved, counted
+// from its creation. Migration 0004 backfills due_at with the same table.
+// ponytail: one fixed table for every tenant; a per-tenant policy table when a
+// tenant needs different targets.
+func SLA(s Severity) time.Duration {
+	switch s {
+	case SeverityCritical:
+		return 4 * time.Hour
+	case SeverityHigh:
+		return 24 * time.Hour
+	case SeverityLow:
+		return 7 * 24 * time.Hour
+	default:
+		return 72 * time.Hour
+	}
+}
+
+// DefaultSeverity is the severity a run assigns to a new discrepancy. Money
+// that disagrees, or a statement line that could be counted twice, is high;
+// a missing counterpart is medium (it is often only a timing difference).
+func DefaultSeverity(k DiscrepancyKind) Severity {
+	switch k {
+	case KindAmountMismatch, KindDuplicate:
+		return SeverityHigh
+	default:
+		return SeverityMedium
+	}
+}
+
+// ownerPattern accepts a handle (user id, team slug, api_key:<id>), never an
+// email or a name: the owner is copied into the audit trail, which holds no
+// PII. The same pattern is a CHECK on recon.discrepancies.owner.
+var ownerPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+
+// ValidOwner reports whether owner is an acceptable assignee handle.
+func ValidOwner(owner string) bool { return ownerPattern.MatchString(owner) }
+
+// Discrepancy is a mismatch found by a run, kept for triage. It is the
+// reconciliation exception: it has an owner, a severity, an SLA deadline
+// (DueAt) and an age.
 type Discrepancy struct {
 	ID        uuid.UUID
 	TenantID  uuid.UUID
@@ -183,7 +243,55 @@ type Discrepancy struct {
 	Kind      DiscrepancyKind
 	Details   map[string]any
 	Status    DiscrepancyStatus
+	Severity  Severity
+	Owner     string // "" = unassigned
+	DueAt     time.Time
 	CreatedAt time.Time
+	// ResolvedAt is set exactly while Status is resolved; reopening clears it.
+	ResolvedAt *time.Time
+}
+
+// SetSeverity changes the severity and moves the SLA deadline with it. The
+// deadline always counts from creation, so raising the severity of an old
+// exception can make it overdue at once.
+func (d *Discrepancy) SetSeverity(s Severity) {
+	d.Severity = s
+	d.DueAt = d.CreatedAt.Add(SLA(s))
+}
+
+// SetStatus changes the triage status and keeps ResolvedAt in step with it.
+func (d *Discrepancy) SetStatus(s DiscrepancyStatus, now time.Time) {
+	if s == DiscrepancyResolved && d.Status != DiscrepancyResolved {
+		d.ResolvedAt = &now
+	}
+	if s != DiscrepancyResolved {
+		d.ResolvedAt = nil
+	}
+	d.Status = s
+}
+
+// end is when the exception's clock stops: its resolution, or now.
+func (d Discrepancy) end(now time.Time) time.Time {
+	if d.ResolvedAt != nil {
+		return *d.ResolvedAt
+	}
+	return now
+}
+
+// Age is how long the exception has been (or was) open.
+func (d Discrepancy) Age(now time.Time) time.Duration { return d.end(now).Sub(d.CreatedAt) }
+
+// SLABreached reports whether the exception missed its SLA: still unresolved
+// past DueAt, or resolved after it.
+func (d Discrepancy) SLABreached(now time.Time) bool { return d.end(now).After(d.DueAt) }
+
+// DiscrepancyFilter narrows a discrepancy listing. Zero fields do not filter.
+type DiscrepancyFilter struct {
+	Status   DiscrepancyStatus
+	Severity Severity
+	Owner    string
+	// Overdue keeps only unresolved exceptions already past their DueAt.
+	Overdue bool
 }
 
 // SourceSummary is one row of the reconciliation report read model.
@@ -194,4 +302,6 @@ type SourceSummary struct {
 	Unmatched         int
 	Disputed          int
 	OpenDiscrepancies int
+	// OverdueDiscrepancies counts unresolved exceptions past their SLA.
+	OverdueDiscrepancies int
 }

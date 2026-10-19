@@ -484,6 +484,23 @@ timestamp. Rotation keeps the previous secret valid for a grace window.
 **Not guaranteed:** exactly-once delivery, and ordering between events.
 Consumers must be idempotent.
 
+## I-11a · A reconciliation exception's clock is consistent
+
+A discrepancy's `resolved_at` is set if and only if its status is `resolved`,
+its `due_at` is never before its `created_at`, and its `owner` is a handle
+(`^[A-Za-z0-9._:-]{1,128}$`), never an email or a name: the owner is copied
+into the audit log, which holds no PII.
+
+**Enforced by:** DB + App.
+Recon `0004_discrepancy_exceptions.sql` adds the CHECKs
+`discrepancies_resolved_at_iff_resolved`, `discrepancies_due_after_created` and
+the owner pattern. `domain.Discrepancy.SetStatus` / `SetSeverity` keep the
+fields in step and `domain.ValidOwner` rejects a bad handle earlier with a 400.
+
+**Tests:** `TestDiscrepancyExceptionLifecycle` (Postgres integration, in
+`services/reconciliation/internal/adapters/postgres`) and
+`TestDiscrepancyExceptionClock` (domain unit test).
+
 ## I-12 · An event exists only if its transaction committed
 
 Events are written to an `outbox` table in the same database transaction as the

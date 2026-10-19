@@ -51,15 +51,14 @@ Auth: JWT EdDSA validado contra el JWKS de identity (`ident.RequireAuth`). En de
 | POST | `/v1/reconciliation/imports` | `multipart/form-data` con `source_id` y `file` (CSV, máx. 10 MiB) |
 | POST | `/v1/reconciliation/runs` | `{source_id}` — ejecuta el matcher síncronamente |
 | GET | `/v1/reconciliation/runs/{id}` | Detalle de un run |
-| GET | `/v1/reconciliation/reports` | Resumen por fuente: matched/unmatched/disputed + discrepancias abiertas |
-| GET | `/v1/reconciliation/discrepancies?status=` | Lista discrepancias (filtro opcional `open\|investigating\|resolved`) |
-| PATCH | `/v1/reconciliation/discrepancies/{id}` | `{status, resolution_note}` — la nota se guarda en `details.resolution_note` |
+| GET | `/v1/reconciliation/reports` | Resumen por fuente: matched/unmatched/disputed + discrepancias abiertas y vencidas (`overdue_discrepancies`) |
+| GET | `/v1/reconciliation/discrepancies?status=&severity=&owner=&overdue=` | Lista discrepancias; filtros opcionales: `status` (`open\|investigating\|resolved`), `severity` (`low\|medium\|high\|critical`), `owner` (handle exacto) y `overdue=true` (sin resolver y pasadas de `due_at`) |
+| PATCH | `/v1/reconciliation/discrepancies/{id}` | Actualización parcial `{status, severity, owner, resolution_note}`: todos opcionales, al menos uno (si no, 400). La nota se guarda en `details.resolution_note` |
 | GET | `/healthz` | Liveness (sin auth) |
 | GET | `/readyz` | Readiness: ping a Postgres (sin auth) |
 
 Errores con el contrato de plataforma: `{"error":{"code","message"}}`.
 
-> **Nota de contrato:** `contracts/openapi/reconciliation.v1.yaml` describe rutas y columnas distintas (`/v1/sources`, CSV con `external_id,...`). Este servicio implementa la especificación de la asignación (rutas bajo `/v1/reconciliation/*` y CSV `external_ref,amount,asset,occurred_at`); el OpenAPI debe actualizarse en una pasada de contratos posterior.
 
 ### Formato del CSV
 
@@ -92,6 +91,25 @@ bank-tx-002,-3.07,USD,2026-07-24T13:00:00Z
 - Dirección del posting (DEBIT/CREDIT), ventanas de fecha y tolerancias: ignoradas en v1.
 
 Por cada discrepancia se inserta —en la misma transacción— un evento `recon.discrepancy.detected` en `recon.outbox`; el poller (goroutine, cada 1 s, `FOR UPDATE SKIP LOCKED`) lo publica en JetStream y marca `published_at`. El mapeo de kinds hacia el contrato de eventos es `missing_internal → missing_in_ledger`, `missing_external → missing_in_source`, `amount_mismatch → amount_mismatch`.
+
+## Excepciones: dueño, severidad, SLA y antigüedad
+
+Cada discrepancia es una *excepción* con estos campos extra (migración `0004`):
+
+- `severity` (`low|medium|high|critical`): el run asigna la de por defecto según el `kind` (`amount_mismatch` y `duplicate` → `high`; el resto → `medium`); se cambia con `PATCH`.
+- `owner`: handle del responsable (id de usuario, slug de equipo, `api_key:<id>`) o `null` si no tiene. Debe cumplir `^[A-Za-z0-9._:-]{1,128}$`; `""` desasigna. **Nunca un email ni un nombre**: el owner se copia al audit log, y así este se mantiene libre de PII.
+- `due_at`: fecha límite del SLA = `created_at` + SLA de la severidad. Cambiar la severidad la recalcula desde `created_at`, así que subir la severidad de una excepción vieja puede dejarla vencida de inmediato.
+- `resolved_at`: se fija al pasar a `resolved` y se borra al reabrir (`open`/`investigating`); es no nulo si y solo si `status = resolved`.
+- `age_seconds` y `sla_breached`: calculados al leer. La antigüedad se detiene en `resolved_at`; `sla_breached` es `true` si está sin resolver y pasada de `due_at`, o si se resolvió después de `due_at`.
+
+| Severidad | SLA |
+|---|---|
+| `critical` | 4 h |
+| `high` | 24 h |
+| `medium` | 72 h |
+| `low` | 7 d |
+
+La tabla de SLA es **fija para todos los tenants** por ahora (`domain.SLA`); una política por tenant queda para cuando haga falta. `GET /discrepancies?overdue=true` lista la cola de vencidas (sin resolver y pasadas de `due_at`) y el reporte suma `overdue_discrepancies` por fuente y en los totales. El evento `recon.discrepancy.detected` incluye `severity` y `due_at`. La migración `0004` rellena las filas existentes: severidad por `kind`, `due_at` con la tabla de SLA y `resolved_at` desde el último resolve auditado (o `created_at`).
 
 ## Configuración
 

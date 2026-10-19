@@ -79,6 +79,7 @@ func TestReconRLSCrossTenantIsolation(t *testing.T) {
 		if err := tx.InsertRun(ctx, run); err != nil {
 			return err
 		}
+		disc.SetSeverity(domain.DefaultSeverity(disc.Kind))
 		return tx.InsertDiscrepancy(ctx, disc)
 	}); err != nil {
 		t.Fatalf("seed tenant A: %v", err)
