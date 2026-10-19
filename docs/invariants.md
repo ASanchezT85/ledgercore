@@ -501,6 +501,24 @@ fields in step and `domain.ValidOwner` rejects a bad handle earlier with a 400.
 `services/reconciliation/internal/adapters/postgres`) and
 `TestDiscrepancyExceptionClock` (domain unit test).
 
+## I-11b · A ledger entry backs at most one match, and a matched statement row always names its match
+
+A mirrored ledger entry belongs to at most one match, across runs and across
+cardinalities, and a statement row is `matched` if and only if it points to a
+match. Match rules are immutable: a run's `rule_version` always names the logic
+that produced its matches.
+
+**Enforced by:** DB + App.
+Recon `0005_match_rules.sql` adds the CHECK `external_tx_matched_iff_match`;
+`InsertMatch` updates only statement rows still unmatched and entries with
+`match_id IS NULL`, and fails with `ErrConflict` (HTTP 409) otherwise, which
+rolls the whole run back. The trigger `match_rules_no_update` refuses any
+`UPDATE` of `match_rules`.
+
+**Tests:** `TestMatchRulesVersionedAndAggregate` (Postgres integration, in
+`services/reconciliation/internal/adapters/postgres`), `TestMatchOneToManyByMetadata`
+and `TestMatchManyToOneWithTolerance` (domain unit tests).
+
 ## I-12 · An event exists only if its transaction committed
 
 Events are written to an `outbox` table in the same database transaction as the

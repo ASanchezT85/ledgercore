@@ -49,12 +49,20 @@ func (s *Store) InsertMirrorEntries(ctx context.Context, tenantID uuid.UUID, ent
 	return pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
 		batch := &pgx.Batch{}
 		for _, e := range entries {
+			meta := e.Metadata
+			if meta == nil {
+				meta = map[string]string{}
+			}
+			metaJSON, err := json.Marshal(meta)
+			if err != nil {
+				return fmt.Errorf("postgres: marshal mirror metadata: %w", err)
+			}
 			batch.Queue(`
 				INSERT INTO ledger_entries_mirror
-					(id, tenant_id, transaction_id, account_id, direction, amount, asset, reference, posted_at)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+					(id, tenant_id, transaction_id, account_id, direction, amount, asset, reference, metadata, posted_at)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
 				ON CONFLICT (id) DO NOTHING`,
-				e.ID, e.TenantID, e.TransactionID, e.AccountID, e.Direction, e.Amount, e.Asset, e.Reference, e.PostedAt,
+				e.ID, e.TenantID, e.TransactionID, e.AccountID, e.Direction, e.Amount, e.Asset, e.Reference, metaJSON, e.PostedAt,
 			)
 		}
 		results := tx.SendBatch(ctx, batch)
@@ -269,11 +277,16 @@ func (t *txStore) ListUnmatchedExternals(ctx context.Context, sourceID uuid.UUID
 	return out, rows.Err()
 }
 
-func (t *txStore) ListMirrorEntries(ctx context.Context) ([]domain.MirrorEntry, error) {
+// ListMirrorEntries returns the tenant's free mirror entries (not part of a
+// match yet), optionally only those on one ledger account.
+// ponytail: loads every free entry of the tenant (or account) per run; page
+// by posted_at window when a tenant's unmatched backlog gets large.
+func (t *txStore) ListMirrorEntries(ctx context.Context, accountID *uuid.UUID) ([]domain.MirrorEntry, error) {
 	rows, err := t.tx.Query(ctx, `
-		SELECT id, tenant_id, transaction_id, account_id, direction, amount, asset, reference, posted_at
+		SELECT id, tenant_id, transaction_id, account_id, direction, amount, asset, reference, metadata, posted_at
 		FROM ledger_entries_mirror
-		ORDER BY posted_at, id`)
+		WHERE match_id IS NULL AND ($1::uuid IS NULL OR account_id = $1)
+		ORDER BY posted_at, id`, accountID)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: list mirror entries: %w", err)
 	}
@@ -283,7 +296,7 @@ func (t *txStore) ListMirrorEntries(ctx context.Context) ([]domain.MirrorEntry, 
 	for rows.Next() {
 		var e domain.MirrorEntry
 		if err := rows.Scan(&e.ID, &e.TenantID, &e.TransactionID, &e.AccountID,
-			&e.Direction, &e.Amount, &e.Asset, &e.Reference, &e.PostedAt); err != nil {
+			&e.Direction, &e.Amount, &e.Asset, &e.Reference, &e.Metadata, &e.PostedAt); err != nil {
 			return nil, fmt.Errorf("postgres: scan mirror entry: %w", err)
 		}
 		out = append(out, e)
@@ -291,13 +304,39 @@ func (t *txStore) ListMirrorEntries(ctx context.Context) ([]domain.MirrorEntry, 
 	return out, rows.Err()
 }
 
-func (t *txStore) MarkExternalMatched(ctx context.Context, externalID, entryID uuid.UUID) error {
-	_, err := t.tx.Exec(ctx, `
+// InsertMatch stores a match and points its statement rows and mirror
+// entries at it. The row guards (still unmatched, entry still free) make a
+// concurrent run that paired the same rows fail instead of double matching.
+func (t *txStore) InsertMatch(ctx context.Context, m domain.MatchRecord) error {
+	if _, err := t.tx.Exec(ctx, `
+		INSERT INTO matches (id, tenant_id, run_id, rule_id, rule_version, cardinality, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		m.ID, m.TenantID, m.RunID, m.RuleID, m.RuleVersion, string(m.Cardinality), m.CreatedAt); err != nil {
+		return fmt.Errorf("postgres: insert match: %w", err)
+	}
+	// matched_entry_id predates matches; it is kept for 1-entry matches.
+	var single any
+	if len(m.EntryIDs) == 1 {
+		single = m.EntryIDs[0]
+	}
+	tag, err := t.tx.Exec(ctx, `
 		UPDATE external_transactions
-		SET match_status = 'matched', matched_entry_id = $2
-		WHERE id = $1`, externalID, entryID)
+		SET match_status = 'matched', match_id = $1, matched_entry_id = $3
+		WHERE id = ANY($2) AND match_status = 'unmatched'`, m.ID, m.ExternalIDs, single)
 	if err != nil {
-		return fmt.Errorf("postgres: mark external matched: %w", err)
+		return fmt.Errorf("postgres: mark externals matched: %w", err)
+	}
+	if int(tag.RowsAffected()) != len(m.ExternalIDs) {
+		return fmt.Errorf("postgres: %w: a statement row of match %s is no longer unmatched", domain.ErrConflict, m.ID)
+	}
+	tag, err = t.tx.Exec(ctx, `
+		UPDATE ledger_entries_mirror SET match_id = $1
+		WHERE id = ANY($2) AND match_id IS NULL`, m.ID, m.EntryIDs)
+	if err != nil {
+		return fmt.Errorf("postgres: mark entries matched: %w", err)
+	}
+	if int(tag.RowsAffected()) != len(m.EntryIDs) {
+		return fmt.Errorf("postgres: %w: a ledger entry of match %s is already matched", domain.ErrConflict, m.ID)
 	}
 	return nil
 }
@@ -316,9 +355,9 @@ func (t *txStore) MarkExternalDisputed(ctx context.Context, externalID uuid.UUID
 func (t *txStore) InsertRun(ctx context.Context, run domain.Run) error {
 	_, err := t.tx.Exec(ctx, `
 		INSERT INTO reconciliation_runs
-			(id, tenant_id, source_id, status, matched_count, unmatched_count, started_at, finished_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		run.ID, run.TenantID, run.SourceID, string(run.Status),
+			(id, tenant_id, source_id, rule_id, rule_version, status, matched_count, unmatched_count, started_at, finished_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		run.ID, run.TenantID, run.SourceID, run.RuleID, run.RuleVersion, string(run.Status),
 		run.MatchedCount, run.UnmatchedCount, run.StartedAt, run.FinishedAt)
 	if err != nil {
 		return fmt.Errorf("postgres: insert run: %w", err)
@@ -342,9 +381,9 @@ func (t *txStore) GetRun(ctx context.Context, id uuid.UUID) (domain.Run, error) 
 	var run domain.Run
 	var status string
 	err := t.tx.QueryRow(ctx, `
-		SELECT id, tenant_id, source_id, status, matched_count, unmatched_count, started_at, finished_at
+		SELECT id, tenant_id, source_id, rule_id, rule_version, status, matched_count, unmatched_count, started_at, finished_at
 		FROM reconciliation_runs WHERE id = $1`, id).
-		Scan(&run.ID, &run.TenantID, &run.SourceID, &status,
+		Scan(&run.ID, &run.TenantID, &run.SourceID, &run.RuleID, &run.RuleVersion, &status,
 			&run.MatchedCount, &run.UnmatchedCount, &run.StartedAt, &run.FinishedAt)
 	if err != nil {
 		return domain.Run{}, notFound(err)
@@ -469,6 +508,74 @@ func (t *txStore) UpdateDiscrepancy(ctx context.Context, d domain.Discrepancy) e
 		return fmt.Errorf("postgres: update discrepancy: %w", err)
 	}
 	return nil
+}
+
+const matchRuleColumns = `id, tenant_id, source_id, version, cardinality, group_by, metadata_key, account_id, amount_tolerance, created_at`
+
+func scanMatchRule(row pgx.Row) (domain.MatchRule, error) {
+	var r domain.MatchRule
+	var card, group string
+	var key *string
+	if err := row.Scan(&r.ID, &r.TenantID, &r.SourceID, &r.Version, &card, &group,
+		&key, &r.AccountID, &r.AmountTolerance, &r.CreatedAt); err != nil {
+		return domain.MatchRule{}, err
+	}
+	r.Cardinality, r.GroupBy = domain.Cardinality(card), domain.GroupBy(group)
+	if key != nil {
+		r.MetadataKey = *key
+	}
+	return r, nil
+}
+
+// InsertMatchRule stores r as the source's next version and returns it. The
+// source row is locked so two concurrent creates get consecutive versions.
+func (t *txStore) InsertMatchRule(ctx context.Context, r domain.MatchRule) (domain.MatchRule, error) {
+	if _, err := t.tx.Exec(ctx, `SELECT 1 FROM sources WHERE id = $1 FOR UPDATE`, r.SourceID); err != nil {
+		return domain.MatchRule{}, fmt.Errorf("postgres: lock source: %w", err)
+	}
+	out, err := scanMatchRule(t.tx.QueryRow(ctx, `
+		INSERT INTO match_rules
+			(id, tenant_id, source_id, version, cardinality, group_by, metadata_key, account_id, amount_tolerance, created_at)
+		SELECT $1, $2, $3, COALESCE(max(version), 0) + 1, $4, $5, $6, $7, $8, $9
+		FROM match_rules WHERE source_id = $3
+		RETURNING `+matchRuleColumns,
+		r.ID, r.TenantID, r.SourceID, string(r.Cardinality), string(r.GroupBy),
+		nullable(r.MetadataKey), r.AccountID, r.AmountTolerance, r.CreatedAt))
+	if err != nil {
+		return domain.MatchRule{}, fmt.Errorf("postgres: insert match rule: %w", err)
+	}
+	return out, nil
+}
+
+// ListMatchRules returns every version of a source's rule, newest first.
+func (t *txStore) ListMatchRules(ctx context.Context, sourceID uuid.UUID) ([]domain.MatchRule, error) {
+	rows, err := t.tx.Query(ctx, `SELECT `+matchRuleColumns+` FROM match_rules
+		WHERE source_id = $1 ORDER BY version DESC`, sourceID)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list match rules: %w", err)
+	}
+	defer rows.Close()
+	out := []domain.MatchRule{}
+	for rows.Next() {
+		r, err := scanMatchRule(rows)
+		if err != nil {
+			return nil, fmt.Errorf("postgres: scan match rule: %w", err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// GetMatchRule returns one version of a source's rule, or the latest when
+// version is 0. ErrNotFound when there is none.
+func (t *txStore) GetMatchRule(ctx context.Context, sourceID uuid.UUID, version int) (domain.MatchRule, error) {
+	r, err := scanMatchRule(t.tx.QueryRow(ctx, `SELECT `+matchRuleColumns+` FROM match_rules
+		WHERE source_id = $1 AND ($2 = 0 OR version = $2)
+		ORDER BY version DESC LIMIT 1`, sourceID, version))
+	if err != nil {
+		return domain.MatchRule{}, notFound(err)
+	}
+	return r, nil
 }
 
 func (t *txStore) RecordAudit(ctx context.Context, e audit.Event) error {

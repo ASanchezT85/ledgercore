@@ -55,8 +55,19 @@ func (fakeTxStore) InsertExternalTransactions(context.Context, []domain.External
 func (fakeTxStore) ListUnmatchedExternals(context.Context, uuid.UUID) ([]domain.ExternalTransaction, error) {
 	return nil, nil
 }
-func (fakeTxStore) ListMirrorEntries(context.Context) ([]domain.MirrorEntry, error) { return nil, nil }
-func (fakeTxStore) MarkExternalMatched(context.Context, uuid.UUID, uuid.UUID) error { return nil }
+func (fakeTxStore) ListMirrorEntries(context.Context, *uuid.UUID) ([]domain.MirrorEntry, error) {
+	return nil, nil
+}
+func (fakeTxStore) InsertMatch(context.Context, domain.MatchRecord) error { return nil }
+func (fakeTxStore) InsertMatchRule(context.Context, domain.MatchRule) (domain.MatchRule, error) {
+	return domain.MatchRule{}, nil
+}
+func (fakeTxStore) ListMatchRules(context.Context, uuid.UUID) ([]domain.MatchRule, error) {
+	return nil, nil
+}
+func (fakeTxStore) GetMatchRule(context.Context, uuid.UUID, int) (domain.MatchRule, error) {
+	return domain.MatchRule{}, domain.ErrNotFound
+}
 func (fakeTxStore) MarkExternalDisputed(context.Context, uuid.UUID) error           { return nil }
 func (fakeTxStore) InsertRun(context.Context, domain.Run) error                     { return nil }
 func (fakeTxStore) UpdateRun(context.Context, domain.Run) error                     { return nil }

@@ -24,6 +24,24 @@ breaking change; each one is listed here explicitly.
   `status` (at least one of `status`, `severity`, `owner`, `resolution_note`);
   backward compatible with existing callers.
 
+- **Reconciliation: versioned match rules with 1:N and N:1 matching**
+  (reconciliation, [ADR-010](docs/adr/ADR-010-versioned-match-rules.md)).
+  `POST` and `GET /v1/reconciliation/sources/{id}/match-rules` create (version
+  n+1, rules are immutable) and list a source's rules. A rule has four knobs:
+  `cardinality` (`one_to_one|one_to_many|many_to_one`), `group_by`
+  (`reference|metadata` plus `metadata_key`), `account_id` and `amount_tolerance`
+  (minor units, string). `account_id` is required for `one_to_many` and
+  `many_to_one`, because a sum over both legs of a transaction is meaningless.
+  `POST /v1/reconciliation/runs` takes an optional `rule_version` (0 or omitted =
+  latest, or the built-in v1 rule when the source has none; 400 if it does not
+  exist; 409 if a concurrent run paired the same row or entry); runs report
+  `rule_version` and discrepancies carry it in `details` (plus
+  `group_external_ids` for a failed group). New `recon.matches` table, and the
+  mirror now stores transaction metadata for `group_by=metadata` (only for
+  postings mirrored after the migration). Migration recon `0005` backfills the
+  existing 1:1 pairs as matches with no run; if two statement rows had been
+  paired with one entry by different runs, the entry keeps the first pairing.
+
 ### Security
 
 - **`golang.org/x/net` v0.59.0 → v0.60.0** in every Go module. govulncheck
@@ -38,6 +56,11 @@ breaking change; each one is listed here explicitly.
   the full output when a scenario fails. Install steps in `docs/host-hardening.md`.
 
 ### Fixed
+
+- **A mirror entry could be paired again by a later run** (reconciliation): two
+  statement rows could end up matched to one ledger posting. Entries that belong
+  to a match are no longer candidates, and pairing is enforced in the database
+  (see invariant I-11b).
 
 - **Sandbox signups with the same company name no longer collide** (identity).
   The slug suffix came from the first 6 hex digits of the tenant's UUIDv7,

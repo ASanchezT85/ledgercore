@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -36,6 +37,8 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
 		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, "resource not found")
+	case errors.Is(err, domain.ErrConflict):
+		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, err.Error())
 	case errors.Is(err, app.ErrValidation):
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
 	default:
@@ -90,6 +93,7 @@ func toImportJSON(i domain.Import) importJSON {
 type runJSON struct {
 	ID             uuid.UUID  `json:"id"`
 	SourceID       uuid.UUID  `json:"source_id"`
+	RuleVersion    int        `json:"rule_version"`
 	Status         string     `json:"status"`
 	MatchedCount   int        `json:"matched_count"`
 	UnmatchedCount int        `json:"unmatched_count"`
@@ -99,7 +103,7 @@ type runJSON struct {
 
 func toRunJSON(r domain.Run) runJSON {
 	return runJSON{
-		ID: r.ID, SourceID: r.SourceID, Status: string(r.Status),
+		ID: r.ID, SourceID: r.SourceID, RuleVersion: r.RuleVersion, Status: string(r.Status),
 		MatchedCount: r.MatchedCount, UnmatchedCount: r.UnmatchedCount,
 		StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
 	}
@@ -137,6 +141,30 @@ func toDiscrepancyJSON(d domain.Discrepancy, now time.Time) discrepancyJSON {
 		Severity: string(d.Severity), Owner: owner, DueAt: d.DueAt, ResolvedAt: d.ResolvedAt,
 		AgeSeconds: int64(d.Age(now) / time.Second), SLABreached: d.SLABreached(now),
 		CreatedAt: d.CreatedAt,
+	}
+}
+
+type matchRuleJSON struct {
+	ID              uuid.UUID  `json:"id"`
+	SourceID        uuid.UUID  `json:"source_id"`
+	Version         int        `json:"version"`
+	Cardinality     string     `json:"cardinality"`
+	GroupBy         string     `json:"group_by"`
+	MetadataKey     *string    `json:"metadata_key"`
+	AccountID       *uuid.UUID `json:"account_id"`
+	AmountTolerance string     `json:"amount_tolerance"` // minor units, string-encoded
+	CreatedAt       time.Time  `json:"created_at"`
+}
+
+func toMatchRuleJSON(r domain.MatchRule) matchRuleJSON {
+	var key *string
+	if r.MetadataKey != "" {
+		key = &r.MetadataKey
+	}
+	return matchRuleJSON{
+		ID: r.ID, SourceID: r.SourceID, Version: r.Version, Cardinality: string(r.Cardinality),
+		GroupBy: string(r.GroupBy), MetadataKey: key, AccountID: r.AccountID,
+		AmountTolerance: strconv.FormatInt(r.AmountTolerance, 10), CreatedAt: r.CreatedAt,
 	}
 }
 
@@ -244,18 +272,84 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		SourceID uuid.UUID `json:"source_id"`
+		SourceID    uuid.UUID `json:"source_id"`
+		RuleVersion int       `json:"rule_version"`
 	}
 	if err := httpx.DecodeJSON(w, r, &body); err != nil {
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
 		return
 	}
-	run, err := s.svc.StartRun(r.Context(), tenantID, body.SourceID)
+	run, err := s.svc.StartRun(r.Context(), tenantID, body.SourceID, body.RuleVersion)
 	if err != nil {
 		writeServiceError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, toRunJSON(run))
+}
+
+func (s *Server) createMatchRule(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := tenant(w, r)
+	if !ok {
+		return
+	}
+	sourceID, ok := pathUUID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Cardinality     string     `json:"cardinality"`
+		GroupBy         string     `json:"group_by"`
+		MetadataKey     string     `json:"metadata_key"`
+		AccountID       *uuid.UUID `json:"account_id"`
+		AmountTolerance string     `json:"amount_tolerance"`
+	}
+	if err := httpx.DecodeJSON(w, r, &body); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	rule := domain.MatchRule{
+		SourceID: sourceID, Cardinality: domain.Cardinality(body.Cardinality),
+		GroupBy: domain.GroupBy(body.GroupBy), MetadataKey: body.MetadataKey, AccountID: body.AccountID,
+	}
+	if rule.GroupBy == "" {
+		rule.GroupBy = domain.GroupByReference
+	}
+	if body.AmountTolerance != "" {
+		tol, err := strconv.ParseInt(body.AmountTolerance, 10, 64)
+		if err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed,
+				"amount_tolerance must be an integer in minor units, string-encoded")
+			return
+		}
+		rule.AmountTolerance = tol
+	}
+	out, err := s.svc.CreateMatchRule(r.Context(), tenantID, rule)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, toMatchRuleJSON(out))
+}
+
+func (s *Server) listMatchRules(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := tenant(w, r)
+	if !ok {
+		return
+	}
+	sourceID, ok := pathUUID(w, r)
+	if !ok {
+		return
+	}
+	rules, err := s.svc.ListMatchRules(r.Context(), tenantID, sourceID)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	out := make([]matchRuleJSON, 0, len(rules))
+	for _, rule := range rules {
+		out = append(out, toMatchRuleJSON(rule))
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": out})
 }
 
 func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {

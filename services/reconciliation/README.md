@@ -49,8 +49,10 @@ Auth: JWT EdDSA validado contra el JWKS de identity (`ident.RequireAuth`). En de
 | POST | `/v1/reconciliation/sources` | Registra una fuente `{name, kind}` con `kind ∈ bank\|psp\|provider\|manual` |
 | GET | `/v1/reconciliation/sources` | Lista fuentes del tenant |
 | POST | `/v1/reconciliation/imports` | `multipart/form-data` con `source_id` y `file` (CSV, máx. 10 MiB) |
-| POST | `/v1/reconciliation/runs` | `{source_id}` — ejecuta el matcher síncronamente |
-| GET | `/v1/reconciliation/runs/{id}` | Detalle de un run |
+| POST | `/v1/reconciliation/sources/{id}/match-rules` | Crea la versión n+1 de la regla de matching de la fuente `{cardinality, group_by, metadata_key, account_id, amount_tolerance}` (ver [Reglas versionadas](#reglas-versionadas)) |
+| GET | `/v1/reconciliation/sources/{id}/match-rules` | Lista las versiones de regla de la fuente, la más nueva primero (sin paginación) |
+| POST | `/v1/reconciliation/runs` | `{source_id, rule_version?}` — ejecuta el matcher síncronamente; `rule_version` 0 u omitido = última versión o la regla incorporada. 409 si un run concurrente ya emparejó una fila o asiento |
+| GET | `/v1/reconciliation/runs/{id}` | Detalle de un run (incluye `rule_version`; 0 = regla incorporada) |
 | GET | `/v1/reconciliation/reports` | Resumen por fuente: matched/unmatched/disputed + discrepancias abiertas y vencidas (`overdue_discrepancies`) |
 | GET | `/v1/reconciliation/discrepancies?status=&severity=&owner=&overdue=` | Lista discrepancias; filtros opcionales: `status` (`open\|investigating\|resolved`), `severity` (`low\|medium\|high\|critical`), `owner` (handle exacto) y `overdue=true` (sin resolver y pasadas de `due_at`) |
 | PATCH | `/v1/reconciliation/discrepancies/{id}` | Actualización parcial `{status, severity, owner, resolution_note}`: todos opcionales, al menos uno (si no, 400). La nota se guarda en `details.resolution_note` |
@@ -74,21 +76,52 @@ bank-tx-002,-3.07,USD,2026-07-24T13:00:00Z
 - `occurred_at` en RFC 3339; se normaliza a UTC.
 - El primer error de fila aborta el import: se crea el registro con `status=failed` y el detalle (fila y causa) en `error`; no se inserta ninguna transacción externa.
 
-## Matcher v1 (NAIVE, documentado como tal)
+## Matcher y reglas versionadas (1:1, 1:N, N:1)
 
-`POST /v1/reconciliation/runs` ejecuta `domain.MatchNaive` sobre las externas `unmatched` de la fuente contra todo el espejo del tenant:
+`POST /v1/reconciliation/runs` ejecuta `domain.Match` con una **regla** sobre las externas `unmatched` de la fuente y los asientos **libres** del espejo (los que aún no pertenecen a un match). Decisión completa en [ADR-010](../../docs/adr/ADR-010-versioned-match-rules.md).
+
+### Regla incorporada (versión 0)
+
+Una fuente sin reglas corre la regla incorporada, que es el comportamiento v1: 1:1 por `idempotency_key`, monto exacto, cualquier cuenta.
 
 | Caso | Resultado |
 |---|---|
-| `external_ref == reference` del espejo y mismo `amount` y `asset` | `matched` (cada asiento del espejo se consume una sola vez) |
-| Mismo `external_ref` pero difiere `amount` o `asset` | discrepancia `amount_mismatch`; la externa pasa a `disputed` |
+| `external_ref == reference` del espejo y mismo `amount`, `asset` y (si se declara) dirección | `matched` (cada asiento del espejo se consume una sola vez) |
+| Mismo `external_ref` pero difiere `amount`, `asset` o dirección | discrepancia `amount_mismatch`; la externa pasa a `disputed` |
+| `external_ref` repetido en el lote | discrepancia `duplicate`; las filas pasan a `disputed` |
 | `external_ref` sin pareja en el espejo | discrepancia `missing_internal`; la externa sigue `unmatched` |
 
-**Dejado para v2 (a propósito):**
+### Reglas versionadas
 
-- **`missing_external`** (asientos del espejo sin pareja externa): el espejo aún no está acotado por fuente/cuenta, así que marcarlos hoy reportaría como faltante cada posting de otros rieles. Requiere asociar fuentes a cuentas del ledger.
-- **`duplicate`**: el enum de BD ya lo contempla, pero el matcher v1 no lo produce.
-- Dirección del posting (DEBIT/CREDIT), ventanas de fecha y tolerancias: ignoradas en v1.
+Una regla es una fila **inmutable** por fuente (`recon.match_rules`, `UNIQUE (source_id, version)`; el trigger `match_rules_no_update` rechaza cualquier `UPDATE`). Cambiar la lógica es crear la versión n+1 con `POST .../match-rules`. Cada run guarda la versión que usó (`rule_version` en el run y en `details` de sus discrepancias) y cada match apunta a su regla, así que un resultado siempre se explica con la regla que lo produjo. Un run sin `rule_version` usa la última; con `rule_version` fija una versión concreta (400 si no existe).
+
+Una regla tiene cuatro perillas y nada más:
+
+| Perilla | Valores | Efecto |
+|---|---|---|
+| `cardinality` | `one_to_one` \| `one_to_many` \| `many_to_one` | 1:1 (v1); una fila externa que liquida varios asientos (lote de un PSP); varias filas externas que pagan un asiento (pagos parciales) |
+| `group_by` | `reference` (por defecto) \| `metadata` | Contra qué se compara el `external_ref`: la `idempotency_key` o `metadata[metadata_key]` de la transacción |
+| `metadata_key` | 1..64 caracteres | Obligatoria si y solo si `group_by = metadata` |
+| `account_id` | UUID | Solo los postings de esa cuenta del ledger son candidatos. **Obligatoria** en `one_to_many` y `many_to_one` |
+| `amount_tolerance` | enteros en unidades mínimas, string (por defecto `"0"`) | Diferencia absoluta máxima entre la suma de filas y la suma de asientos |
+
+- **Por qué `account_id` es obligatorio para agregar:** el espejo guarda **todas las patas** de cada transacción; sumar un grupo sin acotar la cuenta suma débito y crédito a la vez, lo cual no significa nada. Con `account_id` solo cuenta la pata de esa cuenta.
+- **`group_by: metadata`** lee la metadata de la transacción, que el espejo copia desde la migración recon `0005` (columna `ledger_entries_mirror.metadata`). Los postings espejados antes de esa migración tienen metadata vacía y no son candidatos por metadata.
+- **Agregación:** filas y asientos libres se agrupan por la llave; el grupo hace match si el `asset` es el mismo, toda dirección declarada coincide con la de los asientos, se respeta la cardinalidad (`one_to_many`: una sola fila externa, las demás son `duplicate`; `many_to_one`: un solo asiento) y `|Σ filas − Σ asientos| ≤ amount_tolerance`. Si no, una sola discrepancia nombra al grupo entero (`details.group_external_ids`).
+- **`matched_count` / `unmatched_count`** cuentan filas del extracto, no matches.
+
+### Matches: ningún asiento se usa dos veces
+
+Cada pareo es una fila de `recon.matches` (run, versión de regla, cardinalidad) a la que apuntan las filas externas y los asientos del espejo por `match_id`. Un asiento con `match_id` ya no es candidato, así que **un asiento no puede respaldar dos matches**, ni dentro de un run ni entre runs (esto cierra el hueco antiguo de doble match entre runs). `InsertMatch` solo actualiza filas aún `unmatched` y asientos con `match_id IS NULL`; si otro run concurrente se adelantó, falla con `ErrConflict` (HTTP 409) y el run entero se revierte. La migración `0005` rellena los pares 1:1 existentes como matches sin run; si dos filas externas habían quedado emparejadas con el mismo asiento, este conserva el primer pareo.
+
+**Un N:1 parcial se vuelve `amount_mismatch`:** si faltan cuotas por importar, la suma de las filas no alcanza el asiento y el grupo se reporta como discrepancia. Corre el run **después de importar el extracto completo**.
+
+**Dejado para después (a propósito):**
+
+- **`missing_external`** (asientos del espejo sin pareja externa): el espejo aún no está acotado por fuente/cuenta en las reglas 1:1, así que marcarlos reportaría como faltante cada posting de otros rieles.
+- Ventanas de fecha, referencias difusas (*fuzzy*) y many-to-many: se agregarán como perillas nuevas (y una versión nueva de regla) cuando una fuente lo necesite.
+
+La dirección del posting (DEBIT/CREDIT) se tiene en cuenta desde LC-011, y `duplicate` ya se produce.
 
 Por cada discrepancia se inserta —en la misma transacción— un evento `recon.discrepancy.detected` en `recon.outbox`; el poller (goroutine, cada 1 s, `FOR UPDATE SKIP LOCKED`) lo publica en JetStream y marca `published_at`. El mapeo de kinds hacia el contrato de eventos es `missing_internal → missing_in_ledger`, `missing_external → missing_in_source`, `amount_mismatch → amount_mismatch`.
 

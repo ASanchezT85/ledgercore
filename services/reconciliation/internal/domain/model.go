@@ -18,6 +18,10 @@ import (
 // tenant. Adapters translate their storage-specific "no rows" errors to it.
 var ErrNotFound = errors.New("not found")
 
+// ErrConflict is returned when a write lost a race with another one (HTTP
+// 409), e.g. two runs pairing the same statement row.
+var ErrConflict = errors.New("conflict")
+
 // SourceKind classifies an external reconciliation source.
 type SourceKind string
 
@@ -161,15 +165,23 @@ type MirrorEntry struct {
 	Amount        int64  // minor units
 	Asset         string
 	Reference     string // the transaction idempotency_key
-	PostedAt      time.Time
+	// Metadata is the transaction metadata (empty on rows mirrored before
+	// recon 0005). Rules with group_by=metadata read it.
+	Metadata map[string]string
+	PostedAt time.Time
 }
 
 // Run is one execution of the matcher for a source.
 type Run struct {
-	ID             uuid.UUID
-	TenantID       uuid.UUID
-	SourceID       uuid.UUID
-	Status         RunStatus
+	ID       uuid.UUID
+	TenantID uuid.UUID
+	SourceID uuid.UUID
+	Status   RunStatus
+	// RuleID and RuleVersion name the match rule the run used; nil/0 is
+	// the built-in DefaultRule.
+	RuleID      *uuid.UUID
+	RuleVersion int
+	// MatchedCount and UnmatchedCount count statement rows.
 	MatchedCount   int
 	UnmatchedCount int
 	StartedAt      time.Time

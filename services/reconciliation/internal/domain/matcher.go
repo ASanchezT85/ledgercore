@@ -9,17 +9,21 @@ import (
 	"github.com/google/uuid"
 )
 
-// MatchPair links an external transaction to the mirror entry that backs it.
-type MatchPair struct {
-	ExternalID uuid.UUID
-	EntryID    uuid.UUID
+// MatchGroup is one match: the statement rows and the mirror entries it
+// pairs. A 1:1 match has one of each.
+type MatchGroup struct {
+	ExternalIDs []uuid.UUID
+	EntryIDs    []uuid.UUID
 }
 
 // Finding is a discrepancy detected by the matcher, before persistence.
 // Entry is the closest mirror candidate when one exists (amount_mismatch).
+// Others holds the rest of the statement rows of a group that failed as a
+// whole (aggregate rules); they share the finding with External.
 type Finding struct {
 	Kind     DiscrepancyKind
 	External ExternalTransaction
+	Others   []ExternalTransaction
 	Entry    *MirrorEntry
 	Detail   string
 }
@@ -27,7 +31,7 @@ type Finding struct {
 // MatchResult is the outcome of a matcher pass. Every input external
 // transaction ends up in exactly one of Matches or Findings.
 type MatchResult struct {
-	Matches  []MatchPair
+	Matches  []MatchGroup
 	Findings []Finding
 }
 
@@ -50,12 +54,19 @@ type MatchResult struct {
 //     direction on every free candidate -> amount_mismatch finding.
 //   - external_ref absent from the mirror -> missing_internal finding.
 //
-// Left for v2 (out of scope here, see README):
+// Match (rules.go) runs it with a tolerance and an account/metadata scope.
+//
+// Left for later (out of scope here, see README):
 //   - Mirror entries with no external counterpart (missing_external): the
 //     mirror is not scoped per source yet, so flagging them would report every
 //     posting of other rails as missing.
 //   - per-provider adapters and fuzzy/date-window matching.
 func MatchNaive(externals []ExternalTransaction, mirror []MirrorEntry) MatchResult {
+	return matchOneToOne(externals, mirror, 0)
+}
+
+// matchOneToOne is MatchNaive with an amount tolerance (minor units).
+func matchOneToOne(externals []ExternalTransaction, mirror []MirrorEntry, tol int64) MatchResult {
 	byRef := make(map[string][]int, len(mirror))
 	for i := range mirror {
 		byRef[mirror[i].Reference] = append(byRef[mirror[i].Reference], i)
@@ -69,14 +80,7 @@ func MatchNaive(externals []ExternalTransaction, mirror []MirrorEntry) MatchResu
 		// suspicious — flag it rather than let it consume a second entry or
 		// masquerade as missing_internal.
 		if seenRef[ext.ExternalRef] {
-			res.Findings = append(res.Findings, Finding{
-				Kind:     KindDuplicate,
-				External: ext,
-				Detail: fmt.Sprintf(
-					"external_ref %q appears more than once in this statement (%d %s); duplicate rows are not matched automatically",
-					ext.ExternalRef, ext.Amount, ext.Asset,
-				),
-			})
+			res.Findings = append(res.Findings, duplicateFinding(ext))
 			continue
 		}
 		seenRef[ext.ExternalRef] = true
@@ -92,7 +96,7 @@ func MatchNaive(externals []ExternalTransaction, mirror []MirrorEntry) MatchResu
 			if firstFreeIdx < 0 {
 				firstFreeIdx = i
 			}
-			if mirror[i].Amount == ext.Amount && mirror[i].Asset == ext.Asset && directionMatches(ext.Direction, mirror[i].Direction) {
+			if within(mirror[i].Amount, ext.Amount, tol) && mirror[i].Asset == ext.Asset && directionMatches(ext.Direction, mirror[i].Direction) {
 				matchedIdx = i
 				break
 			}
@@ -101,7 +105,7 @@ func MatchNaive(externals []ExternalTransaction, mirror []MirrorEntry) MatchResu
 		switch {
 		case matchedIdx >= 0:
 			consumed[matchedIdx] = true
-			res.Matches = append(res.Matches, MatchPair{ExternalID: ext.ID, EntryID: mirror[matchedIdx].ID})
+			res.Matches = append(res.Matches, MatchGroup{ExternalIDs: []uuid.UUID{ext.ID}, EntryIDs: []uuid.UUID{mirror[matchedIdx].ID}})
 		case firstFreeIdx >= 0:
 			entry := mirror[firstFreeIdx]
 			res.Findings = append(res.Findings, Finding{
@@ -115,11 +119,7 @@ func MatchNaive(externals []ExternalTransaction, mirror []MirrorEntry) MatchResu
 				),
 			})
 		default:
-			res.Findings = append(res.Findings, Finding{
-				Kind:     KindMissingInternal,
-				External: ext,
-				Detail:   fmt.Sprintf("external %q (%d %s) has no matching ledger entry", ext.ExternalRef, ext.Amount, ext.Asset),
-			})
+			res.Findings = append(res.Findings, missingFinding(ext))
 		}
 	}
 	return res

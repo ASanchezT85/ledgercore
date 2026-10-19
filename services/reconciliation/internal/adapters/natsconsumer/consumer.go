@@ -130,6 +130,7 @@ func handle(ctx context.Context, msg *nats.Msg, writer MirrorWriter, log *slog.L
 			Amount:        units,
 			Asset:         p.Amount.Asset,
 			Reference:     payload.IdempotencyKey,
+			Metadata:      payload.Metadata,
 			PostedAt:      payload.PostedAt,
 		})
 	}

@@ -26,7 +26,7 @@ func TestMatchNaiveExactMatch(t *testing.T) {
 	if len(res.Matches) != 1 || len(res.Findings) != 0 {
 		t.Fatalf("expected 1 match / 0 findings, got %d / %d", len(res.Matches), len(res.Findings))
 	}
-	if res.Matches[0].ExternalID != e.ID || res.Matches[0].EntryID != m.ID {
+	if res.Matches[0].ExternalIDs[0] != e.ID || res.Matches[0].EntryIDs[0] != m.ID {
 		t.Errorf("match pair links wrong ids: %+v", res.Matches[0])
 	}
 }
@@ -83,7 +83,7 @@ func TestMatchNaiveDuplicateRefFlagged(t *testing.T) {
 
 	res := MatchNaive([]ExternalTransaction{e1, e2}, []MirrorEntry{m})
 
-	if len(res.Matches) != 1 || res.Matches[0].ExternalID != e1.ID {
+	if len(res.Matches) != 1 || res.Matches[0].ExternalIDs[0] != e1.ID {
 		t.Fatalf("expected the first external to match, got %+v", res.Matches)
 	}
 	if len(res.Findings) != 1 || res.Findings[0].Kind != KindDuplicate {
@@ -129,7 +129,7 @@ func TestMatchNaivePicksExactAmongCandidates(t *testing.T) {
 
 	res := MatchNaive([]ExternalTransaction{e}, []MirrorEntry{wrong, right})
 
-	if len(res.Matches) != 1 || res.Matches[0].EntryID != right.ID {
+	if len(res.Matches) != 1 || res.Matches[0].EntryIDs[0] != right.ID {
 		t.Fatalf("matcher must pick the exact-amount candidate, got %+v", res)
 	}
 }

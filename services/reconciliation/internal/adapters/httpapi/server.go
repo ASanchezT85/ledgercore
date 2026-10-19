@@ -40,6 +40,8 @@ func NewHandler(svc *app.Service, pool *pgxpool.Pool, jwksURL string, authDisabl
 	api := http.NewServeMux()
 	api.Handle("POST /v1/reconciliation/sources", write(http.HandlerFunc(s.createSource)))
 	api.Handle("GET /v1/reconciliation/sources", read(http.HandlerFunc(s.listSources)))
+	api.Handle("POST /v1/reconciliation/sources/{id}/match-rules", write(http.HandlerFunc(s.createMatchRule)))
+	api.Handle("GET /v1/reconciliation/sources/{id}/match-rules", read(http.HandlerFunc(s.listMatchRules)))
 	api.Handle("POST /v1/reconciliation/imports", write(http.HandlerFunc(s.createImport)))
 	api.Handle("POST /v1/reconciliation/runs", write(http.HandlerFunc(s.createRun)))
 	api.Handle("GET /v1/reconciliation/runs/{id}", read(http.HandlerFunc(s.getRun)))

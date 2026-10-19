@@ -101,7 +101,7 @@ func TestPostgresIntegration(t *testing.T) {
 		}
 		var count int
 		if err := store.Within(ctx, tenantA, func(tx app.TxStore) error {
-			entries, err := tx.ListMirrorEntries(ctx)
+			entries, err := tx.ListMirrorEntries(ctx, nil)
 			if err != nil {
 				return err
 			}
