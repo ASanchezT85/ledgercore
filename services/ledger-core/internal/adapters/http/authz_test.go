@@ -105,6 +105,15 @@ func (fakeStore) ProviderAccountBalances(context.Context, uuid.UUID) ([]domain.P
 func (fakeStore) VerifyBalances(context.Context, uuid.UUID, uuid.UUID) ([]domain.BalanceDiscrepancy, error) {
 	return nil, nil
 }
+func (fakeStore) CreatePeriod(_ context.Context, p domain.AccountingPeriod) (domain.AccountingPeriod, error) {
+	return p, nil
+}
+func (fakeStore) ListPeriods(context.Context, uuid.UUID, uuid.UUID, app.Page) ([]domain.AccountingPeriod, error) {
+	return nil, nil
+}
+func (fakeStore) TransitionPeriod(context.Context, uuid.UUID, uuid.UUID, domain.PeriodStatus, time.Time) (domain.AccountingPeriod, error) {
+	return domain.AccountingPeriod{}, nil
+}
 
 func newAuthzHarness(t *testing.T) (http.Handler, func(scopes []string, aud []string) string) {
 	t.Helper()
@@ -172,6 +181,9 @@ func TestLedgerAuthorization(t *testing.T) {
 
 	t.Run("account update with read-only token is 403", func(t *testing.T) {
 		tok := mint([]string{ident.ScopeLedgerRead}, goodAud)
+		if code := call(http.MethodPatch, "/v1/periods/"+uuid.NewString(), tok); code != http.StatusForbidden {
+			t.Fatalf("PATCH /v1/periods with read-only scope = %d, want 403", code)
+		}
 		if code := call(http.MethodPatch, "/v1/accounts/"+uuid.NewString(), tok); code != http.StatusForbidden {
 			t.Fatalf("status = %d, want 403", code)
 		}

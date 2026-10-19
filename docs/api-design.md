@@ -84,7 +84,8 @@ the verification transcript:
 | `account_inactive` | 422 | Transaction or hold touches a frozen or closed account |
 | `account_not_postable` | 422 | Transaction or hold touches a parent account (other accounts live under its `:`-separated name) |
 | `parent_account_has_activity` | 422 | New account would sit under an account that already has postings or active holds |
-| `conflict` | 409 | Already reversed, already captured, already released |
+| `period_closed` | 422 | Transaction dated in a closed accounting period (`hard_closed`, or `soft_closed` without `adjusts_period_id` naming it) |
+| `conflict` | 409 | Already reversed, already captured, already released, or a period transition backwards |
 | `validation_failed` | 422 | Malformed input; the message names the field |
 | `not_found` | 404 | Absent, or belongs to another tenant — indistinguishable on purpose |
 

@@ -76,6 +76,22 @@ produces exactly this text; `TestEntryCanonicalMatchesDocumentedFormat` rebuilds
 it in Go from this page and checks both the text and the stored hash. A format
 change means a new version line (`ledgercore.entry.v2`), never an edit of v1.
 
+## Canonical form, version 2 (adjustments)
+
+An adjustment of an accounting period (a transaction with `adjusts_period_id`,
+migration `0016_accounting_periods.sql`) serializes as v2: the v1 form with
+`ledgercore.entry.v2` as the version line and one extra line right after
+`reverses=`:
+
+```text
+adjusts_period=<uuid of the adjusted accounting period>
+```
+
+Every other entry stays v1, so no hash written before v2 existed changes. A
+verifier picks the rules by the version line it rebuilds: v2 exactly when the
+entry has `adjusts_period_id`. The accounting period an entry falls in is not
+hashed: it is derived from `effective_at`, which is.
+
 What the chain covers: the fields above. What it does not: lifecycle columns
 (`status`, `posted_at`, `reversed_by_id`), the idempotency key, and the derived
 `account_balances` (checked by `rebuild-balances`, invariant I-6).

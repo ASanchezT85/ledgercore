@@ -391,6 +391,14 @@ func TestPurgeExpiredSandboxTenant(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed hold: %v", err)
 	}
+	// And a hard-closed period with an adjustment of it: the purge must clear
+	// the transaction that references the period before the period itself.
+	base := time.Now().UTC()
+	closed := newPeriod(t, s, f, "purge-closed", base.Add(-2*time.Hour), base.Add(-time.Hour))
+	transition(t, s, f, closed, domain.PeriodHardClosed)
+	if _, _, err := s.CreateTransaction(ctx, datedTx(f, "purge-adjust", base, &closed.ID)); err != nil {
+		t.Fatalf("seed adjustment: %v", err)
+	}
 
 	// Count real rows before the purge, under this tenant's RLS context.
 	before := countTenantRows(t, pool, f.tenantID)
@@ -440,7 +448,7 @@ func countTenantRows(t *testing.T, pool *pgxpool.Pool, tenantID uuid.UUID) int64
 	err := pgxutil.WithTenantTx(context.Background(), pool, tenantID, func(tx pgx.Tx) error {
 		for _, table := range []string{
 			"ledgers", "accounts", "transactions", "postings",
-			"account_balances", "holds", "idempotency_keys", "outbox",
+			"account_balances", "holds", "idempotency_keys", "outbox", "accounting_periods",
 		} {
 			var n int64
 			if err := tx.QueryRow(context.Background(),

@@ -88,7 +88,8 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, "a resource with those unique attributes already exists")
 	case errors.Is(err, app.ErrInvalidState):
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, trimSentinel(err.Error()))
-	case errors.Is(err, domain.ErrAccountClosed), errors.Is(err, domain.ErrAccountNotEmpty):
+	case errors.Is(err, domain.ErrAccountClosed), errors.Is(err, domain.ErrAccountNotEmpty),
+		errors.Is(err, domain.ErrPeriodBackward):
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, err.Error())
 	case errors.Is(err, app.ErrInsufficientFunds):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeInsufficientFunds, trimSentinel(err.Error()))
@@ -100,12 +101,16 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeAccountNotPostable, err.Error())
 	case errors.Is(err, domain.ErrParentHasActivity):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeParentHasActivity, err.Error())
+	case errors.Is(err, domain.ErrPeriodClosed):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodePeriodClosed, err.Error())
 	case errors.Is(err, domain.ErrUnbalanced), errors.Is(err, money.ErrOverflow):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeUnbalancedTransaction, err.Error())
 	case errors.Is(err, domain.ErrTooFewPostings),
 		errors.Is(err, domain.ErrNonPositiveAmount),
 		errors.Is(err, domain.ErrInvalidDirection),
 		errors.Is(err, money.ErrInvalidAsset),
+		errors.Is(err, domain.ErrPeriodNotContiguous),
+		errors.Is(err, domain.ErrInvalidAdjustment),
 		errors.Is(err, app.ErrValidation):
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, trimSentinel(err.Error()))
 	default:
@@ -400,6 +405,9 @@ type createTransactionRequest struct {
 	Metadata       map[string]string `json:"metadata"`
 	Postings       []postingRequest  `json:"postings"`
 	HoldID         *uuid.UUID        `json:"hold_id"`
+	// AdjustsPeriodID makes the transaction an adjustment of that closed
+	// accounting period.
+	AdjustsPeriodID *uuid.UUID `json:"adjusts_period_id"`
 }
 
 func (h *handler) createTransaction(w http.ResponseWriter, r *http.Request) {
@@ -417,15 +425,16 @@ func (h *handler) createTransaction(w http.ResponseWriter, r *http.Request) {
 		req.IdempotencyKey = r.Header.Get("Idempotency-Key")
 	}
 	in := app.CreateTransactionInput{
-		LedgerID:       req.LedgerID,
-		IdempotencyKey: req.IdempotencyKey,
-		Reference:      req.Reference,
-		Description:    req.Description,
-		Status:         domain.TransactionStatus(req.Status),
-		EffectiveAt:    req.EffectiveAt,
-		Metadata:       req.Metadata,
-		Postings:       make([]app.PostingInput, len(req.Postings)),
-		HoldID:         req.HoldID,
+		LedgerID:        req.LedgerID,
+		IdempotencyKey:  req.IdempotencyKey,
+		Reference:       req.Reference,
+		Description:     req.Description,
+		Status:          domain.TransactionStatus(req.Status),
+		EffectiveAt:     req.EffectiveAt,
+		Metadata:        req.Metadata,
+		Postings:        make([]app.PostingInput, len(req.Postings)),
+		HoldID:          req.HoldID,
+		AdjustsPeriodID: req.AdjustsPeriodID,
 	}
 	for i, p := range req.Postings {
 		amount, err := p.Amount.toAmount()
@@ -769,4 +778,91 @@ func (h *handler) providerPositions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, newProviderPositionsView(positions))
+}
+
+// ---- accounting periods ----------------------------------------------------------
+
+type createPeriodRequest struct {
+	LedgerID uuid.UUID `json:"ledger_id"`
+	Name     string    `json:"name"`
+	StartsAt time.Time `json:"starts_at"`
+	EndsAt   time.Time `json:"ends_at"`
+}
+
+func (h *handler) createPeriod(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	var req createPeriodRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	p, err := h.svc.CreatePeriod(r.Context(), tenantID, app.CreatePeriodInput{
+		LedgerID: req.LedgerID,
+		Name:     req.Name,
+		StartsAt: req.StartsAt,
+		EndsAt:   req.EndsAt,
+	})
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, newPeriodView(p))
+}
+
+func (h *handler) listPeriods(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	ledgerID, err := uuid.Parse(r.URL.Query().Get("ledger_id"))
+	if err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "ledger_id query parameter is required and must be a UUID")
+		return
+	}
+	page, limit, ok := parsePage(w, r)
+	if !ok {
+		return
+	}
+	periods, err := h.svc.ListPeriods(r.Context(), tenantID, ledgerID, page)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	periods, next := httpx.Window(periods, limit, func(p domain.AccountingPeriod) httpx.Cursor {
+		return httpx.Cursor{CreatedAt: p.CreatedAt, ID: p.ID}
+	})
+	resp := listResponse[periodView]{Data: make([]periodView, len(periods)), NextCursor: next}
+	for i, p := range periods {
+		resp.Data[i] = newPeriodView(p)
+	}
+	httpx.WriteJSON(w, http.StatusOK, resp)
+}
+
+type transitionPeriodRequest struct {
+	Status string `json:"status"`
+}
+
+func (h *handler) transitionPeriod(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req transitionPeriodRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	p, err := h.svc.TransitionPeriod(r.Context(), tenantID, id, domain.PeriodStatus(strings.ToLower(req.Status)))
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newPeriodView(p))
 }

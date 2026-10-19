@@ -20,6 +20,7 @@ export const ERROR_CODES = [
   "account_inactive",
   "account_not_postable",
   "parent_account_has_activity",
+  "period_closed",
   "rate_limited",
   "service_unavailable",
   "internal",
