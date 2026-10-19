@@ -15,14 +15,29 @@
 # Point it somewhere else with:
 #   API=http://localhost:18081 bash examples/golden-scenarios.sh
 #
-# Requires: curl, python3 (for JSON field extraction). Development mode only —
-# it uses X-Tenant-Id, which real deployments reject.
+# Against a real deployment (JWT auth, like the public sandbox), pass an API key
+# and it is exchanged for a token at $API/v1/auth/token; every request then
+# sends Authorization: Bearer instead of X-Tenant-Id:
+#   API=https://ledgercore.sanchezavila.com API_KEY=lk_sandbox_... bash examples/golden-scenarios.sh
+#
+# No key? SIGNUP=1 creates a throwaway sandbox tenant first (POST
+# /v1/sandbox/signups, one signup per email ever, so the email carries a
+# timestamp) and uses its key:
+#   API=https://ledgercore.sanchezavila.com SIGNUP=1 bash examples/golden-scenarios.sh
+#
+# In token mode scenarios that cannot run on a public sandbox print
+# "SKIP <name>: <reason>" (F fires 40 parallel requests, over the gateway's
+# per-IP rate limit of 20 req/s, burst 40).
+#
+# Requires: curl, python3 (for JSON field extraction). Without API_KEY or
+# SIGNUP it is development mode only: X-Tenant-Id, which real deployments reject.
 
 set -uo pipefail
 
 API="${API:-http://localhost:8081}"
 TENANT="${TENANT:-11111111-1111-1111-1111-111111111111}"
-H_TENANT="X-Tenant-Id: $TENANT"
+H_AUTH="X-Tenant-Id: $TENANT"   # dev mode; token mode replaces it in Setup
+TOKEN_MODE=""
 H_JSON="Content-Type: application/json"
 RUN="$RANDOM$RANDOM"   # keeps idempotency keys unique across repeated runs
 
@@ -46,12 +61,12 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 post() { # post PATH BODY OUTFILE -> echoes status code, newline-terminated
   # The trailing newline matters: these codes get concatenated across parallel
   # runs, and curl's -w output has none of its own.
-  curl -s -X POST "$API$1" -H "$H_TENANT" -H "$H_JSON" -d "$2" -o "$3" -w '%{http_code}
+  curl -s -X POST "$API$1" -H "$H_AUTH" -H "$H_JSON" -d "$2" -o "$3" -w '%{http_code}
 '
 }
 
 patch() { # patch PATH BODY OUTFILE -> echoes status code, newline-terminated
-  curl -s -X PATCH "$API$1" -H "$H_TENANT" -H "$H_JSON" -d "$2" -o "$3" -w '%{http_code}
+  curl -s -X PATCH "$API$1" -H "$H_AUTH" -H "$H_JSON" -d "$2" -o "$3" -w '%{http_code}
 '
 }
 
@@ -63,12 +78,28 @@ expect_code() { # expect_code DESCRIPTION EXPECTED_ERROR_CODE FILE
 # ---------------------------------------------------------------------------
 head1 "Setup"
 
-curl -sf "$API/healthz" >/dev/null 2>&1 || {
-  echo "  ledger-core is not answering at $API/healthz"
-  echo "  start it with: docker compose -f infra/compose/docker-compose.yml up -d --build"
-  exit 1
-}
-ok "ledger-core is up at $API"
+if [ -z "${API_KEY:-}" ] && [ -n "${SIGNUP:-}" ]; then
+  # An email gets one sandbox signup forever: tag it with the run (as update-demo.sh does).
+  curl -sf -X POST "$API/v1/sandbox/signups" -H "$H_JSON"     -d "{\"email\":\"golden+$(date -u +%Y%m%dT%H%M%SZ)@example.com\",\"company_name\":\"golden scenarios\"}"     -o "$TMP/signup.json" || { echo "  sandbox signup failed at $API/v1/sandbox/signups"; exit 1; }
+  API_KEY="$(jget "$TMP/signup.json" api_key)"
+  if [ -n "$API_KEY" ]; then ok "sandbox tenant created"; else bad "sandbox signup" "$(head -c 200 "$TMP/signup.json")"; exit 1; fi
+fi
+
+if [ -n "${API_KEY:-}" ]; then
+  # The gateway has no /healthz (only /v1/* reaches the services): a token is the readiness proof.
+  curl -sf -X POST "$API/v1/auth/token" -H "$H_JSON" -d "{\"api_key\":\"$API_KEY\"}" -o "$TMP/tok.json"     || { echo "  could not exchange API_KEY for a token at $API/v1/auth/token"; exit 1; }
+  TOKEN="$(jget "$TMP/tok.json" access_token)"
+  [ -n "$TOKEN" ] || { echo "  no access_token in the token response"; exit 1; }
+  H_AUTH="Authorization: Bearer $TOKEN"; TOKEN_MODE=1
+  ok "token exchange succeeded at $API"
+else
+  curl -sf "$API/healthz" >/dev/null 2>&1 || {
+    echo "  ledger-core is not answering at $API/healthz"
+    echo "  start it with: docker compose -f infra/compose/docker-compose.yml up -d --build"
+    exit 1
+  }
+  ok "ledger-core is up at $API"
+fi
 
 post /v1/ledgers "{\"name\":\"golden-$RUN\"}" "$TMP/l.json" >/dev/null
 LEDGER="$(jget "$TMP/l.json" id)"
@@ -86,7 +117,7 @@ FEES="$(mkacct revenue:fees revenue CREDIT)"
 [ -n "$CASH" ] && [ -n "$WALLET" ] && [ -n "$FEES" ] \
   && ok "three accounts created" || { bad "accounts" "$(cat "$TMP/a.json")"; exit 1; }
 
-balance() { curl -s "$API/v1/accounts/$1/balances" -H "$H_TENANT" -o "$TMP/b.json"; jget "$TMP/b.json" "data.0.$2"; }
+balance() { curl -s "$API/v1/accounts/$1/balances" -H "$H_AUTH" -o "$TMP/b.json"; jget "$TMP/b.json" "data.0.$2"; }
 
 # ---------------------------------------------------------------------------
 head1 "A · Deposit — a balanced transaction with a fee"
@@ -130,7 +161,7 @@ done
 # ---------------------------------------------------------------------------
 head1 "C · Idempotency"
 
-code="$(curl -s -D "$TMP/hdr" -X POST "$API/v1/transactions" -H "$H_TENANT" -H "$H_JSON" \
+code="$(curl -s -D "$TMP/hdr" -X POST "$API/v1/transactions" -H "$H_AUTH" -H "$H_JSON" \
         -d "$DEPOSIT" -o "$TMP/rep.json" -w '%{http_code}')"
 [ "$code" = "200" ] && ok "replay returns 200" || bad "replay code" "got $code"
 grep -qi 'X-Idempotent-Replay: true' "$TMP/hdr" && ok "X-Idempotent-Replay: true" || bad "replay header" "absent"
@@ -173,7 +204,7 @@ expect_code "payment into reserved funds -> insufficient_funds" insufficient_fun
 pay "cap-move-$RUN" 5000 "$HOLD"
 MOVE="$(jget "$TMP/m.json" id)"
 [ -n "$MOVE" ] && ok "payment settling the hold is posted" || bad "settling payment" "$(head -c 200 "$TMP/m.json")"
-curl -s "$API/v1/holds/$HOLD" -H "$H_TENANT" -o "$TMP/c.json"
+curl -s "$API/v1/holds/$HOLD" -H "$H_AUTH" -o "$TMP/c.json"
 [ "$(jget "$TMP/c.json" status)" = "captured" ] && [ "$(jget "$TMP/c.json" transaction_id)" = "$MOVE" ] \
   && ok "hold captured and linked to the payment" || bad "capture" "$(head -c 200 "$TMP/c.json")"
 [ "$(balance "$WALLET" held)" = "0" ] && ok "held released to 0" || bad "held after capture" "got $(balance "$WALLET" held)"
@@ -216,17 +247,20 @@ after_d="$(balance "$WALLET" posted_debits)"; after_c="$(balance "$WALLET" poste
 # Reversing again WITHOUT a key derives the same key (reversal-of:<id>), so it
 # is an idempotent replay of the first reversal — a safe retry, not a second
 # reversal.
-code="$(curl -s -D "$TMP/hdr2" -X POST "$API/v1/transactions/$TXID/reverse"         -H "$H_TENANT" -H "$H_JSON" -d '{}' -o "$TMP/r2.json" -w '%{http_code}')"
+code="$(curl -s -D "$TMP/hdr2" -X POST "$API/v1/transactions/$TXID/reverse"         -H "$H_AUTH" -H "$H_JSON" -d '{}' -o "$TMP/r2.json" -w '%{http_code}')"
 [ "$code" = "200" ] && grep -qi 'X-Idempotent-Replay: true' "$TMP/hdr2"   && ok "retrying the reversal replays it (200 + replay header)"   || bad "reversal retry" "HTTP $code, replay header $(grep -ci 'X-Idempotent-Replay: true' "$TMP/hdr2")"
 [ "$(jget "$TMP/r2.json" id)" = "$REVID" ] && ok "replay returns the same reversal"   || bad "reversal replay id" "differs"
 
 # A DISTINCT key means "reverse it again", which must be refused.
-curl -s -X POST "$API/v1/transactions/$TXID/reverse" -H "$H_TENANT" -H "$H_JSON"      -H "Idempotency-Key: second-reversal-$RUN" -d '{}' -o "$TMP/e.json" >/dev/null
+curl -s -X POST "$API/v1/transactions/$TXID/reverse" -H "$H_AUTH" -H "$H_JSON"      -H "Idempotency-Key: second-reversal-$RUN" -d '{}' -o "$TMP/e.json" >/dev/null
 expect_code "a second, distinct reversal -> conflict" conflict "$TMP/e.json"
 
 # ---------------------------------------------------------------------------
 head1 "F · Concurrency"
 
+if [ -n "$TOKEN_MODE" ]; then
+  echo "  SKIP F · Concurrency: 40 parallel requests would trip the gateway's per-IP rate limit (20 req/s, burst 40)"
+else
 # 20 identical requests, one key: exactly one accounting effect.
 CKEY="conc-idem-$RUN"
 CBODY="{\"ledger_id\":\"$LEDGER\",\"idempotency_key\":\"$CKEY\",\"postings\":[
@@ -265,11 +299,12 @@ acc="$(grep -c '^201$' "$TMP/hcodes" || true)"
   && ok "held=10000, available=0 — nothing over-reserved" \
   || bad "hold race balance" "held=$(balance "$RW" held) available=$(balance "$RW" available)"
 LEDGER="$LEDGER_SAVED"
+fi
 
 # ---------------------------------------------------------------------------
 head1 "G · Trial balance"
 
-curl -s "$API/v1/trial-balance?ledger_id=$LEDGER" -H "$H_TENANT" -o "$TMP/tb.json"
+curl -s "$API/v1/trial-balance?ledger_id=$LEDGER" -H "$H_AUTH" -o "$TMP/tb.json"
 python3 - "$TMP/tb.json" <<'PY' && ok "trial balance: total debits == total credits" || bad "trial balance" "debits != credits"
 import json,sys
 rows=json.load(open(sys.argv[1]))["rows"]
@@ -287,7 +322,7 @@ post /v1/accounts "{\"ledger_id\":\"$LEDGER\",\"name\":\"assets\",\"type\":\"ass
 PARENT="$(jget "$TMP/p.json" id)"
 [ -n "$PARENT" ] && [ "$(jget "$TMP/p.json" postable)" = "False" ] \
   && ok "parent account created, postable=false" || bad "parent account" "$(head -c 200 "$TMP/p.json")"
-curl -s "$API/v1/accounts/$PARENT/balances" -H "$H_TENANT" -o "$TMP/pb.json"
+curl -s "$API/v1/accounts/$PARENT/balances" -H "$H_AUTH" -o "$TMP/pb.json"
 [ "$(jget "$TMP/pb.json" aggregate)" = "True" ] && [ "$(jget "$TMP/pb.json" data.0.posted)" = "$(balance "$CASH" posted)" ] \
   && ok "parent balance is the sum of its children ($(jget "$TMP/pb.json" data.0.posted))" \
   || bad "aggregate balance" "$(head -c 200 "$TMP/pb.json")"
