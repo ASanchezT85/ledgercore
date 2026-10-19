@@ -71,6 +71,18 @@ final class Transactions
     }
 
     /**
+     * Discards a draft (terminal `discarded`): its pending amounts are
+     * released and it never enters the journal. Idempotent; a posted or
+     * reversed transaction is a 409.
+     *
+     * @return array<string, mixed>
+     */
+    public function discard(string $id): array
+    {
+        return $this->client->request('POST', '/v1/transactions/' . rawurlencode($id) . '/discard');
+    }
+
+    /**
      * Reverses a posted transaction with a compensating one.
      *
      * @param array{idempotency_key?: string, reason?: string} $params

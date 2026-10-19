@@ -67,6 +67,7 @@ header `X-Tenant-Id` si `LEDGERCORE_AUTH_DISABLED=true`):
 | `POST /v1/transactions` | Crear (posted por defecto, o draft) — idempotente |
 | `GET /v1/transactions` · `GET /v1/transactions/{id}` | Consulta |
 | `POST /v1/transactions/{id}/post` | draft → posted (idempotente si ya está posted) |
+| `POST /v1/transactions/{id}/discard` | draft → discarded: libera el pending, no entra a la cadena de hash (auditado, idempotente) |
 | `POST /v1/transactions/{id}/reverse` | Crea y postea la transacción espejo |
 | `POST /v1/periods` · `GET /v1/periods?ledger_id=...` | Periodos contables del libro (contiguos, nacen `open`) |
 | `PATCH /v1/periods/{id}` | `open` → `soft_closed` → `hard_closed`, solo hacia adelante (auditado) |

@@ -17,6 +17,7 @@ func TestKnownEventTypesStayInSyncWithEventsLib(t *testing.T) {
 	want := []string{
 		events.TopicTransactionPosted,
 		events.TopicTransactionReversed,
+		events.TopicTransactionDiscarded,
 		events.TopicHoldCreated,
 		events.TopicHoldCaptured,
 		events.TopicHoldReleased,

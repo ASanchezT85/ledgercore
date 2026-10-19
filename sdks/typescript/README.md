@@ -69,7 +69,7 @@ Toda respuesta no-2xx lanza `LedgerCoreError` con `status`, `code` y `requestId`
 
 ### Superficie completa
 
-`ledgers.create/list/listAll/get/setMetadataPolicy/coverage` · `accounts.create/list/listAll/get/update/balances` · `transactions.create/list/listAll/get/post/reverse` · `statements.get` · `trialBalance.get({ ledgerId, asOf? })` · `providerPositions.get` · `webhooks.*`
+`ledgers.create/list/listAll/get/setMetadataPolicy/coverage` · `accounts.create/list/listAll/get/update/balances` · `transactions.create/list/listAll/get/post/discard/reverse` · `statements.get` · `trialBalance.get({ ledgerId, asOf? })` · `providerPositions.get` · `webhooks.*`
 
 ## Desarrollo
 

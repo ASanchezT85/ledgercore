@@ -15,6 +15,7 @@ contracts/
     ├── envelope.schema.json                       # Sobre común de todos los eventos
     ├── ledger.transaction.posted.schema.json      # Un schema por topic…
     ├── ledger.transaction.reversed.schema.json
+    ├── ledger.transaction.discarded.schema.json
     ├── ledger.hold.created.schema.json
     ├── ledger.hold.captured.schema.json
     ├── ledger.hold.released.schema.json

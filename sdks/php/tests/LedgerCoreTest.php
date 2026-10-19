@@ -262,6 +262,18 @@ final class LedgerCoreTest extends TestCase
         self::assertSame(self::BASE . '/v1/ledgers/l1/coverage', $this->transport->calls[2]['url']);
     }
 
+    public function testTransactionDiscardPostsToDiscard(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(200, ['id' => 't1', 'status' => 'discarded', 'posted_at' => null]);
+
+        $txn = $this->client()->transactions->discard('t1');
+
+        self::assertSame('discarded', $txn['status']);
+        self::assertSame('POST', $this->transport->calls[1]['method']);
+        self::assertSame(self::BASE . '/v1/transactions/t1/discard', $this->transport->calls[1]['url']);
+    }
+
     public function testBuildsQueryStringsFromParams(): void
     {
         $this->transport->queueToken();

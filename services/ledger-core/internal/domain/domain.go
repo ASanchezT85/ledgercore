@@ -76,11 +76,13 @@ func (d Direction) Opposite() Direction {
 // TransactionStatus is the lifecycle state of a transaction.
 type TransactionStatus string
 
-// Transaction lifecycle: draft -> posted -> reversed.
+// Transaction lifecycle: draft -> posted -> reversed, or draft -> discarded.
+// Only posted and reversed rows are financial facts (ADR-009).
 const (
-	TransactionDraft    TransactionStatus = "draft"
-	TransactionPosted   TransactionStatus = "posted"
-	TransactionReversed TransactionStatus = "reversed"
+	TransactionDraft     TransactionStatus = "draft"
+	TransactionPosted    TransactionStatus = "posted"
+	TransactionReversed  TransactionStatus = "reversed"
+	TransactionDiscarded TransactionStatus = "discarded"
 )
 
 // HoldStatus is the lifecycle state of a hold.

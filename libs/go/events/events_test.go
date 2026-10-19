@@ -90,13 +90,14 @@ func TestEnvelopeMarshalRoundTrip(t *testing.T) {
 
 func TestTopicConstants(t *testing.T) {
 	want := map[string]string{
-		TopicTransactionPosted:   "ledger.transaction.posted",
-		TopicTransactionReversed: "ledger.transaction.reversed",
-		TopicHoldCreated:         "ledger.hold.created",
-		TopicHoldCaptured:        "ledger.hold.captured",
-		TopicHoldReleased:        "ledger.hold.released",
-		TopicAccountUpdated:      "ledger.account.updated",
-		TopicDiscrepancyDetected: "recon.discrepancy.detected",
+		TopicTransactionPosted:    "ledger.transaction.posted",
+		TopicTransactionReversed:  "ledger.transaction.reversed",
+		TopicTransactionDiscarded: "ledger.transaction.discarded",
+		TopicHoldCreated:          "ledger.hold.created",
+		TopicHoldCaptured:         "ledger.hold.captured",
+		TopicHoldReleased:         "ledger.hold.released",
+		TopicAccountUpdated:       "ledger.account.updated",
+		TopicDiscrepancyDetected:  "recon.discrepancy.detected",
 	}
 	for got, expected := range want {
 		if got != expected {

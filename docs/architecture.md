@@ -76,7 +76,7 @@ erDiagram
 |---|---|
 | **Ledger** | A book of accounts. A tenant may have many; they do not interact. |
 | **Account** | A path-like name (`assets:cash`), a type (`asset`, `liability`, `equity`, `revenue`, `expense`) and a normal balance (`DEBIT` or `CREDIT`). Types are fixed; the naming convention is yours. |
-| **Transaction** | `draft` → `posted` → `reversed`. Only firm transactions are checked for balance. |
+| **Transaction** | `draft` → `posted` → `reversed`, or `draft` → `discarded`. Only firm transactions are checked for balance. |
 | **Posting** | Immutable. One account, one direction, one asset, a strictly positive `BIGINT` amount. |
 | **Hold** | A reservation against an account's available balance. Not an accounting entry. |
 
@@ -109,6 +109,7 @@ stateDiagram-v2
   [*] --> draft: create with status=draft
   [*] --> posted: create (default)
   draft --> posted: POST /transactions/{id}/post
+  draft --> discarded: POST /transactions/{id}/discard
   posted --> reversed: POST /transactions/{id}/reverse
   reversed --> [*]
   note right of posted
@@ -122,9 +123,13 @@ stateDiagram-v2
   end note
 ```
 
-A `draft` is a workspace: it can be assembled over several requests and is not
-balance-checked until it becomes firm. Once `posted`, the postings can never
-change. A correction is always a new compensating transaction.
+A `draft` is staging, not a financial fact: it is created in one request with
+all its postings (they are append-only from insert, so it cannot be edited or
+assembled over several requests) and is not balance-checked until it becomes
+firm. It leaves that state by being posted or by being discarded (`discarded`,
+terminal; its pending amounts are released and it never enters the hash
+chain). Once `posted`, the postings can never change. A
+correction is always a new compensating transaction.
 
 ## Balances
 

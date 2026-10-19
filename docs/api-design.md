@@ -17,7 +17,7 @@ of the account — so it is a plain partial update.
 
 | Service | Base | Operations |
 |---|---|---|
-| ledger-core | `/v1/ledgers`, `/v1/accounts`, `/v1/transactions`, `/v1/holds`, `/v1/trial-balance`, `/v1/statements`, `/v1/provider-positions` | 21 |
+| ledger-core | `/v1/ledgers`, `/v1/accounts`, `/v1/transactions`, `/v1/holds`, `/v1/trial-balance`, `/v1/statements`, `/v1/provider-positions` | 34 |
 | reconciliation | `/v1/reconciliation/...` | 8 |
 | identity | `/v1/auth`, `/v1/tenants`, `/v1/api-keys`, `/.well-known/jwks.json` | 7 |
 | webhooks | `/v1/webhook-subscriptions`, `/v1/webhook-deliveries` | 7 |

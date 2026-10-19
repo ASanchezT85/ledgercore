@@ -290,6 +290,13 @@ export class LedgerCore {
       this.paginate((cursor) => this.transactions.list({ ...params, cursor })),
     post: (id: string): Promise<Transaction> =>
       this.request(`/v1/transactions/${encodeURIComponent(id)}/post`, { method: "POST" }),
+    /**
+     * Discards a draft (terminal `discarded`): its pending amounts are
+     * released and it never enters the journal. Idempotent; a posted or
+     * reversed transaction is a 409.
+     */
+    discard: (id: string): Promise<Transaction> =>
+      this.request(`/v1/transactions/${encodeURIComponent(id)}/discard`, { method: "POST" }),
     reverse: (
       id: string,
       params: { idempotencyKey?: string; reason?: string } = {},

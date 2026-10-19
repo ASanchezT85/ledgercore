@@ -365,6 +365,13 @@ func (s *Service) PostTransaction(ctx context.Context, tenantID, id uuid.UUID) (
 	return s.store.PostTransaction(ctx, tenantID, id, s.now())
 }
 
+// DiscardTransaction moves a draft to the terminal status discarded (ADR-009),
+// releasing its pending balance. Like post, it is naturally idempotent: an
+// already-discarded transaction is returned unchanged.
+func (s *Service) DiscardTransaction(ctx context.Context, tenantID, id uuid.UUID) (domain.Transaction, error) {
+	return s.store.DiscardTransaction(ctx, tenantID, id, s.now())
+}
+
 // ReverseTransactionInput carries the optional reversal fields.
 type ReverseTransactionInput struct {
 	IdempotencyKey string // defaults to "reversal-of:<id>"

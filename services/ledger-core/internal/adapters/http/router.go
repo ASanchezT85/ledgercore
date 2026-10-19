@@ -50,6 +50,7 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("GET /v1/transactions", read(http.HandlerFunc(h.listTransactions)))
 	api.Handle("GET /v1/transactions/{id}", read(http.HandlerFunc(h.getTransaction)))
 	api.Handle("POST /v1/transactions/{id}/post", write(http.HandlerFunc(h.postTransaction)))
+	api.Handle("POST /v1/transactions/{id}/discard", write(http.HandlerFunc(h.discardTransaction)))
 	api.Handle("POST /v1/transactions/{id}/reverse", write(http.HandlerFunc(h.reverseTransaction)))
 
 	// Accounting periods.
