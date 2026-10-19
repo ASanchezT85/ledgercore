@@ -169,7 +169,7 @@ func run() error {
 	handler := httpapi.NewRouter(svc, pool.Ping, cfg.JWKSURL, cfg.AuthDisabled)
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           handler,
+		Handler:           obs.HTTP(handler, serviceName),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

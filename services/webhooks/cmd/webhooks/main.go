@@ -152,7 +152,7 @@ func run() error {
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           httpapi.NewHandler(svc, pool, cfg),
+		Handler:           obs.HTTP(httpapi.NewHandler(svc, pool, cfg), serviceName),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

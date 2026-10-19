@@ -74,9 +74,22 @@ breaking change; each one is listed here explicitly.
   Runbook in `docs/update-demo.md`. The smoke signup uses a per-run email
   (`smoke+<timestamp>@example.com`): a fixed one hit 409 `conflict` from the
   second run on, since each email gets one sandbox signup.
+- **Live metrics on the hosted demo (Grafana)**: with `LEDGERCORE_OBS=1` and
+  `LEDGERCORE_OTEL_ENDPOINT=http://otel-lgtm:4318` in `infra/compose/.env`,
+  `scripts/update-demo.sh` starts the `obs` profile (`grafana/otel-lgtm:0.36.0`,
+  1 GB cap, `restart: unless-stopped`) and the Go services export telemetry to it.
+  Grafana is bound to `127.0.0.1:3100` (SSH tunnel only); no OTLP port is published.
+  Off by default. See `docs/update-demo.md`.
 
 ### Added
 
+- **OpenTelemetry traces and HTTP metrics** (`libs/go/obs`). When
+  `OTEL_EXPORTER_OTLP_ENDPOINT` is set, `obs.Setup` installs OTLP/HTTP trace and
+  metric providers (service name per service, standard `OTEL_*` variables, W3C
+  tracecontext+baggage) and returns a shutdown that flushes both; unset, it stays
+  a pure no-op. `obs.HTTP` wraps the root handler of ledger-core, identity,
+  reconciliation and webhooks with spans named `METHOD route` (low cardinality)
+  and the `http.server.*` metrics; `/healthz` and `/readyz` are not traced.
 - **TypeScript and PHP SDKs in sync with the OpenAPI contract**: `holds`
   (create/get/capture/release), accounting `periods` (create/list/transition),
   maker-checker `adjustmentRequests` (create/list/get/approve/reject/cancel/

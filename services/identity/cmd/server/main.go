@@ -233,7 +233,7 @@ func run() error {
 
 	server := &http.Server{
 		Addr:              cfg.httpAddr,
-		Handler:           api.Handler(),
+		Handler:           obs.HTTP(api.Handler(), serviceName),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
