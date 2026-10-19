@@ -66,7 +66,8 @@ call() { # call METHOD PATH [BODY] -> response in $TMP/r.json; fails on non-2xx
 }
 RUN="$(date -u +%Y%m%dT%H%M%SZ)"
 
-call POST /v1/sandbox/signups '{"email":"smoke@example.com","company_name":"update-demo smoke"}'
+# An email gets one sandbox signup forever: tag it with the run so every update gets its own.
+call POST /v1/sandbox/signups "{\"email\":\"smoke+$RUN@example.com\",\"company_name\":\"update-demo smoke\"}"
 KEY="$(jget "$TMP/r.json" api_key)"
 call POST /v1/auth/token "{\"api_key\":\"$KEY\"}"
 AUTH="Authorization: Bearer $(jget "$TMP/r.json" access_token)"
