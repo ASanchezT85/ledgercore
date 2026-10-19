@@ -88,12 +88,15 @@ func (s *SandboxService) Signup(ctx context.Context, email, companyName string) 
 		return SandboxSignup{}, fmt.Errorf("app: generate tenant id: %w", err)
 	}
 	// Derive the slug from the company name plus a short unique suffix so
-	// two companies with the same name never collide.
+	// two companies with the same name never collide. The suffix comes from
+	// the END of the UUIDv7: its first 48 bits are the millisecond timestamp,
+	// so a prefix repeats for hours and same-name signups would collide.
 	base := slugify(companyName)
 	if base == "" {
 		base = "sandbox"
 	}
-	suffix := strings.ToLower(strings.ReplaceAll(tenantID.String(), "-", ""))[:6]
+	hex := strings.ReplaceAll(tenantID.String(), "-", "")
+	suffix := hex[len(hex)-6:]
 	slug := base
 	if len(slug) > domain.MaxSlugLength-7 {
 		slug = strings.Trim(slug[:domain.MaxSlugLength-7], "-")
