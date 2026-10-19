@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/httpx"
 	"github.com/ASanchezT85/ledgercore/libs/go/pgxutil"
 	"github.com/ASanchezT85/ledgercore/services/webhooks/internal/app"
@@ -95,11 +96,16 @@ func (r *Repo) Create(ctx context.Context, sub domain.Subscription) error {
 		return fmt.Errorf("postgres: encrypt secret: %w", err)
 	}
 	return pgxutil.WithTenantTx(ctx, r.pool, sub.TenantID, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			INSERT INTO subscriptions (id, tenant_id, url, secret, event_types, active, created_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-			sub.ID, sub.TenantID, sub.URL, secret, sub.EventTypes, sub.Active, sub.CreatedAt)
-		return err
+			sub.ID, sub.TenantID, sub.URL, secret, sub.EventTypes, sub.Active, sub.CreatedAt); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{
+			TenantID: sub.TenantID, Action: "subscription.create", ResourceType: "webhook_subscription", ResourceID: sub.ID.String(),
+			After: auditedSubscription(sub),
+		})
 	})
 }
 
@@ -184,13 +190,22 @@ func (r *Repo) Update(ctx context.Context, tenantID, id uuid.UUID, url *string, 
 				"SELECT "+subscriptionColumns+" FROM subscriptions WHERE id = $1 AND tenant_id = $2", id, tenantID))
 			return err
 		}
+		before, err := r.scanSubscription(tx.QueryRow(ctx,
+			"SELECT "+subscriptionColumns+" FROM subscriptions WHERE id = $1 AND tenant_id = $2 FOR UPDATE", id, tenantID))
+		if err != nil {
+			return err
+		}
 		args = append(args, id, tenantID)
 		q := fmt.Sprintf(
 			"UPDATE subscriptions SET %s WHERE id = $%d AND tenant_id = $%d RETURNING %s",
 			strings.Join(sets, ", "), len(args)-1, len(args), subscriptionColumns)
-		var err error
-		out, err = r.scanSubscription(tx.QueryRow(ctx, q, args...))
-		return err
+		if out, err = r.scanSubscription(tx.QueryRow(ctx, q, args...)); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{
+			TenantID: tenantID, Action: "subscription.update", ResourceType: "webhook_subscription", ResourceID: id.String(),
+			Before: auditedSubscription(before), After: auditedSubscription(out),
+		})
 	})
 	return out, err
 }
@@ -218,8 +233,18 @@ func (r *Repo) RotateSecret(ctx context.Context, tenantID, id uuid.UUID, secret 
 		if tag.RowsAffected() == 0 {
 			return domain.ErrNotFound
 		}
-		return nil
+		// Neither secret is recorded, only when the old one stops verifying.
+		return audit.Record(ctx, tx, audit.Event{
+			TenantID: tenantID, Action: "subscription.rotate_secret", ResourceType: "webhook_subscription", ResourceID: id.String(),
+			After: map[string]any{"previous_secret_expires_at": prevExpiresAt},
+		})
 	})
+}
+
+// auditedSubscription is the audited state of a subscription: everything a
+// tenant can change through the API, never the signing secret.
+func auditedSubscription(s domain.Subscription) map[string]any {
+	return map[string]any{"url": s.URL, "event_types": s.EventTypes, "active": s.Active}
 }
 
 // PurgeExpiredPreviousSecrets clears previous secrets whose grace window has

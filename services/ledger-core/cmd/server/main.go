@@ -3,8 +3,9 @@
 
 // Command server runs the ledger-core service: the double-entry transactional
 // engine of LedgerCore. See README.md for configuration and endpoints.
-// `server rebuild-balances`, `server verify-chain` and `server anchor-heads`
-// are operator tools run instead of the server (see subcommands).
+// `server rebuild-balances`, `server verify-chain`, `server anchor-heads` and
+// `server audit-log` are operator tools run instead of the server (see
+// subcommands).
 package main
 
 import (
@@ -21,6 +22,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/events"
 	"github.com/ASanchezT85/ledgercore/libs/go/obs"
 	"github.com/ASanchezT85/ledgercore/libs/go/pgxutil"
@@ -82,6 +84,9 @@ var subcommands = map[string]func(context.Context, []string, io.Writer) error{
 	"rebuild-balances": rebuildBalances, // rebuild.go
 	"verify-chain":     verifyChain,     // chain.go
 	"anchor-heads":     anchorHeads,     // chain.go
+	"audit-log": func(ctx context.Context, args []string, w io.Writer) error {
+		return audit.RunCLI(ctx, args, serviceSchema, w) // libs/go/audit
+	},
 }
 
 func main() {

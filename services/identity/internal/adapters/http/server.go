@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/httpx"
 	"github.com/ASanchezT85/ledgercore/services/identity/internal/app"
 	"github.com/ASanchezT85/ledgercore/services/identity/internal/domain"
@@ -118,7 +119,8 @@ func (s *Server) admin(next http.HandlerFunc) http.Handler {
 			httpx.WriteError(w, r, http.StatusUnauthorized, httpx.CodeUnauthorized, "admin token is missing or incorrect (X-Admin-Token or Authorization: Bearer)")
 			return
 		}
-		next.ServeHTTP(w, r)
+		// The admin token is shared, so "admin" is as precise as the actor gets.
+		next.ServeHTTP(w, r.WithContext(audit.WithActor(r.Context(), audit.ActorAdmin)))
 	})
 }
 

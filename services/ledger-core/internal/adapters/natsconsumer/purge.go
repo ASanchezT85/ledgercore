@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/events"
 	"github.com/ASanchezT85/ledgercore/libs/go/pgxutil"
 )
@@ -59,7 +60,17 @@ func StartPurgeConsumer(ctx context.Context, nc *nats.Conn, pool *pgxpool.Pool) 
 func PurgeTenant(ctx context.Context, pool *pgxpool.Pool, tenantID uuid.UUID) (int64, error) {
 	var deleted int64
 	err := pgxutil.WithTenantTx(ctx, pool, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT purge_expired_sandbox_tenant($1)`, tenantID).Scan(&deleted)
+		if err := tx.QueryRow(ctx, `SELECT purge_expired_sandbox_tenant($1)`, tenantID).Scan(&deleted); err != nil {
+			return err
+		}
+		// A redelivery deletes nothing and leaves no second row.
+		if deleted == 0 {
+			return nil
+		}
+		return audit.Record(audit.WithActor(ctx, audit.ActorSystem), tx, audit.Event{
+			TenantID: tenantID, Action: "tenant.purge", ResourceType: "tenant", ResourceID: tenantID.String(),
+			After: map[string]any{"rows_deleted": deleted},
+		})
 	})
 	if err != nil {
 		return 0, fmt.Errorf("purge tenant %s: %w", tenantID, err)

@@ -11,6 +11,8 @@ import (
 	"io"
 
 	"github.com/google/uuid"
+
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 )
 
 // rebuildBalances is the `rebuild-balances` subcommand: an operator tool run
@@ -50,6 +52,7 @@ func rebuildBalances(ctx context.Context, args []string, stdout io.Writer) error
 	}
 	defer closePool()
 
+	ctx = audit.WithActor(ctx, audit.ActorOperator)
 	drift, err := store.RebuildBalances(ctx, tenantID, ledgerID, accountID, *apply)
 	if err != nil {
 		return err

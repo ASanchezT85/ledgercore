@@ -162,6 +162,11 @@ M="postgres://ledgercore_migrator:ledgercore_migrator_dev@127.0.0.1:5432/ledgerc
 RT="postgres://ledgercore_ledger_rt:ledgercore_ledger_rt_dev@127.0.0.1:5432/ledgercore"
 role_separation() {
   docker exec -i "${DEV_ROLE_ENV[@]}" "$RS_CT" psql -v ON_ERROR_STOP=1 -U postgres -d ledgercore -q -f - < infra/postgres/init/01-init.sql || return 1
+  for _ in 1 2; do # twice: the runbook re-runs it on live databases
+    docker exec -i "$RS_CT" psql -v ON_ERROR_STOP=1 -U postgres -d ledgercore -q -f - < infra/postgres/init/02-reader-role.sql || return 1
+  done
+  [ "$(rs -U postgres -d ledgercore -tAc "SELECT NOT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls FROM pg_roles WHERE rolname = 'ledgercore_reader'")" = t ] \
+    || { echo "::error::ledgercore_reader must start NOLOGIN, NOSUPERUSER, NOBYPASSRLS"; return 1; }
   [ "$(rs -U postgres -d ledgercore -tAc "SELECT bool_and(NOT rolsuper AND NOT rolbypassrls) FROM pg_roles WHERE rolname LIKE 'ledgercore_%_rt'")" = t ] \
     || { echo "::error::a runtime role is SUPERUSER or BYPASSRLS"; return 1; }
   rs "$M" -c "SET search_path=ledger; CREATE TABLE t(id int, tenant_id uuid);" || return 1
@@ -173,7 +178,7 @@ role_separation() {
     echo "::error::runtime role read a sibling schema — cross-schema not revoked"; return 1; fi
   if rs "$RT" -c "SET ROLE ledgercore_maint;" 2>/dev/null; then
     echo "::error::runtime role escalated to ledgercore_maint"; return 1; fi
-  echo "ok: DDL revoked, sibling schema unreadable, no escalation to maint"
+  echo "ok: DDL revoked, sibling schema unreadable, no escalation to maint, reader role idempotent and locked"
 }
 { wait_pg "$RS_CT" && role_separation; } 2>&1 | tee -a "$LOG"
 [ "${PIPESTATUS[0]}" -eq 0 ] || fail=1

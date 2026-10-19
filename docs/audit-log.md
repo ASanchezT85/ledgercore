@@ -1,0 +1,76 @@
+# Auditoría de acciones privilegiadas
+
+Cada servicio guarda en su propio esquema una tabla `audit_log` append-only con
+**quién** (actor), **qué** (acción sobre un recurso, con el estado mínimo antes
+y después), **cuándo**, para **qué tenant** y en **qué request**. La escribe
+`libs/go/audit.Record` dentro de la **misma transacción** que la acción: o se
+confirman las dos o ninguna.
+
+## Censo de acciones privilegiadas
+
+"Privilegiada" = cambia credenciales o controles, o actúa fuera del flujo normal
+de asientos (operador, sistema, borrado). Las transacciones y asientos no entran:
+ya son append-only y su historia es el propio libro.
+
+| Servicio | Acción (`action`) | Disparo | Actor | Antes → después |
+|---|---|---|---|---|
+| identity | `tenant.create` | `POST /v1/tenants` (admin API) | `admin` | — → name, slug, status |
+| identity | `api_key.create` | `POST /v1/api-keys` (admin API) | `admin` | — → environment, name, scopes (sin prefijo ni hash) |
+| identity | `api_key.revoke` | `DELETE /v1/api-keys/{id}` (admin API) | `admin` | `revoked_at: null` → fecha; revocar dos veces no deja segunda fila |
+| identity | `tenant.expire` | barrido de sandbox: anuncia el vencimiento | `system` | — → `purging` |
+| identity | `tenant.purge` | barrido de sandbox: borra las API keys | `system` | `purging` → `purged`, keys borradas |
+| ledger-core | `account.update` | `PATCH /v1/accounts/{id}` (freeze, close, sobregiro) | `api_key:<id>` | status, allow_negative; un PATCH que no cambia nada no deja fila |
+| ledger-core | `hold.create` | `POST /v1/holds` | `api_key:<id>` | — → status, cuenta, monto, vencimiento; un replay idempotente no deja fila |
+| ledger-core | `hold.capture` | `POST /v1/holds/{id}/capture` | `api_key:<id>` | `active` → `captured`, monto capturado, transacción |
+| ledger-core | `hold.release` | `POST /v1/holds/{id}/release` | `api_key:<id>` | `active` → `released` |
+| ledger-core | `balances.rebuild` | `ledger-core rebuild-balances … -apply` | `operator` | — → cuenta (si se acotó), filas con deriva; el dry run no deja fila |
+| ledger-core | `tenant.purge` | consumidor de `identity.tenant.expired` | `system` | — → filas borradas; una re-entrega que no borra nada no deja fila |
+| webhooks | `subscription.create` | `POST /v1/webhook-subscriptions` | `api_key:<id>` | — → url, event_types, active (nunca el secreto) |
+| webhooks | `subscription.update` | `PATCH /v1/webhook-subscriptions/{id}` | `api_key:<id>` | url, event_types, active |
+| webhooks | `subscription.rotate_secret` | `POST …/{id}/rotate-secret` | `api_key:<id>` | — → hasta cuándo vale el secreto anterior (ningún secreto) |
+| webhooks | `tenant.purge` | consumidor de `identity.tenant.expired` | `system` | — → filas borradas |
+| reconciliation | `discrepancy.update` | `PATCH /v1/reconciliation/discrepancies/{id}` | `api_key:<id>` | status; de la nota solo si se puso (es texto libre) |
+| reconciliation | `tenant.purge` | consumidor de `identity.tenant.expired` | `system` | — → filas borradas |
+
+Fuera del censo, a propósito:
+
+- `POST /v1/sandbox/signups` (identity): es público y anónimo, con límites de
+  abuso propios; su registro es `identity.sandbox_signups`.
+- La recifra de llaves de firma y de secretos de webhook al arrancar, y la
+  limpieza de secretos anteriores vencidos: son tareas de mantenimiento sin
+  decisión humana ni cambio de contenido.
+- Reintentar una entrega de webhook: no cambia credenciales ni controles.
+
+El actor `api_key:<id>` es el `sub` del JWT, así que se cruza directo con
+`identity.api_keys`. El token de admin es compartido: `admin` es todo lo preciso
+que se puede ser hasta que haya identidades de operador (maker-checker).
+`request_id` es el `X-Request-Id` de la petición (nulo en subcomandos y
+consumidores).
+
+## Inmutable a nivel base
+
+Un trigger rechaza `UPDATE`, `DELETE` y `TRUNCATE` sobre `audit_log` para
+cualquier rol, el dueño, `ledgercore_maint` y un superusuario incluidos: no hay
+escotilla de mantenimiento. La purga de un tenant sandbox deja su rastro de
+auditoría (no tiene PII). La función del trigger fija su `search_path`, como
+todas las guardas desde la migración 0009 de ledger-core. RLS por tenant igual
+que el resto de tablas de negocio (identity además permite el contexto de
+sistema, como `api_keys`).
+
+Las pruebas `TestAuditLogIsAppendOnly` de cada servicio lo comprueban con el
+rol de runtime y con un superusuario.
+
+## Consultar
+
+Subcomando operativo, en el contenedor del servicio, con su propio rol:
+
+```bash
+docker compose exec ledger-core /ledger-core audit-log -tenant <uuid> -from 2026-10-01T00:00:00Z -to 2026-10-20T00:00:00Z
+```
+
+Lo mismo con `identity`, `webhooks` y `reconciliation` (cada uno lee su
+esquema). `-from` por defecto es 30 días atrás y `-to` ahora; el intervalo es
+`[from, to)`. Imprime una fila JSON por línea, de la más vieja a la más nueva.
+No hay endpoint: no agrega superficie de red ni credenciales. Para cruzar
+servicios o hacer reportes, el rol lector (`docs/postgres-reader-role.md`) puede
+leer los cuatro `audit_log`.

@@ -143,6 +143,15 @@ jobs:
       - name: Provision roles and schemas (init SQL)
         run: psql "postgres://postgres:postgres@localhost:5432/ledgercore" -v ON_ERROR_STOP=1 -f infra/postgres/init/01-init.sql
 
+      - name: Reader role script is idempotent and starts locked
+        run: |
+          for _ in 1 2; do
+            psql "postgres://postgres:postgres@localhost:5432/ledgercore" -v ON_ERROR_STOP=1 -f infra/postgres/init/02-reader-role.sql
+          done
+          psql "postgres://postgres:postgres@localhost:5432/ledgercore" -tAc \
+            "SELECT NOT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls FROM pg_roles WHERE rolname = 'ledgercore_reader'" \
+            | grep -qx t
+
       - name: Runtime role is NOSUPERUSER + NOBYPASSRLS
         run: |
           psql "postgres://postgres:postgres@localhost:5432/ledgercore" -tAc \
