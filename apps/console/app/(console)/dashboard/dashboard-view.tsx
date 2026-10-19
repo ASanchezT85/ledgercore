@@ -122,7 +122,7 @@ function LiveDashboardView({ data }: { data: LiveDashboard }) {
         <StatTile
           label="Transactions (24 h)"
           value={formatInt(data.transactionsToday)}
-          hint={`${formatInt(data.transactions.length)} recent loaded`}
+          hint={`${formatInt(data.transactions.length)} recent transactions loaded`}
           icon={ArrowLeftRight}
           tone="sky"
         />
@@ -409,7 +409,8 @@ function DemoDashboardView() {
                   </span>
                 </div>
                 <p className="mt-1.5 text-[11px] text-ink-faint">
-                  {source.openDiscrepancies} open discrepanc(ies) · last
+                  {source.openDiscrepancies} open{" "}
+                  {source.openDiscrepancies === 1 ? "discrepancy" : "discrepancies"} · last
                   run {formatDateTime(source.lastRunAt)}
                 </p>
               </li>
