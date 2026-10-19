@@ -64,7 +64,7 @@ func (fakeTxStore) GetRun(context.Context, uuid.UUID) (domain.Run, error) {
 	return domain.Run{}, domain.ErrNotFound
 }
 func (fakeTxStore) InsertDiscrepancy(context.Context, domain.Discrepancy) error { return nil }
-func (fakeTxStore) ListDiscrepancies(context.Context, domain.DiscrepancyStatus, int, httpx.Cursor) ([]domain.Discrepancy, error) {
+func (fakeTxStore) ListDiscrepancies(context.Context, domain.DiscrepancyFilter, int, httpx.Cursor) ([]domain.Discrepancy, error) {
 	return nil, nil
 }
 func (fakeTxStore) GetDiscrepancy(context.Context, uuid.UUID) (domain.Discrepancy, error) {

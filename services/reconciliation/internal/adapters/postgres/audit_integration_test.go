@@ -68,6 +68,7 @@ func seedDiscrepancy(t *testing.T, store *Store, tenantID uuid.UUID) domain.Disc
 	run := domain.Run{ID: uuid.New(), TenantID: tenantID, SourceID: src.ID, Status: domain.RunCompleted, StartedAt: now, FinishedAt: &now}
 	d := domain.Discrepancy{ID: uuid.New(), TenantID: tenantID, RunID: run.ID, Kind: domain.KindAmountMismatch,
 		Details: map[string]any{}, Status: domain.DiscrepancyOpen, CreatedAt: now}
+	d.SetSeverity(domain.DefaultSeverity(d.Kind))
 	if err := store.Within(ctx, tenantID, func(tx app.TxStore) error {
 		if err := tx.InsertSource(ctx, src); err != nil {
 			return err
@@ -82,6 +83,11 @@ func seedDiscrepancy(t *testing.T, store *Store, tenantID uuid.UUID) domain.Disc
 	return d
 }
 
+func resolve(note string) app.DiscrepancyPatch {
+	st := domain.DiscrepancyResolved
+	return app.DiscrepancyPatch{Status: &st, ResolutionNote: note}
+}
+
 func TestDiscrepancyTriageAndPurgeAreAudited(t *testing.T) {
 	pool := auditPool(t)
 	store := NewStore(pool)
@@ -92,7 +98,7 @@ func TestDiscrepancyTriageAndPurgeAreAudited(t *testing.T) {
 	subject := "api_key:" + uuid.NewString()
 	ctx := ident.ContextWithClaims(context.Background(), ident.Claims{Subject: subject, TenantID: tenantID})
 	const note = "checked with Jane Doe at the bank"
-	if _, err := svc.UpdateDiscrepancy(ctx, tenantID, d.ID, domain.DiscrepancyResolved, note); err != nil {
+	if _, err := svc.UpdateDiscrepancy(ctx, tenantID, d.ID, resolve(note)); err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
 	if _, err := purge.Tenant(context.Background(), pool, tenantID); err != nil {
@@ -121,7 +127,7 @@ func TestAuditLogIsAppendOnly(t *testing.T) {
 	svc := app.NewService(store, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	tenantID := uuid.New()
 	d := seedDiscrepancy(t, store, tenantID)
-	if _, err := svc.UpdateDiscrepancy(context.Background(), tenantID, d.ID, domain.DiscrepancyResolved, ""); err != nil {
+	if _, err := svc.UpdateDiscrepancy(context.Background(), tenantID, d.ID, resolve("")); err != nil {
 		t.Fatalf("seed audit row: %v", err)
 	}
 	tamper := []string{

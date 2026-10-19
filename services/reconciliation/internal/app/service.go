@@ -50,7 +50,8 @@ type TxStore interface {
 	GetRun(ctx context.Context, id uuid.UUID) (domain.Run, error)
 
 	InsertDiscrepancy(ctx context.Context, d domain.Discrepancy) error
-	ListDiscrepancies(ctx context.Context, status domain.DiscrepancyStatus, limit int, cursor httpx.Cursor) ([]domain.Discrepancy, error)
+	ListDiscrepancies(ctx context.Context, f domain.DiscrepancyFilter, limit int, cursor httpx.Cursor) ([]domain.Discrepancy, error)
+	// GetDiscrepancy locks the row (FOR UPDATE) until the transaction ends.
 	GetDiscrepancy(ctx context.Context, id uuid.UUID) (domain.Discrepancy, error)
 	UpdateDiscrepancy(ctx context.Context, d domain.Discrepancy) error
 
@@ -278,26 +279,50 @@ func (s *Service) Report(ctx context.Context, tenantID uuid.UUID) ([]domain.Sour
 }
 
 // ListDiscrepancies lists a keyset page of discrepancies, newest first,
-// optionally filtered by status.
-func (s *Service) ListDiscrepancies(ctx context.Context, tenantID uuid.UUID, status string, limit int, cursor httpx.Cursor) ([]domain.Discrepancy, error) {
-	filter := domain.DiscrepancyStatus(status)
-	if status != "" && !domain.ValidDiscrepancyStatus(filter) {
+// narrowed by the filter.
+func (s *Service) ListDiscrepancies(ctx context.Context, tenantID uuid.UUID, f domain.DiscrepancyFilter, limit int, cursor httpx.Cursor) ([]domain.Discrepancy, error) {
+	if f.Status != "" && !domain.ValidDiscrepancyStatus(f.Status) {
 		return nil, invalid("status must be one of open, investigating, resolved")
+	}
+	if f.Severity != "" && !domain.ValidSeverity(f.Severity) {
+		return nil, invalid("severity must be one of low, medium, high, critical")
+	}
+	if f.Owner != "" && !domain.ValidOwner(f.Owner) {
+		return nil, invalid("owner must match ^[A-Za-z0-9._:-]{1,128}$")
 	}
 	var out []domain.Discrepancy
 	err := s.store.Within(ctx, tenantID, func(tx TxStore) error {
 		var err error
-		out, err = tx.ListDiscrepancies(ctx, filter, limit, cursor)
+		out, err = tx.ListDiscrepancies(ctx, f, limit, cursor)
 		return err
 	})
 	return out, err
 }
 
-// UpdateDiscrepancy changes the triage status and optionally attaches a
-// resolution note (kept inside the details JSONB).
-func (s *Service) UpdateDiscrepancy(ctx context.Context, tenantID, id uuid.UUID, status domain.DiscrepancyStatus, resolutionNote string) (domain.Discrepancy, error) {
-	if !domain.ValidDiscrepancyStatus(status) {
+// DiscrepancyPatch is a partial triage update; nil fields stay unchanged.
+// An Owner of "" unassigns the exception.
+type DiscrepancyPatch struct {
+	Status         *domain.DiscrepancyStatus
+	Severity       *domain.Severity
+	Owner          *string
+	ResolutionNote string
+}
+
+// UpdateDiscrepancy triages an exception: status (resolving stamps
+// resolved_at, reopening clears it), severity (moves the SLA deadline), owner
+// and an optional resolution note (kept inside the details JSONB).
+func (s *Service) UpdateDiscrepancy(ctx context.Context, tenantID, id uuid.UUID, p DiscrepancyPatch) (domain.Discrepancy, error) {
+	if p.Status == nil && p.Severity == nil && p.Owner == nil && p.ResolutionNote == "" {
+		return domain.Discrepancy{}, invalid("nothing to update: set status, severity, owner or resolution_note")
+	}
+	if p.Status != nil && !domain.ValidDiscrepancyStatus(*p.Status) {
 		return domain.Discrepancy{}, invalid("status must be one of open, investigating, resolved")
+	}
+	if p.Severity != nil && !domain.ValidSeverity(*p.Severity) {
+		return domain.Discrepancy{}, invalid("severity must be one of low, medium, high, critical")
+	}
+	if p.Owner != nil && *p.Owner != "" && !domain.ValidOwner(*p.Owner) {
+		return domain.Discrepancy{}, invalid("owner must be a handle matching ^[A-Za-z0-9._:-]{1,128}$ (no emails or names)")
 	}
 	var out domain.Discrepancy
 	err := s.store.Within(ctx, tenantID, func(tx TxStore) error {
@@ -305,23 +330,32 @@ func (s *Service) UpdateDiscrepancy(ctx context.Context, tenantID, id uuid.UUID,
 		if err != nil {
 			return err
 		}
-		prev := d.Status
-		d.Status = status
-		if resolutionNote != "" {
+		before := triageState(d)
+		if p.Status != nil {
+			d.SetStatus(*p.Status, time.Now().UTC())
+		}
+		if p.Severity != nil {
+			d.SetSeverity(*p.Severity)
+		}
+		if p.Owner != nil {
+			d.Owner = *p.Owner
+		}
+		if p.ResolutionNote != "" {
 			if d.Details == nil {
 				d.Details = map[string]any{}
 			}
-			d.Details["resolution_note"] = resolutionNote
+			d.Details["resolution_note"] = p.ResolutionNote
 		}
 		if err := tx.UpdateDiscrepancy(ctx, d); err != nil {
 			return err
 		}
 		// The note is free text (it may name people), so only its presence
-		// is audited.
+		// is audited. The owner is a handle (ValidOwner), never PII.
+		after := triageState(d)
+		after["resolution_note_set"] = p.ResolutionNote != ""
 		if err := tx.RecordAudit(ctx, audit.Event{
 			TenantID: tenantID, Action: "discrepancy.update", ResourceType: "discrepancy", ResourceID: id.String(),
-			Before: map[string]any{"status": prev},
-			After:  map[string]any{"status": status, "resolution_note_set": resolutionNote != ""},
+			Before: before, After: after,
 		}); err != nil {
 			return err
 		}
@@ -332,6 +366,10 @@ func (s *Service) UpdateDiscrepancy(ctx context.Context, tenantID, id uuid.UUID,
 		return domain.Discrepancy{}, err
 	}
 	return out, nil
+}
+
+func triageState(d domain.Discrepancy) map[string]any {
+	return map[string]any{"status": d.Status, "severity": d.Severity, "owner": d.Owner, "due_at": d.DueAt}
 }
 
 // ---- helpers ----------------------------------------------------------------
@@ -360,7 +398,7 @@ func discrepancyFromFinding(run domain.Run, f domain.Finding) domain.Discrepancy
 		details["entry_amount"] = strconv.FormatInt(f.Entry.Amount, 10)
 		details["entry_asset"] = f.Entry.Asset
 	}
-	return domain.Discrepancy{
+	d := domain.Discrepancy{
 		ID:        newID(),
 		TenantID:  run.TenantID,
 		RunID:     run.ID,
@@ -369,6 +407,8 @@ func discrepancyFromFinding(run domain.Run, f domain.Finding) domain.Discrepancy
 		Status:    domain.DiscrepancyOpen,
 		CreatedAt: time.Now().UTC(),
 	}
+	d.SetSeverity(domain.DefaultSeverity(f.Kind))
+	return d
 }
 
 // discrepancyDetectedPayload matches
@@ -383,6 +423,8 @@ type discrepancyDetectedPayload struct {
 	Asset         string     `json:"asset"`
 	Amount        string     `json:"amount"`
 	Detail        string     `json:"detail,omitempty"`
+	Severity      string     `json:"severity"`
+	DueAt         time.Time  `json:"due_at"`
 	DetectedAt    time.Time  `json:"detected_at"`
 }
 
@@ -415,6 +457,8 @@ func discrepancyEnvelope(run domain.Run, disc domain.Discrepancy, f domain.Findi
 		Asset:         f.External.Asset,
 		Amount:        strconv.FormatInt(f.External.Amount, 10),
 		Detail:        f.Detail,
+		Severity:      string(disc.Severity),
+		DueAt:         disc.DueAt,
 		DetectedAt:    disc.CreatedAt,
 	}
 	if f.Entry != nil {

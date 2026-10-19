@@ -7,6 +7,23 @@ breaking change; each one is listed here explicitly.
 
 ## [Unreleased]
 
+### Added
+
+- **Reconciliation exceptions: owner, severity, SLA and age** (reconciliation).
+  A discrepancy now carries `severity` (`low|medium|high|critical`, default by
+  kind: `amount_mismatch`/`duplicate` high, the rest medium), `owner` (a handle
+  matching `^[A-Za-z0-9._:-]{1,128}$`, never an email or name), `due_at` (created
+  + SLA: critical 4h, high 24h, medium 72h, low 7d), `resolved_at` and, computed
+  at read time, `age_seconds` and `sla_breached`. `GET /v1/reconciliation/discrepancies`
+  filters by `severity`, `owner` and `overdue=true`; the report adds
+  `overdue_discrepancies` per source and in the totals; `recon.discrepancy.detected`
+  events add optional `severity` and `due_at`. Migration recon `0004` backfills
+  existing rows (severity by kind, `due_at` from the SLA table, `resolved_at`
+  from the last audited resolve or `created_at`) and adds DB checks. API change:
+  `PATCH …/discrepancies/{id}` is now a partial update and no longer requires
+  `status` (at least one of `status`, `severity`, `owner`, `resolution_note`);
+  backward compatible with existing callers.
+
 ### Security
 
 - **`golang.org/x/net` v0.59.0 → v0.60.0** in every Go module. govulncheck
