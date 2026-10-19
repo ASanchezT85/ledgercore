@@ -134,6 +134,13 @@ breaking change; each one is listed here explicitly.
 
 ### Fixed
 
+- **The footer credit linked to `__AUTHOR_URL__`.** The "Designed and built by"
+  link in the console, landing and `/docs` footers shipped the unfilled
+  placeholder; it now points to https://alexander.sanchezavila.com.
+- **The console rendered in Spanish while the landing was English.** The
+  console pages (dashboard, ledgers, transactions, reconciliation, developers),
+  their shared components, the demo dataset labels and the date formatter
+  (`Jul 24, 2026`) are now English, and the root `<html lang>` is `en`.
 - **The sandbox gateway routed the core ledger API to the console.** In
   `traefik-dynamic.sandbox.yml` the `ledger-core` router (`/v1`) and the console
   catch-all both had priority 1, so `/v1/ledgers`, `/v1/accounts` and
