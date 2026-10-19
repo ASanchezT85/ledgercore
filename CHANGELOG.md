@@ -77,11 +77,13 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **"Why LedgerCore" README section**: an honest comparison table against
+  Formance Ledger, TigerBeetle and Modern Treasury Ledgers, including what
+  LedgerCore does not do.
 - **Golden scenarios in token mode** (`examples/golden-scenarios.sh`). With
   `API_KEY` (or `SIGNUP=1` for a throwaway sandbox tenant) the script exchanges
   the key for a token and runs against a real deployment; the concurrency
   scenario is skipped there (it would trip the gateway rate limit).
-
 - **Benchmark** (`services/ledger-core/cmd/bench`, results in
   `docs/benchmark.md`). Stdlib Go load generator over the public API: posts
   balanced transactions with N concurrent workers and reports tx/s and
