@@ -71,7 +71,9 @@ breaking change; each one is listed here explicitly.
 - **One-line update of the hosted demo**: `scripts/update-demo.sh` pulls `main`,
   rebuilds and restarts the sandbox stack and the gateway, checks `/readyz` of the
   four services and posts one balanced transaction in a throwaway sandbox tenant.
-  Runbook in `docs/update-demo.md`.
+  Runbook in `docs/update-demo.md`. The smoke signup uses a per-run email
+  (`smoke+<timestamp>@example.com`): a fixed one hit 409 `conflict` from the
+  second run on, since each email gets one sandbox signup.
 
 ### Added
 
