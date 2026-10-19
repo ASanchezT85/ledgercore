@@ -7,6 +7,8 @@ breaking change; each one is listed here explicitly.
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-10-19
+
 ### Security
 
 - **Maker-checker for adjustments** (ledger-core). Every adjustment (a

@@ -14,6 +14,8 @@ The accounting invariants are enforced by PostgreSQL, not by application code.
 [![OpenAPI 3.1](https://img.shields.io/badge/OpenAPI-3.1-10b981)](contracts/openapi)
 [![license](https://img.shields.io/badge/license-FSL--1.1--ALv2-1e6b3a)](LICENSE)
 [![status](https://img.shields.io/badge/status-early--stage%20%C2%B7%20pre--1.0-8a5a00)](#limitations)
+[![version](https://img.shields.io/badge/version-0.2.0-0f172a)](CHANGELOG.md)
+[![live demo](https://img.shields.io/badge/demo-ledgercore.sanchezavila.com-10b981)](https://ledgercore.sanchezavila.com)
 
 > **Status: early-stage, pre-1.0, reference implementation.**
 > LedgerCore is not a regulated financial product and has not been through
