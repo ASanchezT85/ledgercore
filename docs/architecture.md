@@ -144,8 +144,9 @@ in the balance rather than invisible.
 `account_balances` is a materialised projection updated in the **same database
 transaction** as the postings that move it. There is no eventual-consistency
 window and no reconciliation job to catch up. A verifier
-(`ledger.verify_account_balances`) recomputes it from the postings on demand and
-reports drift; `TestVerifyBalancesDetectsDrift` proves it detects it.
+(`ledger.verify_account_balances`) recomputes it from the postings and active
+holds on demand and reports drift; `ledger.rebuild_account_balances` (operator
+command `ledger-core rebuild-balances`) fixes it under the posting locks.
 
 ## Holds
 

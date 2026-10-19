@@ -1746,11 +1746,20 @@ func (s *Store) Statement(ctx context.Context, tenantID, accountID uuid.UUID, fr
 	return out, err
 }
 
-// VerifyBalances recomputes posted/pending balances from the postings of a
-// ledger and returns the (account, asset) rows where the derived
-// account_balances table disagrees (LC integrity verifier). An empty result
-// means the derived table is consistent with its source of truth.
+// VerifyBalances recomputes posted/pending/held balances from the postings and
+// active holds of a ledger and returns the (account, asset) rows where the
+// derived account_balances table disagrees (LC integrity verifier). An empty
+// result means the derived table is consistent with its source of truth.
 func (s *Store) VerifyBalances(ctx context.Context, tenantID, ledgerID uuid.UUID) ([]domain.BalanceDiscrepancy, error) {
+	return s.RebuildBalances(ctx, tenantID, ledgerID, nil, false)
+}
+
+// RebuildBalances reports the drift of a ledger's account_balances (or of one
+// account's, when accountID is set) and, with apply, rewrites the drifted rows
+// from postings and active holds in the same transaction, under the posting
+// path's locks (see migration 0013). It returns the drift found before the fix;
+// a second run on a consistent ledger returns nothing and changes nothing.
+func (s *Store) RebuildBalances(ctx context.Context, tenantID, ledgerID uuid.UUID, accountID *uuid.UUID, apply bool) ([]domain.BalanceDiscrepancy, error) {
 	var out []domain.BalanceDiscrepancy
 	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
 		var one int
@@ -1761,7 +1770,16 @@ func (s *Store) VerifyBalances(ctx context.Context, tenantID, ledgerID uuid.UUID
 		if err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT * FROM verify_account_balances($1)`, ledgerID)
+		if accountID != nil {
+			err := tx.QueryRow(ctx, `SELECT 1 FROM accounts WHERE id = $1 AND ledger_id = $2`, *accountID, ledgerID).Scan(&one)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("account %s in ledger %s: %w", *accountID, ledgerID, app.ErrNotFound)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		rows, err := tx.Query(ctx, `SELECT * FROM rebuild_account_balances($1, $2, $3)`, ledgerID, accountID, apply)
 		if err != nil {
 			return err
 		}
@@ -1772,7 +1790,8 @@ func (s *Store) VerifyBalances(ctx context.Context, tenantID, ledgerID uuid.UUID
 				&d.ComputedPostedDebits, &d.StoredPostedDebits,
 				&d.ComputedPostedCredits, &d.StoredPostedCredits,
 				&d.ComputedPendingDebits, &d.StoredPendingDebits,
-				&d.ComputedPendingCredits, &d.StoredPendingCredits); err != nil {
+				&d.ComputedPendingCredits, &d.StoredPendingCredits,
+				&d.ComputedHeld, &d.StoredHeld); err != nil {
 				return err
 			}
 			out = append(out, d)

@@ -375,7 +375,8 @@ type TrialBalance struct {
 }
 
 // BalanceDiscrepancy is one (account, asset) where the derived
-// account_balances row disagrees with the totals recomputed from postings.
+// account_balances row disagrees with the totals recomputed from postings
+// and active holds.
 // An empty slice of these means account_balances is consistent with its
 // source of truth.
 type BalanceDiscrepancy struct {
@@ -389,6 +390,8 @@ type BalanceDiscrepancy struct {
 	StoredPendingDebits    int64
 	ComputedPendingCredits int64
 	StoredPendingCredits   int64
+	ComputedHeld           int64
+	StoredHeld             int64
 }
 
 // ---- Asset registry ----------------------------------------------------------
