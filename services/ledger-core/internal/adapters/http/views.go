@@ -223,6 +223,7 @@ type transactionView struct {
 	ReversedBy     *uuid.UUID        `json:"reversed_by"`
 	Reverses       *uuid.UUID        `json:"reverses"`
 	AdjustsPeriod  *uuid.UUID        `json:"adjusts_period_id"`
+	PostingGroup   *uuid.UUID        `json:"posting_group_id"`
 	EffectiveAt    time.Time         `json:"effective_at"`
 	CreatedAt      time.Time         `json:"created_at"`
 	PostedAt       *time.Time        `json:"posted_at"`
@@ -250,6 +251,7 @@ func newTransactionView(t domain.Transaction) transactionView {
 		ReversedBy:     t.ReversedByID,
 		Reverses:       t.ReversesID,
 		AdjustsPeriod:  t.AdjustsPeriodID,
+		PostingGroup:   t.PostingGroupID,
 		EffectiveAt:    t.EffectiveAt,
 		CreatedAt:      t.CreatedAt,
 		PostedAt:       t.PostedAt,
@@ -581,6 +583,47 @@ func newAdjustmentRequestView(r domain.AdjustmentRequest) adjustmentRequestView 
 	}
 	for i, a := range r.Approvals {
 		v.Approvals[i] = approvalView{Approver: a.Approver, RequestHash: hex.EncodeToString(a.RequestHash), ApprovedAt: a.ApprovedAt}
+	}
+	return v
+}
+
+type fxQuoteView struct {
+	ID         uuid.UUID `json:"id"`
+	BaseAsset  string    `json:"base_asset"`
+	QuoteAsset string    `json:"quote_asset"`
+	Rate       string    `json:"rate"`
+	Source     string    `json:"source"`
+	QuotedAt   time.Time `json:"quoted_at"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+func newFXQuoteView(q domain.FXQuote) fxQuoteView {
+	return fxQuoteView{
+		ID: q.ID, BaseAsset: q.BaseAsset, QuoteAsset: q.QuoteAsset, Rate: q.Rate, Source: q.Source,
+		QuotedAt: q.QuotedAt, ExpiresAt: q.ExpiresAt, CreatedAt: q.CreatedAt,
+	}
+}
+
+type postingGroupView struct {
+	ID             uuid.UUID         `json:"id"`
+	LedgerID       uuid.UUID         `json:"ledger_id"`
+	IdempotencyKey string            `json:"idempotency_key"`
+	Reference      string            `json:"reference,omitempty"`
+	Description    string            `json:"description,omitempty"`
+	FX             *domain.GroupFX   `json:"fx"`
+	Transactions   []transactionView `json:"transactions"`
+	CreatedAt      time.Time         `json:"created_at"`
+}
+
+func newPostingGroupView(g domain.PostingGroup) postingGroupView {
+	v := postingGroupView{
+		ID: g.ID, LedgerID: g.LedgerID, IdempotencyKey: g.IdempotencyKey, Reference: g.Reference,
+		Description: g.Description, FX: g.FX, CreatedAt: g.CreatedAt,
+		Transactions: make([]transactionView, len(g.Transactions)),
+	}
+	for i, t := range g.Transactions {
+		v.Transactions[i] = newTransactionView(t)
 	}
 	return v
 }

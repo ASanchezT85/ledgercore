@@ -9,6 +9,23 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Posting groups and immutable FX quotes** (ledger-core,
+  [ADR-013](docs/adr/ADR-013-posting-groups-and-fx-quotes.md)).
+  `POST`/`GET /v1/fx-quotes` store an immutable rate (`base_asset`,
+  `quote_asset`, decimal-string `rate` with up to 18 fractional digits,
+  `source`, `quoted_at`, `expires_at`). `POST`/`GET /v1/posting-groups` write
+  2–100 posted single-asset transactions in one database transaction, each
+  through the normal posting path, with one `idempotency_key` (members get
+  `<key>/1`, `<key>/2`, …). With `fx: {quote_id, account_id}` the conversion
+  account must take one asset in and pay the other out, and the quote-asset
+  amount must be the base amount × rate rounded down or up to a whole minor
+  unit: new errors `fx_rate_mismatch` and `fx_quote_expired` (422). A member
+  mixing assets is `validation_failed`. Transactions expose `posting_group_id`.
+  Migration `0020`: `fx_quotes`, `posting_groups` (both immutable by trigger,
+  RLS by tenant), `transactions.posting_group_id` (immutable, covered by the
+  hash chain as canonical form v3) and a trigger that refuses a second asset in
+  a group member. Golden scenario K.
+
 - **Reconciliation exceptions: owner, severity, SLA and age** (reconciliation).
   A discrepancy now carries `severity` (`low|medium|high|critical`, default by
   kind: `amount_mismatch`/`duplicate` high, the rest medium), `owner` (a handle

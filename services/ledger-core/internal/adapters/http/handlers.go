@@ -110,6 +110,10 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeAccountNotPostable, err.Error())
 	case errors.Is(err, domain.ErrParentHasActivity):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeParentHasActivity, err.Error())
+	case errors.Is(err, domain.ErrQuoteExpired):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeFXQuoteExpired, err.Error())
+	case errors.Is(err, domain.ErrRateMismatch):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeFXRateMismatch, err.Error())
 	case errors.Is(err, domain.ErrPeriodClosed):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodePeriodClosed, err.Error())
 	// Metadata errors never carry a metadata value (see domain/metadata.go).
@@ -129,6 +133,8 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		errors.Is(err, money.ErrInvalidAsset),
 		errors.Is(err, domain.ErrPeriodNotContiguous),
 		errors.Is(err, domain.ErrInvalidAdjustment),
+		errors.Is(err, domain.ErrInvalidRate), errors.Is(err, domain.ErrInvalidQuote),
+		errors.Is(err, domain.ErrInvalidGroup), errors.Is(err, domain.ErrMixedAssetEntry),
 		errors.Is(err, app.ErrValidation):
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, trimSentinel(err.Error()))
 	default:
@@ -1166,4 +1172,142 @@ func (h *handler) executeAdjustmentRequest(w http.ResponseWriter, r *http.Reques
 		status = http.StatusOK
 	}
 	httpx.WriteJSON(w, status, newTransactionView(t))
+}
+
+// ---- fx quotes and posting groups (ADR-013) ----------------------------------------
+
+type createFXQuoteRequest struct {
+	BaseAsset  string     `json:"base_asset"`
+	QuoteAsset string     `json:"quote_asset"`
+	Rate       string     `json:"rate"`
+	Source     string     `json:"source"`
+	QuotedAt   *time.Time `json:"quoted_at"`
+	ExpiresAt  time.Time  `json:"expires_at"`
+}
+
+func (h *handler) createFXQuote(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	var req createFXQuoteRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	q, err := h.svc.CreateFXQuote(r.Context(), tenantID, app.CreateFXQuoteInput{
+		BaseAsset: req.BaseAsset, QuoteAsset: req.QuoteAsset, Rate: req.Rate, Source: req.Source,
+		QuotedAt: req.QuotedAt, ExpiresAt: req.ExpiresAt,
+	})
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, newFXQuoteView(q))
+}
+
+func (h *handler) getFXQuote(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	q, err := h.svc.GetFXQuote(r.Context(), tenantID, id)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newFXQuoteView(q))
+}
+
+type groupTransactionRequest struct {
+	Reference   string           `json:"reference"`
+	Description string           `json:"description"`
+	Metadata    metadataBody     `json:"metadata"`
+	Postings    []postingRequest `json:"postings"`
+}
+
+type createPostingGroupRequest struct {
+	LedgerID       uuid.UUID                 `json:"ledger_id"`
+	IdempotencyKey string                    `json:"idempotency_key"`
+	Reference      string                    `json:"reference"`
+	Description    string                    `json:"description"`
+	EffectiveAt    *time.Time                `json:"effective_at"`
+	FX             *domain.GroupFX           `json:"fx"`
+	Transactions   []groupTransactionRequest `json:"transactions"`
+}
+
+func (h *handler) createPostingGroup(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	var req createPostingGroupRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	if req.IdempotencyKey == "" {
+		req.IdempotencyKey = r.Header.Get("Idempotency-Key")
+	}
+	in := app.CreatePostingGroupInput{
+		LedgerID: req.LedgerID, IdempotencyKey: req.IdempotencyKey, Reference: req.Reference,
+		Description: req.Description, EffectiveAt: req.EffectiveAt, FX: req.FX,
+		Transactions: make([]app.GroupTransactionInput, len(req.Transactions)),
+	}
+	for i, m := range req.Transactions {
+		md, err := m.Metadata.toMap()
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		in.Transactions[i] = app.GroupTransactionInput{
+			Reference: m.Reference, Description: m.Description, Metadata: md,
+			Postings: make([]app.PostingInput, len(m.Postings)),
+		}
+		for j, p := range m.Postings {
+			amount, err := p.Amount.toAmount()
+			if err != nil {
+				httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed,
+					"transactions["+strconv.Itoa(i)+"].postings["+strconv.Itoa(j)+"].amount.amount must be a string-encoded integer")
+				return
+			}
+			in.Transactions[i].Postings[j] = app.PostingInput{
+				AccountID: p.AccountID,
+				Direction: domain.Direction(strings.ToUpper(p.Direction)),
+				Amount:    amount,
+			}
+		}
+	}
+	g, replayed, err := h.svc.CreatePostingGroup(r.Context(), tenantID, in)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	status := http.StatusCreated
+	if replayed {
+		w.Header().Set(idempotencyReplayHeader, "true")
+		status = http.StatusOK
+	}
+	httpx.WriteJSON(w, status, newPostingGroupView(g))
+}
+
+func (h *handler) getPostingGroup(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	g, err := h.svc.GetPostingGroup(r.Context(), tenantID, id)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newPostingGroupView(g))
 }

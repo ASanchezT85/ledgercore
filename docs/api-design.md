@@ -17,7 +17,7 @@ of the account — so it is a plain partial update.
 
 | Service | Base | Operations |
 |---|---|---|
-| ledger-core | `/v1/ledgers`, `/v1/accounts`, `/v1/transactions`, `/v1/holds`, `/v1/trial-balance`, `/v1/statements`, `/v1/provider-positions` | 34 |
+| ledger-core | `/v1/ledgers`, `/v1/accounts`, `/v1/transactions`, `/v1/holds`, `/v1/fx-quotes`, `/v1/posting-groups`, `/v1/trial-balance`, `/v1/statements`, `/v1/provider-positions` | 38 |
 | reconciliation | `/v1/reconciliation/...` | 8 |
 | identity | `/v1/auth`, `/v1/tenants`, `/v1/api-keys`, `/.well-known/jwks.json` | 7 |
 | webhooks | `/v1/webhook-subscriptions`, `/v1/webhook-deliveries` | 7 |
@@ -85,6 +85,8 @@ the verification transcript:
 | `account_not_postable` | 422 | Transaction or hold touches a parent account (other accounts live under its `:`-separated name) |
 | `parent_account_has_activity` | 422 | New account would sit under an account that already has postings or active holds |
 | `period_closed` | 422 | Transaction dated in a closed accounting period (`hard_closed`, or `soft_closed` without `adjusts_period_id` naming it) |
+| `fx_quote_expired` | 422 | Posting group cites an FX quote past its `expires_at` |
+| `fx_rate_mismatch` | 422 | Posting group's conversion legs do not match the FX quote's rate (more than one minor unit apart) |
 | `approval_required` | 422 | Adjustment (`adjusts_period_id`) sent to `POST /v1/transactions` instead of an approved adjustment request |
 | `self_approval` | 403 | The maker of an adjustment request tried to approve it |
 | `request_hash_mismatch` | 409 | An approval names a `request_hash` other than the request's |

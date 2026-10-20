@@ -75,6 +75,8 @@ header `X-Tenant-Id` si `LEDGERCORE_AUTH_DISABLED=true`):
 | `POST /v1/adjustment-requests/{id}/approve` · `/reject` · `/cancel` · `/execute` | Dos aprobadores distintos del autor, una sola ejecución (todo auditado) |
 | `POST /v1/holds` · `GET /v1/holds/{id}` | Reservar fondos (verifica available) |
 | `POST /v1/holds/{id}/capture` · `POST /v1/holds/{id}/release` | Ciclo de vida del hold |
+| `POST /v1/fx-quotes` · `GET /v1/fx-quotes/{id}` | Cotizaciones FX inmutables: 1 unidad del activo base = `rate` unidades del activo cotizado ([ADR-013](../../docs/adr/ADR-013-posting-groups-and-fx-quotes.md)) |
+| `POST /v1/posting-groups` · `GET /v1/posting-groups/{id}` | Grupo de ≥ 2 transacciones de un solo activo escritas atómicamente, opcionalmente con la cotización y la cuenta de conversión (`fx`) — idempotente por grupo |
 | `GET /v1/trial-balance?ledger_id=...` | Balanza de comprobación con totales por activo |
 | `GET /v1/statements` · `GET /v1/provider-positions` | **501** — hitos futuros |
 

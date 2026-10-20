@@ -61,6 +61,41 @@ account of another ledger, with the account's ledger instead of the
 transaction's, and without `ledger_id`: all refused; the same-ledger insert
 commits.
 
+## I-1b · A posting group member holds one asset; an FX group converts at its quote
+
+A posting group ([ADR-013](adr/ADR-013-posting-groups-and-fx-quotes.md)) is
+2–100 posted transactions written in one database transaction: all commit or
+none does, and each one is held to I-1, I-1a, I-10a–I-10d and the hash chain
+like any other entry. Each member holds exactly one asset. A group that cites
+an FX quote moves its conversion account by `b` in the base asset and `q` in
+the quote asset with opposite signs, and `|q|` is `|b| × rate ×
+10^(exp(quote) − exp(base))` rounded down or up to a whole minor unit, before
+the quote's `expires_at`. Quotes, groups and membership never change.
+
+**Enforced by:** DB + App. `domain.ValidateGroupMembers` and
+`domain.CheckConversion` answer first (400 `validation_failed`, 422
+`fx_rate_mismatch` / `fx_quote_expired`), inside the group's database
+transaction. Migration `0020`: the `postings_group_single_asset` trigger
+refuses a second asset in any member whoever writes it;
+`immutable_row_guard` refuses `UPDATE`/`DELETE` on `fx_quotes` and
+`posting_groups` (only the sanctioned purge passes); `transactions_guard`
+keeps `posting_group_id` immutable; a composite foreign key keeps a member in
+its group's ledger. The rate check itself is App only: asset exponents live in
+the Go registry.
+
+**Tests:** `TestCheckConversion` (exact, rounded down/up, one unit off,
+reverse direction, exponent 0 and 8, wrong asset, same-side legs, expired),
+`TestValidateGroupMembers`, `TestParseRate`, `TestFXQuoteValidate`,
+`TestPostingGroupConvertsAtTheQuote` (members, derived keys, replay, conflict,
+canonical v3, chain verifies), `TestPostingGroupRejectsWithoutWriting` (rate,
+expiry, taken member key, mixed member, a later member overdrawing rolls the
+earlier one back), `TestPostingGroupDatabaseGuards` (quote/group/membership
+edits refused, mixed member via SQL refused), `TestOppositeGroupsDoNotDeadlock`
+(groups locking the same rows with members in opposite order all commit: the
+group takes every member's locks up front, in the posting path's order) and
+scenario K of
+[`examples/golden-scenarios.sh`](../examples/golden-scenarios.sh).
+
 ## I-2 · Posted history is append-only
 
 A row in `postings` can never be updated or deleted. A `transactions` row moves
@@ -285,7 +320,7 @@ invariant is verified but not continuously enforced.
 A posting carries an asset code; an amount without one is impossible to
 construct. Balancing is per asset, so a transaction mixing currencies without a
 matching pair on each side is rejected as unbalanced. There is no implicit FX
-anywhere.
+anywhere: a conversion is explicit, a posting group priced by a quote (I-1b).
 
 **Enforced by:** DB + App.
 
@@ -561,4 +596,6 @@ managed KMS. See the README's Limitations.
   negative and overflowing may report either. It is always *rejected* — that
   part is the invariant, and it is what the property test asserts.
 - **Holds appearing in the trial balance.** They are a reservation layer.
-- **Cross-currency balancing.** There is no FX. See I-9.
+- **Cross-currency balancing.** There is no implicit FX: a conversion is a
+  posting group of single-asset entries priced by an explicit quote (I-1b),
+  never a USD debit balancing a EUR credit. See I-9.

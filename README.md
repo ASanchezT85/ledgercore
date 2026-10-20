@@ -39,7 +39,7 @@ table says where. Other products' cells come from their public docs, checked on
 | Idempotency | Key required on every mutation; DB unique constraint over a payload fingerprint | Idempotency keys; references unique per ledger | Client-chosen transfer `id`; a retry returns `exists` | Idempotency keys on `POST` |
 | Holds / reservations | Yes: reduce `available`, never touch `posted`; capture links a separately posted transaction | Not documented | Yes: pending transfers, post/void/expire, partial post | Pending transactions and an `available` balance |
 | Reversals | New posted transaction; a second distinct reversal is a `conflict` | Revert, with `force` and `atEffectiveDate` modes | New transfers (immutable transfers) | Reversal endpoint, posted transactions only |
-| Multi-currency | Per-asset balancing. **No FX**: mixed assets are rejected | Per-asset volumes; FX not documented | `ledger` field per currency; exchange via linked transfers | Balanced per currency; FX not documented |
+| Multi-currency | Per-asset balancing, no implicit FX; conversions are posting groups of single-asset entries checked against an immutable FX quote | Per-asset volumes; FX not documented | `ledger` field per currency; exchange via linked transfers | Balanced per currency; FX not documented |
 | Accounting periods / close | `open` → `soft_closed` → `hard_closed`, adjustments need a maker and two checkers | Not documented | Not documented (account-closing recipe only) | Settlements for payout cut-offs; period close not documented |
 | Audit / hash chain | Gap-free SHA-256 chain per ledger; `anchor-heads` exports the heads for outside anchoring; append-only postings | Raft-replicated audit log; integrity check verifies a hash chain | Storage is checksummed and hash-chained; no per-ledger audit chain documented | Entries behind each `lock_version` are queryable; no hash chain documented |
 | Reconciliation | Narrow: matches imported external records to postings. Not settlement | Enterprise-only module (proprietary) | Not documented | Reconciles bank or vendor balances against ledger accounts |
@@ -47,7 +47,7 @@ table says where. Other products' cells come from their public docs, checked on
 | Who it is for | Teams that want an auditable ledger in their own PostgreSQL, and to read all of it | Teams that want a programmable ledger (Numscript) with open source or a vendor | Teams with very high transfer volume and a separate store for names and metadata | Teams that want no database to operate, tied to Modern Treasury payments |
 
 What LedgerCore does **not** do: no HA, no KMS-backed keys, no compliance
-(KYC, AML, PCI, SOC 2), no payment processing, no FX, no independent security
+(KYC, AML, PCI, SOC 2), no payment processing, no FX rate sourcing, no independent security
 review, and it is pre-1.0. See [what it does not guarantee](#what-ledgercore-does-not-guarantee).
 
 - **Pick LedgerCore when** you already run PostgreSQL, want the accounting rules
@@ -212,9 +212,11 @@ cannot escalate to the maintenance role.
   or regulatory reporting. Not PCI, not SOC 2, not audited.
 - **Not a payment processor.** It records money movement; it does not move money
   and has no PSP connectivity.
-- **No FX.** A transaction balances *per asset*. A USD debit against a EUR credit
-  is rejected as unbalanced, not silently converted. Cross-currency flows must be
-  modelled explicitly, with your own rate and a gain/loss account.
+- **No implicit FX, no rate source.** A transaction balances *per asset*. A USD
+  debit against a EUR credit is rejected as unbalanced, not silently converted. A
+  conversion is a posting group of single-asset entries that cites an FX quote you
+  supply (`POST /v1/fx-quotes`); the ledger checks the legs against the quote's
+  rate, but it does not fetch rates or revalue balances.
 - **No universal reconciliation.** The reconciliation service matches imported
   external records against internal postings. That is one narrow kind of
   reconciliation — not settlement, not provider reconciliation.

@@ -405,6 +405,54 @@ post "/v1/transactions/$TXID/discard" '' "$TMP/e.json" >/dev/null
 expect_code "discarding a posted transaction -> conflict" conflict "$TMP/e.json"
 
 # ---------------------------------------------------------------------------
+head1 "K · FX conversion — a posting group priced by an immutable quote"
+
+KW="$(mkacct "liabilities:fx-usd:$RUN" liability CREDIT)"
+KE="$(mkacct "liabilities:fx-eur:$RUN" liability CREDIT)"
+KFX="$(mkacct "assets:fx:$RUN" asset DEBIT)"
+deposit "fx-dep-$RUN" 10000 "$KW" >/dev/null
+EXPIRES="$(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc)+d.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
+code="$(post /v1/fx-quotes "{\"base_asset\":\"USD\",\"quote_asset\":\"EUR\",\"rate\":\"0.9213\",
+  \"source\":\"golden\",\"expires_at\":\"$EXPIRES\"}" "$TMP/q.json" | tr -d "[:space:]")"
+QUOTE="$(jget "$TMP/q.json" id)"
+[ "$code" = "201" ] && [ "$(jget "$TMP/q.json" rate)" = "0.9213" ] \
+  && ok "quote 1 USD = 0.9213 EUR stored (201)" || bad "fx quote" "HTTP $code: $(head -c 200 "$TMP/q.json")"
+
+fxgroup() { # fxgroup KEY USD EUR [EXTRA_POSTINGS_FOR_THE_USD_LEG]
+  post /v1/posting-groups "{\"ledger_id\":\"$LEDGER\",\"idempotency_key\":\"$1\",
+    \"fx\":{\"quote_id\":\"$QUOTE\",\"account_id\":\"$KFX\"},\"transactions\":[
+    {\"description\":\"USD leg\",\"postings\":[
+      {\"account_id\":\"$KW\",\"direction\":\"DEBIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"$2\"}},
+      {\"account_id\":\"$KFX\",\"direction\":\"CREDIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"$2\"}}${4:-}]},
+    {\"description\":\"EUR leg\",\"postings\":[
+      {\"account_id\":\"$KFX\",\"direction\":\"DEBIT\",\"amount\":{\"asset\":\"EUR\",\"amount\":\"$3\"}},
+      {\"account_id\":\"$KE\",\"direction\":\"CREDIT\",\"amount\":{\"asset\":\"EUR\",\"amount\":\"$3\"}}]}]}" \
+    "$TMP/g.json"
+}
+
+code="$(fxgroup "fx-$RUN" 10000 9213 | tr -d "[:space:]")"
+GROUP="$(jget "$TMP/g.json" id)"
+[ "$code" = "201" ] && [ "$(jget "$TMP/g.json" transactions.1.posting_group_id)" = "$GROUP" ] \
+  && [ "$(jget "$TMP/g.json" transactions.0.idempotency_key)" = "fx-$RUN/1" ] \
+  && ok "100.00 USD -> 92.13 EUR posted as two single-asset entries (201)" \
+  || bad "posting group" "HTTP $code: $(head -c 300 "$TMP/g.json")"
+[ "$(balance "$KW" posted)" = "0" ] && [ "$(balance "$KE" posted)" = "9213" ] \
+  && ok "USD wallet 0, EUR wallet 9213" || bad "fx balances" "usd=$(balance "$KW" posted) eur=$(balance "$KE" posted)"
+
+code="$(fxgroup "fx-$RUN" 10000 9213 | tr -d "[:space:]")"
+[ "$code" = "200" ] && [ "$(jget "$TMP/g.json" id)" = "$GROUP" ] \
+  && ok "same key + payload replays the group (200)" || bad "group replay" "HTTP $code: $(head -c 200 "$TMP/g.json")"
+
+deposit "fx-dep2-$RUN" 10000 "$KW" >/dev/null
+fxgroup "fx-off-$RUN" 10000 9300 >/dev/null
+expect_code "legs off the quoted rate -> fx_rate_mismatch" fx_rate_mismatch "$TMP/g.json"
+fxgroup "fx-mixed-$RUN" 10000 9213 ",
+      {\"account_id\":\"$KW\",\"direction\":\"DEBIT\",\"amount\":{\"asset\":\"EUR\",\"amount\":\"1\"}},
+      {\"account_id\":\"$KFX\",\"direction\":\"CREDIT\",\"amount\":{\"asset\":\"EUR\",\"amount\":\"1\"}}" >/dev/null
+expect_code "a member mixing USD and EUR -> validation_failed" validation_failed "$TMP/g.json"
+[ "$(balance "$KW" posted)" = "10000" ] && ok "rejected groups moved nothing" || bad "after rejects" "usd=$(balance "$KW" posted)"
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1m%s\033[0m\n' "Result"
 printf '  passed: %d\n  failed: %d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

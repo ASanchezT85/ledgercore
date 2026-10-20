@@ -92,6 +92,23 @@ verifier picks the rules by the version line it rebuilds: v2 exactly when the
 entry has `adjusts_period_id`. The accounting period an entry falls in is not
 hashed: it is derived from `effective_at`, which is.
 
+## Canonical form, version 3 (posting group members)
+
+A member of a posting group (a transaction with `posting_group_id`, migration
+`0020_posting_groups_fx_quotes.sql`, [ADR-013](adr/ADR-013-posting-groups-and-fx-quotes.md))
+serializes as v3: the v2 rules (the `adjusts_period=` line only when the entry
+has one) with `ledgercore.entry.v3` as the version line and one extra line
+right after where `adjusts_period=` goes:
+
+```text
+posting_group=<uuid of the posting group>
+```
+
+v3 exactly when the entry has `posting_group_id`; otherwise v2 or v1 as above,
+so no earlier hash changes. The group row and the FX quote it cites are not
+hashed: they are immutable by trigger (`immutable_row_guard`), and the member
+links to them by the hashed group id.
+
 What the chain covers: the fields above. What it does not: lifecycle columns
 (`status`, `posted_at`, `reversed_by_id`), the idempotency key, and the derived
 `account_balances` (checked by `rebuild-balances`, invariant I-6).

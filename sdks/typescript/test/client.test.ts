@@ -488,3 +488,67 @@ describe("account entries", () => {
     expect(calls[3]!.url).toBe("http://api.test/v1/accounts/a1/entries?asset=USD&limit=1&cursor=c2");
   });
 });
+
+describe("fxQuotes", () => {
+  it("create posts the quote as is and get hits the right path", async () => {
+    const quote = { id: "q1", base_asset: "USD", quote_asset: "EUR", rate: "0.9213" };
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(201, quote),
+      () => json(200, quote),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const params = {
+      base_asset: "USD",
+      quote_asset: "EUR",
+      rate: "0.9213",
+      source: "desk",
+      expires_at: "2026-10-19T12:05:00Z",
+    };
+    const created = await lc.fxQuotes.create(params);
+    await lc.fxQuotes.get("q1");
+    expect(created.rate).toBe("0.9213");
+    expect(calls[1]!.method).toBe("POST");
+    expect(calls[1]!.url).toBe("http://api.test/v1/fx-quotes");
+    expect(calls[1]!.body).toEqual(params);
+    expect(calls[2]!.url).toBe("http://api.test/v1/fx-quotes/q1");
+  });
+});
+
+describe("postingGroups", () => {
+  it("create auto-generates the idempotency key and keeps a given one", async () => {
+    const group = { id: "g1", fx: null, transactions: [{ id: "t1", posting_group_id: "g1" }] };
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(201, group),
+      () => json(200, group),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const member = (asset: string) => ({
+      postings: [
+        { account_id: "a1", direction: "DEBIT" as const, amount: { asset, amount: "100" } },
+        { account_id: "a2", direction: "CREDIT" as const, amount: { asset, amount: "100" } },
+      ],
+    });
+    const params = {
+      ledger_id: "l1",
+      fx: { quote_id: "q1", account_id: "fx1" },
+      transactions: [member("USD"), member("EUR")],
+    };
+    const created = await lc.postingGroups.create(params);
+    await lc.postingGroups.create({ ...params, idempotencyKey: "fx-1" });
+    expect(created.transactions[0]!.posting_group_id).toBe("g1");
+    expect(calls[1]!.method).toBe("POST");
+    expect(calls[1]!.url).toBe("http://api.test/v1/posting-groups");
+    expect((calls[1]!.body as { idempotency_key: string }).idempotency_key).toMatch(UUID_V4);
+    expect(calls[1]!.body).toMatchObject(params);
+    expect((calls[2]!.body as { idempotency_key: string }).idempotency_key).toBe("fx-1");
+  });
+
+  it("get hits the right path", async () => {
+    const { fetchMock, calls } = makeFetch([() => tokenResponse(), () => json(200, { id: "g1" })]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    await lc.postingGroups.get("g1");
+    expect(calls[1]!.url).toBe("http://api.test/v1/posting-groups/g1");
+  });
+});

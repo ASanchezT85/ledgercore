@@ -318,4 +318,5 @@ instrumentation is thin.
 - No global rate limiting. The gateway can do per-IP limiting; nothing in the
   services enforces a quota.
 - No high availability. One PostgreSQL, one of each service, no failover story.
-- No FX engine, no settlement, no payment-provider connectivity.
+- No FX engine (rates arrive as client-supplied immutable quotes, ADR-013), no
+  settlement, no payment-provider connectivity.

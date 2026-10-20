@@ -377,7 +377,13 @@ func TestPurgeExpiredSandboxTenant(t *testing.T) {
 			"or apply infra/postgres/init/01-init.sql + infra/postgres/migrate/grants.sql before testing. Refusing to skip (R-005).")
 	}
 
-	f := newFixture(t, s) // sandbox ledger
+	fxf := newFXFixture(t, s) // sandbox ledger
+	f := fxf.fixture
+	// An FX posting group: its members, the group and the quote are immutable
+	// to everyone but the purge.
+	if _, _, err := fxf.svc.CreatePostingGroup(ctx, f.tenantID, fxf.conversion("purge-fx", 10000, 9213)); err != nil {
+		t.Fatalf("seed group: %v", err)
+	}
 	// Seed a hold too, so the purge has to clear more than transactions.
 	if _, _, err := s.CreateTransaction(ctx, postedTx(f, "purge-"+uuid.NewString(), 10000)); err != nil {
 		t.Fatalf("seed: %v", err)
@@ -449,7 +455,7 @@ func countTenantRows(t *testing.T, pool *pgxpool.Pool, tenantID uuid.UUID) int64
 		for _, table := range []string{
 			"ledgers", "accounts", "transactions", "postings",
 			"account_balances", "holds", "idempotency_keys", "outbox", "accounting_periods",
-			"adjustment_requests", "adjustment_approvals",
+			"adjustment_requests", "adjustment_approvals", "posting_groups", "fx_quotes",
 		} {
 			var n int64
 			if err := tx.QueryRow(context.Background(),

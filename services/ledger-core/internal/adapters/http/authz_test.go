@@ -141,6 +141,18 @@ func (fakeStore) CloseAdjustmentRequest(context.Context, uuid.UUID, uuid.UUID, d
 func (fakeStore) ExecuteAdjustmentRequest(context.Context, uuid.UUID, uuid.UUID, time.Time) (domain.Transaction, bool, error) {
 	return domain.Transaction{}, false, nil
 }
+func (fakeStore) CreateFXQuote(_ context.Context, q domain.FXQuote) (domain.FXQuote, error) {
+	return q, nil
+}
+func (fakeStore) GetFXQuote(context.Context, uuid.UUID, uuid.UUID) (domain.FXQuote, error) {
+	return domain.FXQuote{}, nil
+}
+func (fakeStore) CreatePostingGroup(_ context.Context, g domain.PostingGroup) (domain.PostingGroup, bool, error) {
+	return g, false, nil
+}
+func (fakeStore) GetPostingGroup(context.Context, uuid.UUID, uuid.UUID) (domain.PostingGroup, error) {
+	return domain.PostingGroup{}, nil
+}
 
 func newAuthzHarness(t *testing.T) (http.Handler, func(scopes []string, aud []string) string) {
 	t.Helper()
@@ -229,6 +241,15 @@ func TestLedgerAuthorization(t *testing.T) {
 		for _, path := range []string{"/v1/adjustment-requests", "/v1/adjustment-requests/" + id + "/approve",
 			"/v1/adjustment-requests/" + id + "/reject", "/v1/adjustment-requests/" + id + "/cancel",
 			"/v1/adjustment-requests/" + id + "/execute"} {
+			if code := call(http.MethodPost, path, tok); code != http.StatusForbidden {
+				t.Errorf("POST %s with read-only scope = %d, want 403", path, code)
+			}
+		}
+	})
+
+	t.Run("fx quotes and posting groups with read-only token are 403", func(t *testing.T) {
+		tok := mint([]string{ident.ScopeLedgerRead}, goodAud)
+		for _, path := range []string{"/v1/fx-quotes", "/v1/posting-groups"} {
 			if code := call(http.MethodPost, path, tok); code != http.StatusForbidden {
 				t.Errorf("POST %s with read-only scope = %d, want 403", path, code)
 			}

@@ -213,10 +213,12 @@ type Transaction struct {
 	ReversesID   *uuid.UUID `json:"reverses,omitempty"`    // set on the reversal, points at the original
 	// AdjustsPeriodID marks an adjustment: the closed accounting period of
 	// the ledger it corrects (see CheckPeriod).
-	AdjustsPeriodID *uuid.UUID        `json:"adjusts_period_id,omitempty"`
-	Metadata        map[string]string `json:"metadata,omitempty"`
-	Postings        []Posting         `json:"postings"`
-	CreatedAt       time.Time         `json:"created_at"`
+	AdjustsPeriodID *uuid.UUID `json:"adjusts_period_id,omitempty"`
+	// PostingGroupID marks a member of a posting group (ADR-013).
+	PostingGroupID *uuid.UUID        `json:"posting_group_id,omitempty"`
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	Postings       []Posting         `json:"postings"`
+	CreatedAt      time.Time         `json:"created_at"`
 }
 
 // Entry is a posting as seen from an account's statement: the leg plus its

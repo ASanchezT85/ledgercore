@@ -155,6 +155,8 @@ export interface Transaction {
   reverses: string | null;
   /** The accounting period this transaction adjusts, when it is an adjustment. */
   adjusts_period_id?: string | null;
+  /** The posting group this transaction belongs to; null for a standalone transaction. */
+  posting_group_id?: string | null;
   effective_at: string;
   created_at: string;
   posted_at: string | null;
@@ -300,6 +302,72 @@ export interface AdjustmentRequestCreateParams {
   adjusts_period_id?: string;
   postings: Array<{ account_id: string; direction: Direction; amount: MoneyValue }>;
   metadata?: MetadataInput;
+}
+
+// ---- FX quotes and posting groups -----------------------------------------
+
+/** Immutable rate: 1 unit of `base_asset` is `rate` units of `quote_asset`, in major units. */
+export interface FXQuote {
+  id: string;
+  base_asset: string;
+  quote_asset: string;
+  /** Decimal string (up to 18 fractional digits), never a float. */
+  rate: string;
+  source: string;
+  quoted_at: string;
+  expires_at: string;
+  created_at: string;
+}
+
+export interface FXQuoteCreateParams {
+  base_asset: string;
+  quote_asset: string;
+  /** Decimal string, greater than zero, at most 18 fractional digits. */
+  rate: string;
+  /** Short label of where the rate comes from (e.g. `ecb`, `desk`). */
+  source: string;
+  /** When the rate was observed; the server defaults to now. */
+  quoted_at?: string;
+  /** After this instant no new posting group can cite the quote. */
+  expires_at: string;
+}
+
+/** The quote that prices a posting group and the conversion account whose legs are checked. */
+export interface GroupFX {
+  quote_id: string;
+  account_id: string;
+}
+
+export interface PostingGroup {
+  id: string;
+  ledger_id: string;
+  idempotency_key: string;
+  reference?: string;
+  description?: string;
+  fx: GroupFX | null;
+  transactions: Transaction[];
+  created_at: string;
+}
+
+/** A member of a posting group: always posted, one asset only. */
+export interface GroupTransactionParams {
+  reference?: string;
+  description?: string;
+  metadata?: MetadataInput;
+  postings: Array<{ account_id: string; direction: Direction; amount: MoneyValue }>;
+}
+
+export interface PostingGroupCreateParams {
+  ledger_id: string;
+  /** Covers the whole group; generated (UUID v4) by the SDK when omitted. Max 240 chars. */
+  idempotencyKey?: string;
+  reference?: string;
+  description?: string;
+  /** Shared by every member; the server defaults to now. */
+  effective_at?: string;
+  fx?: GroupFX;
+  /** Two or more single-asset transactions, written atomically. */
+  transactions: GroupTransactionParams[];
 }
 
 // ---- Reports --------------------------------------------------------------

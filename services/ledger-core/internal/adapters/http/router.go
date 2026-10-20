@@ -67,6 +67,12 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("POST /v1/adjustment-requests/{id}/cancel", write(h.closeAdjustmentRequest((*app.Service).CancelAdjustmentRequest)))
 	api.Handle("POST /v1/adjustment-requests/{id}/execute", write(http.HandlerFunc(h.executeAdjustmentRequest)))
 
+	// FX quotes and posting groups (ADR-013).
+	api.Handle("POST /v1/fx-quotes", write(http.HandlerFunc(h.createFXQuote)))
+	api.Handle("GET /v1/fx-quotes/{id}", read(http.HandlerFunc(h.getFXQuote)))
+	api.Handle("POST /v1/posting-groups", write(http.HandlerFunc(h.createPostingGroup)))
+	api.Handle("GET /v1/posting-groups/{id}", read(http.HandlerFunc(h.getPostingGroup)))
+
 	// Holds.
 	api.Handle("POST /v1/holds", write(http.HandlerFunc(h.createHold)))
 	api.Handle("GET /v1/holds/{id}", read(http.HandlerFunc(h.getHold)))

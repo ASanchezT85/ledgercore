@@ -21,6 +21,8 @@ export const ERROR_CODES = [
   "account_not_postable",
   "parent_account_has_activity",
   "period_closed",
+  "fx_quote_expired",
+  "fx_rate_mismatch",
   "approval_required",
   "self_approval",
   "request_hash_mismatch",

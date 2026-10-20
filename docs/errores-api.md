@@ -41,6 +41,8 @@ al cliente sólo le llega `internal`.
 | `account_not_postable` | 422 | La transacción o el hold toca una cuenta padre (hay cuentas bajo su nombre, separadas por `:`). Postea a una hoja; el saldo del padre es el agregado de su subárbol. |
 | `parent_account_has_activity` | 422 | `POST /v1/accounts`: el nombre pone la cuenta bajo otra que ya tiene apuntes (incluidos drafts) o holds activos. |
 | `period_closed` | 422 | La `effective_at` de la transacción (al crearla o al postear un draft) cae en un periodo contable cerrado: `hard_closed` no acepta nada; `soft_closed` solo ajustes de ese mismo periodo (`adjusts_period_id`). Corrige con un ajuste fechado en un periodo abierto. |
+| `fx_quote_expired` | 422 | `POST /v1/posting-groups`: la cotización FX (`fx.quote_id`) ya venció (`expires_at`). Crea una cotización nueva con `POST /v1/fx-quotes` y reintenta ([ADR-013](adr/ADR-013-posting-groups-and-fx-quotes.md)). |
+| `fx_rate_mismatch` | 422 | `POST /v1/posting-groups`: los movimientos de la cuenta de conversión (`fx.account_id`) no cuadran con la tasa de la cotización, ni siquiera redondeando a una unidad menor; o no tienen signo opuesto en los dos activos. |
 | `approval_required` | 422 | Un ajuste (`adjusts_period_id`) enviado a `POST /v1/transactions`: los ajustes solo se escriben ejecutando una solicitud aprobada (`POST /v1/adjustment-requests`, [maker-checker.md](maker-checker.md)). |
 | `self_approval` | 403 | Quien creó la solicitud de ajuste intentó aprobarla. |
 | `request_hash_mismatch` | 409 | La aprobación nombra un `request_hash` distinto al de la solicitud. |
