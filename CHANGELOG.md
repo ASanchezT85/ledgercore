@@ -103,6 +103,8 @@ breaking change; each one is listed here explicitly.
 - **Discrepancies carry `source_id`; `run_id` can be null** (reconciliation API).
   Additive except that `run_id` is now `uuid | null`: it is null for custody and
   settlement exceptions raised outside a run.
+- **`lucide-react` 0.544 → 1.59** (console). v1 dropped brand icons, so the GitHub
+  mark on the SDKs page is now a small inline SVG.
 
 ### Security
 
