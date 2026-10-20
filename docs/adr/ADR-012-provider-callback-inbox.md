@@ -41,7 +41,8 @@ are meant to feed reconciliation without double-counting anything.
   exception queue.
 - (−) Providers cannot call LedgerCore directly. Per-source signing secrets
   (stored encrypted, like webhook secrets) and a public endpoint are a
-  separate change.
+  separate change. *Done in
+  [ADR-017](ADR-017-public-signed-provider-callbacks.md).*
 - (−) Processing is synchronous inside the request. That is fine for one
   statement row; an async worker is only worth it if callback types with heavy
   work appear.

@@ -9,7 +9,8 @@
 #   LEDGERCORE_DOMAIN       public FQDN (e.g. sandbox.ledgercore.dev)
 #   LEDGERCORE_ADMIN_TOKEN  strong random token (openssl rand -hex 32)
 #   LEDGERCORE_MASTER_KEY   32-byte hex (openssl rand -hex 32); encrypts the
-#                           JWT signing keys at rest (AES-256-GCM)
+#                           JWT signing keys, webhook secrets and recon
+#                           callback secrets at rest (AES-256-GCM)
 #   LEDGERCORE_ACME_EMAIL   email for Let's Encrypt registration
 # Optional (observability, off by default):
 #   LEDGERCORE_OBS=1        update-demo.sh also starts the `obs` profile
@@ -111,6 +112,9 @@ services:
     environment:
       LEDGERCORE_ENV: "sandbox-public"
       LEDGERCORE_AUTH_DISABLED: "false"
+      # ADR-017: recon refuses to start in sandbox-public without a master key
+      # (it encrypts per-source callback signing secrets at rest).
+      LEDGERCORE_MASTER_KEY: "${LEDGERCORE_MASTER_KEY:?set the signing-key master key (openssl rand -hex 32)}"
       OTEL_EXPORTER_OTLP_ENDPOINT: "${LEDGERCORE_OTEL_ENDPOINT:-}"
     ports: !override []
 

@@ -56,6 +56,8 @@ Auth: JWT EdDSA validado contra el JWKS de identity (`ident.RequireAuth`). En de
 | POST | `/v1/reconciliation/sources/{id}/settlement-batches` | Declara un lote de liquidación `{batch_ref, account_id, metadata_key?, asset, gross, fees?}`; se evalúa al crearlo. 409 si la fuente ya tiene ese `batch_ref` |
 | GET | `/v1/reconciliation/sources/{id}/settlement-batches?status=` | Lista los lotes de la fuente (paginado); filtro opcional `status` (`open\|settled\|mismatched`) |
 | POST | `/v1/reconciliation/sources/{id}/callbacks` | Recibe un evento del proveedor `{event_id, event_type, occurred_at, data}`: 201 si es nuevo, 200 si es una reentrega con el mismo payload canónico (suma `duplicates`), 409 si el mismo `event_id` llega con otro payload (ver [Inbox de callbacks de proveedor](#inbox-de-callbacks-de-proveedor)) |
+| POST | `/v1/reconciliation/sources/{id}/callback-secret` | Crea (201) o rota (200) el secreto de firma de callbacks de la fuente y lo devuelve **una sola vez**; tras rotar, el anterior sigue valiendo 24 h (`previous_expires_at`). Ver [Callbacks públicos firmados](#callbacks-públicos-firmados-adr-017) |
+| POST | `/v1/reconciliation/public/{tenant_id}/sources/{source_id}/callbacks` | **Sin JWT.** El mismo inbox, autenticado con `LedgerCore-Timestamp` + `LedgerCore-Signature: v1=<hmac>`; cualquier fallo de autenticación es el mismo 401 |
 | GET | `/v1/reconciliation/sources/{id}/callbacks?status=` | Lista los callbacks de la fuente, el más nuevo primero (paginado); filtro opcional `status` (`processed\|ignored`) |
 | POST | `/v1/reconciliation/runs` | `{source_id, rule_version?}` — ejecuta el matcher síncronamente; `rule_version` 0 u omitido = última versión o la regla incorporada. 409 si un run concurrente ya emparejó una fila o asiento |
 | GET | `/v1/reconciliation/runs/{id}` | Detalle de un run (incluye `rule_version`; 0 = regla incorporada) |
@@ -160,7 +162,7 @@ Los proveedores (PSP, rieles de payout) además de extractos empujan eventos, y 
 - **Primeras entregas concurrentes:** la que pierde el insert único reintenta una vez, encuentra la fila ganadora y queda como duplicada, no como error.
 - **Solo `transaction` tiene efecto:** `data = {external_ref, amount (unidades mínimas, string), asset, direction?}` se convierte en una fila del extracto de la fuente, bajo su propio import `callback:<event_id>`; el siguiente run la empareja con la regla de la fuente (ADR-010). Cualquier otro `event_type` se guarda como `ignored`, solo como evidencia.
 - **Evidencia inmutable:** el trigger `provider_callbacks_guard` solo deja cambiar `duplicates` y `last_duplicate_at`.
-- **Quién llama:** la ruta va detrás de la auth de la plataforma (JWT, `reconciliation:write`). La integración del tenant recibe el webhook del proveedor, verifica su firma con el secreto del proveedor, mapea el evento a esta forma y lo reenvía; recon no guarda secretos de proveedores. Que el proveedor llame directo (firmas por fuente y endpoint público) queda para otro cambio.
+- **Quién llama:** la integración del tenant por la ruta con JWT (`reconciliation:write`), o el proveedor directo por la ruta pública firmada con el secreto de la fuente ([ADR-017](../../docs/adr/ADR-017-public-signed-provider-callbacks.md), abajo). Las dos comparten este inbox.
 
 ```bash
 TENANT=1f0a6a2e-9c1b-7f2e-8a11-3c5d7e9f0b21
@@ -181,6 +183,26 @@ curl -s -i -X POST localhost:8083/v1/reconciliation/sources/$SOURCE/callbacks \
 # Lista (solo los procesados)
 curl -s "localhost:8083/v1/reconciliation/sources/$SOURCE/callbacks?status=processed" \
   -H "X-Tenant-Id: $TENANT"
+```
+
+### Callbacks públicos firmados (ADR-017)
+
+El proveedor puede llamar directo, sin JWT, a `POST /v1/reconciliation/public/{tenant_id}/sources/{source_id}/callbacks`. Lo autentica el secreto de firma de la fuente (`recon.callback_secrets`, migración recon `0008`):
+
+- **Secreto por fuente:** `POST /sources/{id}/callback-secret` (JWT, `reconciliation:write`) genera `lccb_` + base64url de 32 bytes y lo muestra una sola vez. Se guarda solo cifrado (AES-256-GCM con `LEDGERCORE_MASTER_KEY`, AAD `tenant_id:source_id`; un CHECK rechaza todo lo que no sea un blob `enc:v1:`). Rotar deja el anterior válido 24 h. El audit log registra `callback_secret.create` / `callback_secret.rotate` sin el secreto. Sin master key no se pueden crear (503); en `sandbox-public` el servicio no arranca sin ella.
+- **Firma:** `LedgerCore-Timestamp: <segundos unix>` y `LedgerCore-Signature: v1=<hex HMAC-SHA256(secreto, timestamp + "." + cuerpo_crudo)>`; se aceptan varios `v1=` separados por comas (útil al rotar). El timestamp debe estar a ±300 s del reloj del servidor.
+- **Mismo camino:** con la firma válida, el cuerpo es el callback canónico de arriba y pasa por el mismo `ReceiveCallback` (dedup, 409, fila del extracto).
+- **Sin oráculo:** ids mal formados, tenant o fuente desconocidos, fuente sin secreto, headers ausentes, timestamp viejo o firma mala: todos responden el mismo `401 unauthorized`. El secreto se busca bajo el tenant de la URL (RLS), sin `SECURITY DEFINER`.
+
+```bash
+SECRET=$(curl -s -X POST localhost:8083/v1/reconciliation/sources/$SOURCE/callback-secret \
+  -H "X-Tenant-Id: $TENANT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["secret"])')
+BODY='{"event_id":"evt_pub_1","event_type":"transaction","occurred_at":"2026-10-19T09:30:00Z","data":{"external_ref":"PSP-TX-1","amount":"12500","asset":"USD"}}'
+TS=$(date +%s)
+SIG=$(printf '%s.%s' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -hex | sed 's/^.* //')
+curl -s -i -X POST localhost:8083/v1/reconciliation/public/$TENANT/sources/$SOURCE/callbacks \
+  -H 'Content-Type: application/json' -H "LedgerCore-Timestamp: $TS" -H "LedgerCore-Signature: v1=$SIG" \
+  --data-binary "$BODY"
 ```
 
 ## Excepciones: dueño, severidad, SLA y antigüedad
@@ -204,7 +226,7 @@ La tabla de SLA es **fija para todos los tenants** por ahora (`domain.SLA`); una
 
 ## Configuración
 
-Ver `.env.example`. Variables: `LEDGERCORE_HTTP_ADDR` (por defecto `:8083`), `LEDGERCORE_DATABASE_URL` (obligatoria), `LEDGERCORE_NATS_URL`, `LEDGERCORE_JWKS_URL` (obligatoria salvo auth deshabilitada), `LEDGERCORE_AUTH_DISABLED`, `LEDGERCORE_AUTO_MIGRATE`. OpenTelemetry con las variables estándar `OTEL_*` (sin definir = no-op).
+Ver `.env.example`. Variables: `LEDGERCORE_HTTP_ADDR` (por defecto `:8083`), `LEDGERCORE_DATABASE_URL` (obligatoria), `LEDGERCORE_NATS_URL`, `LEDGERCORE_JWKS_URL` (obligatoria salvo auth deshabilitada), `LEDGERCORE_AUTH_DISABLED`, `LEDGERCORE_AUTO_MIGRATE`, `LEDGERCORE_ENV` (`dev` por defecto o `sandbox-public`), `LEDGERCORE_MASTER_KEY` (32 bytes hex; cifra los secretos de firma de callbacks, obligatoria en `sandbox-public`). OpenTelemetry con las variables estándar `OTEL_*` (sin definir = no-op).
 
 Las migraciones goose van **embebidas** (`embed.FS`) y corren al arrancar si `LEDGERCORE_AUTO_MIGRATE=true`; la tabla de versión de goose vive en `recon.goose_db_version`.
 

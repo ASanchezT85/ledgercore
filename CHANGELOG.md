@@ -9,6 +9,20 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Public provider callbacks signed with per-source secrets**
+  (reconciliation,
+  [ADR-017](docs/adr/ADR-017-public-signed-provider-callbacks.md)). Closes
+  the open consequence of ADR-012. `POST
+  /v1/reconciliation/sources/{id}/callback-secret` (`reconciliation:write`)
+  creates (201) or rotates (200) a source's `lccb_` signing secret and shows
+  it once; after a rotation the old one verifies for 24 h. `POST
+  /v1/reconciliation/public/{tenant_id}/sources/{source_id}/callbacks` takes
+  no JWT: `LedgerCore-Timestamp` (±300 s) and `LedgerCore-Signature:
+  v1=<hex HMAC-SHA256(secret, ts + "." + body)>` authenticate it, then the
+  body goes through the same inbox as the JWT route. Migration recon `0008`:
+  `callback_secrets` (RLS by tenant, purged with the tenant). Audit actions
+  `callback_secret.create` / `callback_secret.rotate`. Golden scenario P.
+
 - **Hold expiry** (ledger-core,
   [ADR-016](docs/adr/ADR-016-hold-expiry.md)). A sweeper (every
   `LEDGERCORE_HOLD_SWEEP_INTERVAL`, default `1m`) moves each active hold past
@@ -145,6 +159,15 @@ breaking change; each one is listed here explicitly.
   mark on the SDKs page is now a small inline SVG.
 
 ### Security
+
+- **Callback signing secrets are encrypted at rest and the public route is
+  not an oracle** (reconciliation, ADR-017). Secrets are sealed with
+  AES-256-GCM under `LEDGERCORE_MASTER_KEY` (AAD `tenant_id:source_id`); a
+  CHECK refuses any non-`enc:v1:` value, the audit log never carries one, and
+  reconciliation now refuses to start in `sandbox-public` without a master key
+  (the sandbox compose overlay requires it). Every authentication failure on
+  the public route, including malformed ids and unknown tenants, is the same
+  401.
 
 - **`golang.org/x/net` v0.59.0 → v0.60.0** in every Go module. govulncheck
   reports GO-2026-6603, -6610, -6611, -6612 and -6617 (HTTP/2) as reachable

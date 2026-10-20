@@ -28,6 +28,7 @@ import (
 	"github.com/ASanchezT85/ledgercore/services/reconciliation/internal/adapters/purge"
 	"github.com/ASanchezT85/ledgercore/services/reconciliation/internal/app"
 	"github.com/ASanchezT85/ledgercore/services/reconciliation/internal/config"
+	"github.com/ASanchezT85/ledgercore/services/reconciliation/internal/keycrypt"
 	"github.com/ASanchezT85/ledgercore/services/reconciliation/internal/outbox"
 )
 
@@ -80,6 +81,15 @@ func run(logger *slog.Logger) error {
 	defer pool.Close()
 
 	store := postgres.NewStore(pool)
+	if cfg.MasterKey != "" {
+		c, err := keycrypt.New(cfg.MasterKey)
+		if err != nil {
+			return err
+		}
+		store.WithCipher(c)
+	} else {
+		logger.Warn("LEDGERCORE_MASTER_KEY is not set: callback signing secrets cannot be created or verified (dev only; forbidden in sandbox-public)")
+	}
 	svc := app.NewService(store, logger)
 
 	// NATS is optional in dev: without it the service still serves the API,

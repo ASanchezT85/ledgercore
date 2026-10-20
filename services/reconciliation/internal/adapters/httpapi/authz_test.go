@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,6 +69,12 @@ func (fakeTxStore) MarkCallbackDuplicate(context.Context, uuid.UUID) (domain.Cal
 }
 func (fakeTxStore) ListCallbacks(context.Context, uuid.UUID, domain.CallbackStatus, int, httpx.Cursor) ([]domain.Callback, error) {
 	return nil, nil
+}
+func (fakeTxStore) PutCallbackSecret(context.Context, uuid.UUID, uuid.UUID, string, time.Time, time.Time) (bool, error) {
+	return true, nil
+}
+func (fakeTxStore) GetCallbackSecrets(context.Context, uuid.UUID) (domain.CallbackSecrets, error) {
+	return domain.CallbackSecrets{}, domain.ErrNotFound
 }
 func (fakeTxStore) MirrorBalance(context.Context, uuid.UUID, string, time.Time) (int64, error) {
 	return 0, nil
@@ -216,4 +223,52 @@ func TestReconAuthorization(t *testing.T) {
 			t.Fatalf("status = %d, want 401", code)
 		}
 	})
+}
+
+// TestPublicCallbackRouteBypassesJWT: the signed provider route (ADR-017) is
+// reached without a token and answers its own uniform 401, while the secret
+// management route stays behind reconciliation:write.
+func TestPublicCallbackRouteBypassesJWT(t *testing.T) {
+	handler, mint := newAuthzHarness(t)
+	call := func(method, path, token string) (int, string) {
+		req := httptest.NewRequest(method, path, strings.NewReader(`{}`))
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		var body struct {
+			Error struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		return rec.Code, body.Error.Code + "|" + body.Error.Message
+	}
+	public := "/v1/reconciliation/public/" + uuid.NewString() + "/sources/" + uuid.NewString() + "/callbacks"
+
+	code, unknown := call(http.MethodPost, public, "")
+	if code != http.StatusUnauthorized || !strings.Contains(unknown, "callback signature") {
+		t.Fatalf("public route without token = %d %q; want the signature 401, not the JWT one", code, unknown)
+	}
+	code, malformed := call(http.MethodPost, "/v1/reconciliation/public/not-a-uuid/sources/x/callbacks", "")
+	if code != http.StatusUnauthorized || malformed != unknown {
+		t.Fatalf("malformed ids = %d %q; want the same 401 as an unknown source (%q)", code, malformed, unknown)
+	}
+	if code, msg := call(http.MethodGet, public, ""); code != http.StatusUnauthorized || msg == unknown {
+		t.Fatalf("GET on the public path = %d %q; want the JWT 401 (only POST is public)", code, msg)
+	}
+
+	secretPath := "/v1/reconciliation/sources/" + uuid.NewString() + "/callback-secret"
+	if code, _ := call(http.MethodPost, secretPath, ""); code != http.StatusUnauthorized {
+		t.Fatalf("secret route without token = %d; want 401", code)
+	}
+	if code, _ := call(http.MethodPost, secretPath, mint([]string{ident.ScopeReconRead}, ident.DefaultAudiences())); code != http.StatusForbidden {
+		t.Fatalf("secret route with read scope = %d; want 403", code)
+	}
+	// Write scope clears auth; the fake store has no such source.
+	if code, _ := call(http.MethodPost, secretPath, mint([]string{ident.ScopeReconWrite}, ident.DefaultAudiences())); code != http.StatusNotFound {
+		t.Fatalf("secret route with write scope = %d; want 404 from the handler", code)
+	}
 }

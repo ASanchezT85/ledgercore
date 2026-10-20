@@ -19,6 +19,7 @@ type Config struct {
 	AuthDisabled bool   // LEDGERCORE_AUTH_DISABLED, dev only
 	AutoMigrate  bool   // LEDGERCORE_AUTO_MIGRATE
 	Env          string // LEDGERCORE_ENV: dev (default) or sandbox-public
+	MasterKey    string // LEDGERCORE_MASTER_KEY: 32-byte hex; seals callback signing secrets (ADR-017)
 }
 
 // Load reads the environment. It fails fast when required values are missing
@@ -32,6 +33,7 @@ func Load() (Config, error) {
 		AuthDisabled: boolenv("LEDGERCORE_AUTH_DISABLED"),
 		AutoMigrate:  boolenv("LEDGERCORE_AUTO_MIGRATE"),
 		Env:          getenv("LEDGERCORE_ENV", "dev"),
+		MasterKey:    os.Getenv("LEDGERCORE_MASTER_KEY"),
 	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, errors.New("config: LEDGERCORE_DATABASE_URL is required")
@@ -39,6 +41,9 @@ func Load() (Config, error) {
 	// Fail closed on public sandbox deployments.
 	if cfg.Env == "sandbox-public" && cfg.AuthDisabled {
 		return Config{}, errors.New("config: refusing to start: LEDGERCORE_AUTH_DISABLED=true is forbidden when LEDGERCORE_ENV=sandbox-public")
+	}
+	if cfg.Env == "sandbox-public" && cfg.MasterKey == "" {
+		return Config{}, errors.New("config: refusing to start: LEDGERCORE_ENV=sandbox-public requires LEDGERCORE_MASTER_KEY (32-byte hex) to encrypt callback signing secrets at rest; generate one, e.g. openssl rand -hex 32")
 	}
 	if !cfg.AuthDisabled && cfg.JWKSURL == "" {
 		return Config{}, errors.New("config: LEDGERCORE_JWKS_URL is required unless LEDGERCORE_AUTH_DISABLED=true")

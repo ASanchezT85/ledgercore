@@ -667,6 +667,28 @@ winner's row.
 deliveries), `TestPrepareCallbackCanonicalHash` and `TestCallbackRow` (domain
 unit tests).
 
+## I-11e · A public callback is accepted only with its source's signature
+
+The public callback route takes no JWT. A delivery reaches the inbox only if
+its `LedgerCore-Signature` is the HMAC-SHA256, under the source's current
+secret (or the previous one before `previous_expires_at`), of the timestamp and
+the exact body, with the timestamp within 300 s. The secret is looked up under
+the tenant named in the URL, so another tenant's secret never validates it.
+Secrets are stored only encrypted. Every failure is the same 401.
+
+**Enforced by:** DB + App.
+Recon `0008_callback_secrets.sql` adds `callback_secrets` with RLS by
+`tenant_id` and a CHECK that `secret` and `previous_secret` are `enc:v1:`
+blobs. `domain.VerifyCallbackSignature` checks the window and compares MACs
+with `hmac.Equal`; `AuthenticateCallback` reads the secrets in a tenant
+transaction for the URL's tenant before the body is decoded.
+
+**Tests:** `TestPublicSignedCallbacks` (Postgres integration, in
+`services/reconciliation/internal/adapters/postgres`: signed delivery,
+duplicate, bad signature, rotation grace, plaintext refused, cross-tenant URL),
+`TestVerifyCallbackSignature` (domain unit test) and
+`TestPublicCallbackRouteBypassesJWT` (HTTP).
+
 ## I-12 · An event exists only if its transaction committed
 
 Events are written to an `outbox` table in the same database transaction as the
