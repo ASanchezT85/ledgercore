@@ -21,6 +21,8 @@ import type {
   HoldCreateParams,
   Ledger,
   LedgerCreateParams,
+  LedgerTransfer,
+  LedgerTransferCreateParams,
   MetadataPolicy,
   Page,
   Period,
@@ -497,6 +499,24 @@ export class LedgerCore {
     },
     get: (id: string): Promise<PostingEvent> =>
       this.request(`/v1/posting-events/${encodeURIComponent(id)}`),
+  };
+
+  readonly ledgerTransfers = {
+    /**
+     * Moves value between two ledgers as one posted transaction per ledger,
+     * atomically; the due accounts must eliminate. `idempotencyKey` covers the
+     * whole transfer: pass your own to make retries safe, or let the SDK
+     * generate a UUID v4.
+     */
+    create: (params: LedgerTransferCreateParams): Promise<LedgerTransfer> => {
+      const { idempotencyKey, ...rest } = params;
+      return this.request("/v1/ledger-transfers", {
+        method: "POST",
+        body: { ...rest, idempotency_key: idempotencyKey ?? uuid() },
+      });
+    },
+    get: (id: string): Promise<LedgerTransfer> =>
+      this.request(`/v1/ledger-transfers/${encodeURIComponent(id)}`),
   };
 
   readonly statements = {

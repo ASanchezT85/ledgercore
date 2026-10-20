@@ -56,6 +56,10 @@ fails on `INSERT`, whoever writes it. The migration refuses to run if existing
 data already violates it. The store rejects it earlier with a 400
 (`validation_failed`).
 
+Value moves between two ledgers of a tenant only as a **transfer** (I-1d):
+two transactions, one per ledger, correlated by `transfer_id`. Each of them
+still stays inside its own ledger, so this invariant holds for them verbatim.
+
 **Tests:** `TestPostingCannotCrossLedgersInDatabase` — direct SQL with an
 account of another ledger, with the account's ledger instead of the
 transaction's, and without `ledger_id`: all refused; the same-ledger insert
@@ -124,6 +128,34 @@ canonical v4, chain verifies), `TestPostingEventsRejectWithoutWriting`
 transaction, and rule/event/link edits refused),
 `TestConcurrentRulePublishesGetDistinctVersions` and scenario L of
 [`examples/golden-scenarios.sh`](../examples/golden-scenarios.sh).
+
+## I-1d · A transfer between ledgers is a correlated pair that eliminates
+
+A transfer ([ADR-015](adr/ADR-015-transfers-between-ledgers.md)) is exactly
+two posted transactions, one in each of two different ledgers of a tenant,
+written in one database transaction and carrying the same `transfer_id`
+(immutable, in both hash chains). Each side names its ledger's inter-ledger
+account (due-from in one book, due-to in the other). For every asset, the net
+movement of the source due account plus that of the target due account is
+zero, and something moves: the receivable in one book is the payable in the
+other, so the pair eliminates on consolidation. Transfer headers never change.
+
+**Enforced by:** DB + App. `domain.LedgerTransfer.CheckElimination` answers
+first (400 `validation_failed` for one ledger, 422 `transfer_unbalanced`).
+Migration `0022`: the deferred constraint triggers `ledger_transfers_check`
+and `transactions_transfer_check` run `check_ledger_transfer` at COMMIT, so a
+missing side, a third member or due accounts that do not eliminate are
+refused whoever writes them; `ledger_transfers_two_ledgers`; composite foreign
+keys that keep each due account in its side's ledger; `immutable_row_guard`
+on `ledger_transfers`; `transactions_guard` keeps `transfer_id` immutable. Both
+sides take their locks up front in the posting path's order.
+
+**Tests:** `TestTransferCheckElimination`, `TestLedgerTransferIsACorrelatedPair`
+(sides, derived keys, balances, replay, conflict, canonical v5 in both chains,
+both chains verify), `TestLedgerTransferRejectsWithoutWriting` (one unit off,
+one ledger, a posting in the other ledger), `TestLedgerTransferDatabaseGuards`
+(header edits refused, a third member and a lonely header refused at COMMIT)
+and scenario M of [`examples/golden-scenarios.sh`](../examples/golden-scenarios.sh).
 
 ## I-2 · Posted history is append-only
 

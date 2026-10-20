@@ -490,6 +490,46 @@ event "ev-bad-$RUN" 1000 900 50 1 >/dev/null
 expect_code "event amounts that do not balance -> unbalanced_transaction" unbalanced_transaction "$TMP/ev.json"
 
 # ---------------------------------------------------------------------------
+head1 "M · Transfer between ledgers — one entry per ledger, due-to / due-from"
+
+post /v1/ledgers "{\"name\":\"golden-sub-$RUN\"}" "$TMP/l2.json" >/dev/null
+SUB="$(jget "$TMP/l2.json" id)"
+subacct() {
+  post /v1/accounts "{\"ledger_id\":\"$SUB\",\"name\":\"$1\",\"type\":\"$2\",\"normal_balance\":\"$3\"}" "$TMP/a.json" >/dev/null
+  jget "$TMP/a.json" id
+}
+SCASH="$(subacct assets:cash asset DEBIT)"
+SDUE="$(subacct liabilities:due-to:main liability CREDIT)"
+MDUE="$(mkacct "assets:due-from:sub:$RUN" asset DEBIT)"
+[ -n "$SUB" ] && [ -n "$SCASH" ] && [ -n "$SDUE" ] && [ -n "$MDUE" ] \
+  && ok "second ledger with its due-to account, due-from in the first" || bad "transfer setup" "$(head -c 200 "$TMP/a.json")"
+
+xfer() { # xfer KEY OUT IN [TARGET_LEDGER]
+  post /v1/ledger-transfers "{\"idempotency_key\":\"$1\",\"reference\":\"intercompany\",
+    \"source\":{\"ledger_id\":\"$LEDGER\",\"due_account_id\":\"$MDUE\",\"postings\":[
+      {\"account_id\":\"$MDUE\",\"direction\":\"DEBIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"$2\"}},
+      {\"account_id\":\"$CASH\",\"direction\":\"CREDIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"$2\"}}]},
+    \"target\":{\"ledger_id\":\"${4:-$SUB}\",\"due_account_id\":\"$SDUE\",\"postings\":[
+      {\"account_id\":\"$SCASH\",\"direction\":\"DEBIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"$3\"}},
+      {\"account_id\":\"$SDUE\",\"direction\":\"CREDIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"$3\"}}]}}" "$TMP/x.json"
+}
+code="$(xfer "ic-$RUN" 10000 10000 | tr -d "[:space:]")"
+XFER="$(jget "$TMP/x.json" id)"
+[ "$code" = "201" ] && [ "$(jget "$TMP/x.json" source.transaction.transfer_id)" = "$XFER" ] \
+  && [ "$(jget "$TMP/x.json" target.transaction.ledger_id)" = "$SUB" ] \
+  && ok "transfer posted as two entries, one per ledger, same transfer_id (201)" || bad "ledger transfer" "HTTP $code: $(head -c 300 "$TMP/x.json")"
+[ "$(balance "$MDUE" posted)" = "10000" ] && [ "$(balance "$SDUE" posted)" = "10000" ] && [ "$(balance "$SCASH" posted)" = "10000" ] \
+  && ok "due-from 10000 in the first ledger eliminates due-to 10000 in the second" \
+  || bad "transfer balances" "due_from=$(balance "$MDUE" posted) due_to=$(balance "$SDUE" posted) cash=$(balance "$SCASH" posted)"
+code="$(xfer "ic-$RUN" 10000 10000 | tr -d "[:space:]")"
+[ "$code" = "200" ] && [ "$(jget "$TMP/x.json" id)" = "$XFER" ] \
+  && ok "same key + payload replays the transfer (200)" || bad "transfer replay" "HTTP $code: $(head -c 200 "$TMP/x.json")"
+xfer "ic-off-$RUN" 10000 9999 >/dev/null
+expect_code "sides that do not eliminate -> transfer_unbalanced" transfer_unbalanced "$TMP/x.json"
+xfer "ic-same-$RUN" 100 100 "$LEDGER" >/dev/null
+expect_code "a transfer inside one ledger -> validation_failed" validation_failed "$TMP/x.json"
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1m%s\033[0m\n' "Result"
 printf '  passed: %d\n  failed: %d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

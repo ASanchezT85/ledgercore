@@ -389,6 +389,12 @@ func TestPurgeExpiredSandboxTenant(t *testing.T) {
 	if _, _, _, err := fxf.svc.CreatePostingEvent(ctx, f.tenantID, depositEvent(f, "purge-ev", 0, map[string]int64{"gross": 1})); err != nil {
 		t.Fatalf("seed event: %v", err)
 	}
+	// And a transfer to a second ledger of the tenant: the header goes after
+	// both sides.
+	sub := newLedgerFixture(t, s, f.tenantID, "purge-sub")
+	if _, _, err := fxf.svc.CreateLedgerTransfer(ctx, f.tenantID, transferFixture{a: f, b: sub, dueFromB: mustAccount(t, s, f, "assets:due-from:purge"), dueToA: sub.wallet}.pay("purge-ic", 1, 1)); err != nil {
+		t.Fatalf("seed transfer: %v", err)
+	}
 	// Seed a hold too, so the purge has to clear more than transactions.
 	if _, _, err := s.CreateTransaction(ctx, postedTx(f, "purge-"+uuid.NewString(), 10000)); err != nil {
 		t.Fatalf("seed: %v", err)
@@ -460,7 +466,7 @@ func countTenantRows(t *testing.T, pool *pgxpool.Pool, tenantID uuid.UUID) int64
 		for _, table := range []string{
 			"ledgers", "accounts", "transactions", "postings",
 			"account_balances", "holds", "idempotency_keys", "outbox", "accounting_periods",
-			"adjustment_requests", "adjustment_approvals", "posting_groups", "fx_quotes", "posting_rules", "posting_events",
+			"adjustment_requests", "adjustment_approvals", "posting_groups", "fx_quotes", "posting_rules", "posting_events", "ledger_transfers",
 		} {
 			var n int64
 			if err := tx.QueryRow(context.Background(),

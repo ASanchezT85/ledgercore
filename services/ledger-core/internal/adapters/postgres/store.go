@@ -78,6 +78,9 @@ var checkSentinels = map[string]error{
 	"adjustment_approvals_pending_only": domain.ErrAdjustmentState,
 	"adjustment_requests_forward_only":  domain.ErrAdjustmentState,
 	"posting_group_member_single_asset": domain.ErrMixedAssetEntry,
+	"ledger_transfer_eliminates":        domain.ErrTransferUnbalanced,
+	"ledger_transfer_pair":              domain.ErrInvalidTransfer,
+	"ledger_transfers_two_ledgers":      domain.ErrInvalidTransfer,
 }
 
 func isUniqueViolation(err error) bool {
@@ -726,13 +729,13 @@ func captureHoldForTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, acco
 // ---- transactions ----------------------------------------------------------------
 
 const transactionColumns = `id, tenant_id, ledger_id, reference, description, idempotency_key,
-	status, effective_at, posted_at, reversed_by_id, reverses_id, adjusts_period_id, posting_group_id, posting_rule_id, metadata, created_at`
+	status, effective_at, posted_at, reversed_by_id, reverses_id, adjusts_period_id, posting_group_id, posting_rule_id, transfer_id, metadata, created_at`
 
 func scanTransaction(row pgx.Row) (domain.Transaction, error) {
 	var t domain.Transaction
 	var status string
 	err := row.Scan(&t.ID, &t.TenantID, &t.LedgerID, &t.Reference, &t.Description, &t.IdempotencyKey,
-		&status, &t.EffectiveAt, &t.PostedAt, &t.ReversedByID, &t.ReversesID, &t.AdjustsPeriodID, &t.PostingGroupID, &t.PostingRuleID, &t.Metadata, &t.CreatedAt)
+		&status, &t.EffectiveAt, &t.PostedAt, &t.ReversedByID, &t.ReversesID, &t.AdjustsPeriodID, &t.PostingGroupID, &t.PostingRuleID, &t.TransferID, &t.Metadata, &t.CreatedAt)
 	t.Status = domain.TransactionStatus(status)
 	return t, err
 }
@@ -786,10 +789,10 @@ func loadTransactionTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, forUpdate b
 func insertTransactionTx(ctx context.Context, tx pgx.Tx, t domain.Transaction) error {
 	_, err := tx.Exec(ctx, `
 		INSERT INTO transactions (id, tenant_id, ledger_id, reference, description, idempotency_key,
-			status, effective_at, posted_at, reversed_by_id, reverses_id, adjusts_period_id, posting_group_id, posting_rule_id, metadata, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+			status, effective_at, posted_at, reversed_by_id, reverses_id, adjusts_period_id, posting_group_id, posting_rule_id, transfer_id, metadata, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
 		t.ID, t.TenantID, t.LedgerID, t.Reference, t.Description, t.IdempotencyKey,
-		string(t.Status), t.EffectiveAt, t.PostedAt, t.ReversedByID, t.ReversesID, t.AdjustsPeriodID, t.PostingGroupID, t.PostingRuleID,
+		string(t.Status), t.EffectiveAt, t.PostedAt, t.ReversedByID, t.ReversesID, t.AdjustsPeriodID, t.PostingGroupID, t.PostingRuleID, t.TransferID,
 		meta(t.Metadata), t.CreatedAt)
 	if err != nil {
 		return err
@@ -906,11 +909,13 @@ func transactionFingerprint(t domain.Transaction) []byte {
 		AdjustsPeriodID *uuid.UUID `json:"adjusts_period_id,omitempty"`
 		PostingGroupID  *uuid.UUID `json:"posting_group_id,omitempty"`
 		PostingRuleID   *uuid.UUID `json:"posting_rule_id,omitempty"`
+		TransferID      *uuid.UUID `json:"transfer_id,omitempty"`
 	}{
 		HoldID:          t.HoldID,
 		AdjustsPeriodID: t.AdjustsPeriodID,
 		PostingGroupID:  t.PostingGroupID,
 		PostingRuleID:   t.PostingRuleID,
+		TransferID:      t.TransferID,
 		LedgerID:        t.LedgerID.String(),
 		Reference:       t.Reference,
 		Description:     t.Description,

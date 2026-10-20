@@ -9,6 +9,18 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Transfers between ledgers** (ledger-core,
+  [ADR-015](docs/adr/ADR-015-transfers-between-ledgers.md)).
+  `POST`/`GET /v1/ledger-transfers` write one posted transaction in each of
+  two ledgers of the tenant, in one database transaction, with keys
+  `<key>/source` and `<key>/target` and the same `transfer_id`. Each side
+  names its due-to / due-from account; per asset the two must eliminate,
+  otherwise the request fails with the new `transfer_unbalanced` (422). No
+  transaction crosses ledgers: I-1a is unchanged. Migration `0022`:
+  `ledger_transfers` (immutable, RLS by tenant), `transactions.transfer_id`
+  (immutable, hash canonical form v5) and deferred checks at COMMIT (exactly
+  one side per ledger, due accounts eliminate). Golden scenario M.
+
 - **Versioned posting rules** (ledger-core,
   [ADR-014](docs/adr/ADR-014-versioned-posting-rules.md)).
   `POST`/`GET /v1/posting-rules` publish and read immutable rules per ledger

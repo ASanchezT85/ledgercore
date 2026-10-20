@@ -168,6 +168,12 @@ func (fakeStore) BookPostingEvent(_ context.Context, ev domain.PostingEvent, _ i
 func (fakeStore) GetPostingEvent(context.Context, uuid.UUID, uuid.UUID) (domain.PostingEvent, domain.Transaction, error) {
 	return domain.PostingEvent{}, domain.Transaction{}, nil
 }
+func (fakeStore) CreateLedgerTransfer(_ context.Context, t domain.LedgerTransfer) (domain.LedgerTransfer, bool, error) {
+	return t, false, nil
+}
+func (fakeStore) GetLedgerTransfer(context.Context, uuid.UUID, uuid.UUID) (domain.LedgerTransfer, error) {
+	return domain.LedgerTransfer{}, nil
+}
 
 func newAuthzHarness(t *testing.T) (http.Handler, func(scopes []string, aud []string) string) {
 	t.Helper()
@@ -264,7 +270,7 @@ func TestLedgerAuthorization(t *testing.T) {
 
 	t.Run("fx quotes, posting groups, rules and events with read-only token are 403", func(t *testing.T) {
 		tok := mint([]string{ident.ScopeLedgerRead}, goodAud)
-		for _, path := range []string{"/v1/fx-quotes", "/v1/posting-groups", "/v1/posting-rules", "/v1/posting-events"} {
+		for _, path := range []string{"/v1/fx-quotes", "/v1/posting-groups", "/v1/posting-rules", "/v1/posting-events", "/v1/ledger-transfers"} {
 			if code := call(http.MethodPost, path, tok); code != http.StatusForbidden {
 				t.Errorf("POST %s with read-only scope = %d, want 403", path, code)
 			}

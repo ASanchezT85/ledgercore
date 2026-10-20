@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -114,6 +115,8 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeFXQuoteExpired, err.Error())
 	case errors.Is(err, domain.ErrRateMismatch):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeFXRateMismatch, err.Error())
+	case errors.Is(err, domain.ErrTransferUnbalanced):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeTransferUnbalanced, err.Error())
 	case errors.Is(err, domain.ErrPeriodClosed):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodePeriodClosed, err.Error())
 	// Metadata errors never carry a metadata value (see domain/metadata.go).
@@ -136,6 +139,7 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		errors.Is(err, domain.ErrInvalidRate), errors.Is(err, domain.ErrInvalidQuote),
 		errors.Is(err, domain.ErrInvalidGroup), errors.Is(err, domain.ErrMixedAssetEntry),
 		errors.Is(err, domain.ErrInvalidRule), errors.Is(err, domain.ErrInvalidEvent),
+		errors.Is(err, domain.ErrInvalidTransfer),
 		errors.Is(err, app.ErrValidation):
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, trimSentinel(err.Error()))
 	default:
@@ -1466,4 +1470,102 @@ func (h *handler) getPostingEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, newPostingEventView(ev, t))
+}
+
+// ---- transfers between ledgers (ADR-015) ---------------------------------------------
+
+type transferSideRequest struct {
+	LedgerID     uuid.UUID        `json:"ledger_id"`
+	DueAccountID uuid.UUID        `json:"due_account_id"`
+	Reference    string           `json:"reference"`
+	Description  string           `json:"description"`
+	Metadata     metadataBody     `json:"metadata"`
+	Postings     []postingRequest `json:"postings"`
+}
+
+type createLedgerTransferRequest struct {
+	IdempotencyKey string              `json:"idempotency_key"`
+	Reference      string              `json:"reference"`
+	Description    string              `json:"description"`
+	EffectiveAt    *time.Time          `json:"effective_at"`
+	Source         transferSideRequest `json:"source"`
+	Target         transferSideRequest `json:"target"`
+}
+
+func (s transferSideRequest) toInput(name string) (app.TransferSideInput, error) {
+	md, err := s.Metadata.toMap()
+	if err != nil {
+		return app.TransferSideInput{}, err
+	}
+	in := app.TransferSideInput{
+		LedgerID: s.LedgerID, DueAccountID: s.DueAccountID, Reference: s.Reference,
+		Description: s.Description, Metadata: md, Postings: make([]app.PostingInput, len(s.Postings)),
+	}
+	for i, p := range s.Postings {
+		amount, err := p.Amount.toAmount()
+		if err != nil {
+			return app.TransferSideInput{}, fmt.Errorf("%w: %s.postings[%d].amount.amount must be a string-encoded integer",
+				app.ErrValidation, name, i)
+		}
+		in.Postings[i] = app.PostingInput{
+			AccountID: p.AccountID, Direction: domain.Direction(strings.ToUpper(p.Direction)), Amount: amount,
+		}
+	}
+	return in, nil
+}
+
+func (h *handler) createLedgerTransfer(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	var req createLedgerTransferRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	if req.IdempotencyKey == "" {
+		req.IdempotencyKey = r.Header.Get("Idempotency-Key")
+	}
+	source, err := req.Source.toInput("source")
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	target, err := req.Target.toInput("target")
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	tr, replayed, err := h.svc.CreateLedgerTransfer(r.Context(), tenantID, app.CreateLedgerTransferInput{
+		IdempotencyKey: req.IdempotencyKey, Reference: req.Reference, Description: req.Description,
+		EffectiveAt: req.EffectiveAt, Source: source, Target: target,
+	})
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	status := http.StatusCreated
+	if replayed {
+		w.Header().Set(idempotencyReplayHeader, "true")
+		status = http.StatusOK
+	}
+	httpx.WriteJSON(w, status, newLedgerTransferView(tr))
+}
+
+func (h *handler) getLedgerTransfer(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	tr, err := h.svc.GetLedgerTransfer(r.Context(), tenantID, id)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newLedgerTransferView(tr))
 }

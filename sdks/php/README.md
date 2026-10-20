@@ -72,7 +72,7 @@ Toda respuesta no-2xx lanza `LedgerCore\Exception\LedgerCoreException` con `stat
 
 ### Superficie completa
 
-`ledgers` create/list/listAll/get/setMetadataPolicy/coverage · `accounts` create/list/listAll/get/update/balances/entries/entriesAll · `transactions` create/list/listAll/get/post/discard/reverse · `holds` create/get/capture/release · `periods` create/list/listAll/transition · `adjustmentRequests` create/list/listAll/get/approve/reject/cancel/execute · `fxQuotes` create/get · `postingGroups` create/get · `postingRules` create/list/get · `postingEvents` create/get · `statements->get` · `trialBalance->get($ledgerId, $asOf = null)` · `providerPositions->get` · `webhooks->*`
+`ledgers` create/list/listAll/get/setMetadataPolicy/coverage · `accounts` create/list/listAll/get/update/balances/entries/entriesAll · `transactions` create/list/listAll/get/post/discard/reverse · `holds` create/get/capture/release · `periods` create/list/listAll/transition · `adjustmentRequests` create/list/listAll/get/approve/reject/cancel/execute · `fxQuotes` create/get · `postingGroups` create/get · `postingRules` create/list/get · `postingEvents` create/get · `ledgerTransfers` create/get · `statements->get` · `trialBalance->get($ledgerId, $asOf = null)` · `providerPositions->get` · `webhooks->*`
 
 ## Desarrollo
 
@@ -108,4 +108,4 @@ $txn = $lc->transactions->create(['ledger_id' => $ledger['id'], 'postings' => [/
 - **Webhooks**: `Webhook::verifySignature($rawBody, $header, $secret)` verifies `X-LedgerCore-Signature` in constant time with a 5-minute replay window; multiple `v1` entries (secret rotation, `previous_secret_expires_at` grace) verify if ANY matches.
 - **Typed exceptions**: non-2xx → `LedgerCoreException { status, errorCode, requestId }` with a stable code catalog in `LedgerCore\ErrorCode` (`validation_failed`, `invalid_cursor`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `idempotency_conflict`, `unbalanced_transaction`, `insufficient_funds`, `rate_limited`, `service_unavailable`, `internal`); bad credentials → `AuthenticationException`; network → `ConnectionException`.
 
-Full surface: `ledgers`, `accounts` (incl. `entries`), `transactions` (create/list/get/post/reverse), `holds`, `periods`, `adjustmentRequests`, `fxQuotes`, `postingGroups`, `postingRules`, `postingEvents`, `statements->get`, `trialBalance->get`, `providerPositions->get`, `webhooks` (subscriptions CRUD, deliveries, signature verification).
+Full surface: `ledgers`, `accounts` (incl. `entries`), `transactions` (create/list/get/post/reverse), `holds`, `periods`, `adjustmentRequests`, `fxQuotes`, `postingGroups`, `postingRules`, `postingEvents`, `ledgerTransfers`, `statements->get`, `trialBalance->get`, `providerPositions->get`, `webhooks` (subscriptions CRUD, deliveries, signature verification).

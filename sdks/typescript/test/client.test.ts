@@ -617,3 +617,43 @@ describe("postingEvents", () => {
     expect(calls[1]!.url).toBe("http://api.test/v1/posting-events/e1");
   });
 });
+
+describe("ledgerTransfers", () => {
+  it("create auto-generates the idempotency key and keeps a given one", async () => {
+    const transfer = {
+      id: "x1",
+      source: { ledger_id: "l1", due_account_id: "d1", transaction: { id: "t1", transfer_id: "x1" } },
+      target: { ledger_id: "l2", due_account_id: "d2", transaction: { id: "t2", transfer_id: "x1" } },
+    };
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(201, transfer),
+      () => json(200, transfer),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const side = (ledger_id: string, due_account_id: string) => ({
+      ledger_id,
+      due_account_id,
+      postings: [
+        { account_id: "a1", direction: "DEBIT" as const, amount: { asset: "USD", amount: "100" } },
+        { account_id: due_account_id, direction: "CREDIT" as const, amount: { asset: "USD", amount: "100" } },
+      ],
+    });
+    const params = { source: side("l1", "d1"), target: side("l2", "d2") };
+    const created = await lc.ledgerTransfers.create(params);
+    await lc.ledgerTransfers.create({ ...params, idempotencyKey: "xfer-1" });
+    expect(created.source.transaction.transfer_id).toBe("x1");
+    expect(calls[1]!.method).toBe("POST");
+    expect(calls[1]!.url).toBe("http://api.test/v1/ledger-transfers");
+    expect((calls[1]!.body as { idempotency_key: string }).idempotency_key).toMatch(UUID_V4);
+    expect(calls[1]!.body).toMatchObject(params);
+    expect((calls[2]!.body as { idempotency_key: string }).idempotency_key).toBe("xfer-1");
+  });
+
+  it("get hits the right path", async () => {
+    const { fetchMock, calls } = makeFetch([() => tokenResponse(), () => json(200, { id: "x1" })]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    await lc.ledgerTransfers.get("x1");
+    expect(calls[1]!.url).toBe("http://api.test/v1/ledger-transfers/x1");
+  });
+});

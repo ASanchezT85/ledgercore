@@ -13,6 +13,7 @@ use LedgerCore\Resources\Accounts;
 use LedgerCore\Resources\AdjustmentRequests;
 use LedgerCore\Resources\FxQuotes;
 use LedgerCore\Resources\Holds;
+use LedgerCore\Resources\LedgerTransfers;
 use LedgerCore\Resources\Ledgers;
 use LedgerCore\Resources\Periods;
 use LedgerCore\Resources\PostingEvents;
@@ -53,6 +54,7 @@ final class LedgerCore
     public readonly PostingGroups $postingGroups;
     public readonly PostingRules $postingRules;
     public readonly PostingEvents $postingEvents;
+    public readonly LedgerTransfers $ledgerTransfers;
     public readonly Statements $statements;
     public readonly TrialBalance $trialBalance;
     public readonly ProviderPositions $providerPositions;
@@ -91,6 +93,7 @@ final class LedgerCore
         $this->postingGroups = new PostingGroups($this);
         $this->postingRules = new PostingRules($this);
         $this->postingEvents = new PostingEvents($this);
+        $this->ledgerTransfers = new LedgerTransfers($this);
         $this->statements = new Statements($this);
         $this->trialBalance = new TrialBalance($this);
         $this->providerPositions = new ProviderPositions($this);

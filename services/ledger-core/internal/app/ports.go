@@ -155,4 +155,9 @@ type Store interface {
 	// replay.
 	BookPostingEvent(ctx context.Context, ev domain.PostingEvent, requestedVersion int, tmpl domain.Transaction) (domain.PostingEvent, domain.Transaction, bool, error)
 	GetPostingEvent(ctx context.Context, tenantID, id uuid.UUID) (domain.PostingEvent, domain.Transaction, error)
+
+	// CreateLedgerTransfer writes both sides of a transfer between ledgers in
+	// one database transaction (ADR-015). The bool result reports a replay.
+	CreateLedgerTransfer(ctx context.Context, t domain.LedgerTransfer) (domain.LedgerTransfer, bool, error)
+	GetLedgerTransfer(ctx context.Context, tenantID, id uuid.UUID) (domain.LedgerTransfer, error)
 }
