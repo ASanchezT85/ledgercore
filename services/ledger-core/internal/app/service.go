@@ -749,3 +749,124 @@ func (s *Service) ProviderPositions(ctx context.Context, tenantID uuid.UUID) ([]
 	}
 	return out, nil
 }
+
+// ---- FX quotes and posting groups (ADR-013) -------------------------------------
+
+// CreateFXQuoteInput carries the fields of a new FX quote.
+type CreateFXQuoteInput struct {
+	BaseAsset  string
+	QuoteAsset string
+	Rate       string
+	Source     string
+	QuotedAt   *time.Time // default now
+	ExpiresAt  time.Time
+}
+
+// CreateFXQuote stores an immutable rate: 1 BaseAsset = Rate QuoteAsset. It
+// must not be born expired.
+func (s *Service) CreateFXQuote(ctx context.Context, tenantID uuid.UUID, in CreateFXQuoteInput) (domain.FXQuote, error) {
+	now := s.now()
+	id, err := newID()
+	if err != nil {
+		return domain.FXQuote{}, err
+	}
+	q := domain.FXQuote{
+		ID: id, TenantID: tenantID, BaseAsset: in.BaseAsset, QuoteAsset: in.QuoteAsset,
+		Rate: in.Rate, Source: in.Source, QuotedAt: now, ExpiresAt: in.ExpiresAt.UTC(), CreatedAt: now,
+	}
+	if in.QuotedAt != nil {
+		q.QuotedAt = in.QuotedAt.UTC()
+	}
+	if err := q.Validate(); err != nil {
+		return domain.FXQuote{}, err
+	}
+	if !q.ExpiresAt.After(now) {
+		return domain.FXQuote{}, fmt.Errorf("%w: expires_at must be in the future", domain.ErrInvalidQuote)
+	}
+	return s.store.CreateFXQuote(ctx, q)
+}
+
+// GetFXQuote fetches one quote.
+func (s *Service) GetFXQuote(ctx context.Context, tenantID, id uuid.UUID) (domain.FXQuote, error) {
+	return s.store.GetFXQuote(ctx, tenantID, id)
+}
+
+// GroupTransactionInput is one member of a posting group as submitted.
+type GroupTransactionInput struct {
+	Reference   string
+	Description string
+	Metadata    map[string]string
+	Postings    []PostingInput
+}
+
+// CreatePostingGroupInput carries the fields of a new posting group.
+type CreatePostingGroupInput struct {
+	LedgerID       uuid.UUID
+	IdempotencyKey string
+	Reference      string
+	Description    string
+	EffectiveAt    *time.Time // shared by every member
+	FX             *domain.GroupFX
+	Transactions   []GroupTransactionInput
+}
+
+// CreatePostingGroup builds 2..100 posted single-asset members, keyed
+// "<idempotency_key>/<n>", and writes them atomically (ADR-013). The bool
+// result reports an idempotent replay.
+func (s *Service) CreatePostingGroup(ctx context.Context, tenantID uuid.UUID, in CreatePostingGroupInput) (domain.PostingGroup, bool, error) {
+	// Room for the "/<n>" suffix inside the 255-character member key.
+	if in.IdempotencyKey == "" || len(in.IdempotencyKey) > 240 {
+		return domain.PostingGroup{}, false, fmt.Errorf("%w: idempotency_key must be 1-240 characters", ErrValidation)
+	}
+	if in.LedgerID == uuid.Nil {
+		return domain.PostingGroup{}, false, fmt.Errorf("%w: ledger_id is required", ErrValidation)
+	}
+	if len(in.Transactions) < 2 || len(in.Transactions) > domain.MaxGroupMembers {
+		return domain.PostingGroup{}, false, fmt.Errorf("%w: a group has 2 to %d transactions, got %d",
+			domain.ErrInvalidGroup, domain.MaxGroupMembers, len(in.Transactions))
+	}
+	now := s.now()
+	id, err := newID()
+	if err != nil {
+		return domain.PostingGroup{}, false, err
+	}
+	g := domain.PostingGroup{
+		ID: id, TenantID: tenantID, LedgerID: in.LedgerID, IdempotencyKey: in.IdempotencyKey,
+		Reference: in.Reference, Description: in.Description, FX: in.FX, CreatedAt: now,
+		EffectiveAtProvided: in.EffectiveAt != nil,
+	}
+	effectiveAt := now
+	if in.EffectiveAt != nil {
+		effectiveAt = in.EffectiveAt.UTC()
+	}
+	for i, m := range in.Transactions {
+		if err := domain.ValidateMetadata(m.Metadata); err != nil {
+			return domain.PostingGroup{}, false, err
+		}
+		postings, err := buildPostings(m.Postings)
+		if err != nil {
+			return domain.PostingGroup{}, false, fmt.Errorf("transactions[%d]: %w", i, err)
+		}
+		tid, err := newID()
+		if err != nil {
+			return domain.PostingGroup{}, false, err
+		}
+		postedAt := now
+		g.Transactions = append(g.Transactions, domain.Transaction{
+			ID: tid, TenantID: tenantID, LedgerID: in.LedgerID,
+			Reference: m.Reference, Description: m.Description,
+			IdempotencyKey: fmt.Sprintf("%s/%d", in.IdempotencyKey, i+1),
+			Status:         domain.TransactionPosted, EffectiveAt: effectiveAt, EffectiveAtProvided: in.EffectiveAt != nil,
+			PostedAt: &postedAt, PostingGroupID: &id, Metadata: m.Metadata, Postings: postings, CreatedAt: now,
+		})
+	}
+	if err := domain.ValidateGroupMembers(g.Transactions); err != nil {
+		return domain.PostingGroup{}, false, err
+	}
+	return s.store.CreatePostingGroup(ctx, g)
+}
+
+// GetPostingGroup fetches one group with its members.
+func (s *Service) GetPostingGroup(ctx context.Context, tenantID, id uuid.UUID) (domain.PostingGroup, error) {
+	return s.store.GetPostingGroup(ctx, tenantID, id)
+}

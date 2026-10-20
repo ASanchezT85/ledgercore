@@ -26,6 +26,8 @@ final class ErrorCode
     public const ACCOUNT_NOT_POSTABLE = 'account_not_postable';
     public const PARENT_ACCOUNT_HAS_ACTIVITY = 'parent_account_has_activity';
     public const PERIOD_CLOSED = 'period_closed';
+    public const FX_QUOTE_EXPIRED = 'fx_quote_expired';
+    public const FX_RATE_MISMATCH = 'fx_rate_mismatch';
     public const APPROVAL_REQUIRED = 'approval_required';
     public const SELF_APPROVAL = 'self_approval';
     public const REQUEST_HASH_MISMATCH = 'request_hash_mismatch';
@@ -52,6 +54,8 @@ final class ErrorCode
         self::ACCOUNT_NOT_POSTABLE,
         self::PARENT_ACCOUNT_HAS_ACTIVITY,
         self::PERIOD_CLOSED,
+        self::FX_QUOTE_EXPIRED,
+        self::FX_RATE_MISMATCH,
         self::APPROVAL_REQUIRED,
         self::SELF_APPROVAL,
         self::REQUEST_HASH_MISMATCH,

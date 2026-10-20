@@ -14,6 +14,8 @@ import type {
   AdjustmentStatus,
   Balance,
   Coverage,
+  FXQuote,
+  FXQuoteCreateParams,
   Hold,
   HoldCaptureParams,
   HoldCreateParams,
@@ -24,6 +26,8 @@ import type {
   Period,
   PeriodCreateParams,
   PeriodStatus,
+  PostingGroup,
+  PostingGroupCreateParams,
   ProviderPositions,
   RotatedSecret,
   Statement,
@@ -425,6 +429,30 @@ export class LedgerCore {
     /** Writes the approved request's transaction; repeating returns the same transaction. */
     execute: (id: string): Promise<Transaction> =>
       this.request(`/v1/adjustment-requests/${encodeURIComponent(id)}/execute`, { method: "POST" }),
+  };
+
+  readonly fxQuotes = {
+    /** Records an immutable rate; not idempotent, every call creates a quote. */
+    create: (params: FXQuoteCreateParams): Promise<FXQuote> =>
+      this.request("/v1/fx-quotes", { method: "POST", body: params }),
+    get: (id: string): Promise<FXQuote> => this.request(`/v1/fx-quotes/${encodeURIComponent(id)}`),
+  };
+
+  readonly postingGroups = {
+    /**
+     * Writes two or more single-asset transactions atomically, optionally
+     * priced by an FX quote (`fx`). `idempotencyKey` covers the whole group:
+     * pass your own to make retries safe, or let the SDK generate a UUID v4.
+     */
+    create: (params: PostingGroupCreateParams): Promise<PostingGroup> => {
+      const { idempotencyKey, ...rest } = params;
+      return this.request("/v1/posting-groups", {
+        method: "POST",
+        body: { ...rest, idempotency_key: idempotencyKey ?? uuid() },
+      });
+    },
+    get: (id: string): Promise<PostingGroup> =>
+      this.request(`/v1/posting-groups/${encodeURIComponent(id)}`),
   };
 
   readonly statements = {

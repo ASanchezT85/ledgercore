@@ -131,4 +131,13 @@ type Store interface {
 	// links both, audited. An executed request returns its transaction with
 	// the bool result true.
 	ExecuteAdjustmentRequest(ctx context.Context, tenantID, id uuid.UUID, now time.Time) (domain.Transaction, bool, error)
+
+	// CreateFXQuote stores an immutable FX quote (ADR-013).
+	CreateFXQuote(ctx context.Context, q domain.FXQuote) (domain.FXQuote, error)
+	GetFXQuote(ctx context.Context, tenantID, id uuid.UUID) (domain.FXQuote, error)
+	// CreatePostingGroup writes the group and all its members in one database
+	// transaction, judging the conversion legs against the cited quote first.
+	// The bool result is true on an idempotent replay.
+	CreatePostingGroup(ctx context.Context, g domain.PostingGroup) (domain.PostingGroup, bool, error)
+	GetPostingGroup(ctx context.Context, tenantID, id uuid.UUID) (domain.PostingGroup, error)
 }

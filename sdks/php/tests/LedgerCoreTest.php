@@ -446,6 +446,63 @@ final class LedgerCoreTest extends TestCase
         self::assertSame(self::BASE . '/v1/accounts/a1/entries?asset=USD&limit=1&cursor=c2', $this->transport->calls[3]['url']);
     }
 
+    public function testFxQuotesCreateAndGet(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(201, ['id' => 'q1', 'base_asset' => 'USD', 'quote_asset' => 'EUR', 'rate' => '0.9213']);
+        $this->transport->queue(200, ['id' => 'q1']);
+
+        $lc = $this->client();
+        $params = ['base_asset' => 'USD', 'quote_asset' => 'EUR', 'rate' => '0.9213', 'source' => 'desk', 'expires_at' => '2026-10-19T12:05:00Z'];
+        $created = $lc->fxQuotes->create($params);
+        $lc->fxQuotes->get('q1');
+
+        self::assertSame('0.9213', $created['rate']);
+        self::assertSame('POST', $this->transport->calls[1]['method']);
+        self::assertSame(self::BASE . '/v1/fx-quotes', $this->transport->calls[1]['url']);
+        self::assertSame($params, $this->transport->calls[1]['body']);
+        self::assertSame(self::BASE . '/v1/fx-quotes/q1', $this->transport->calls[2]['url']);
+    }
+
+    public function testPostingGroupCreateGeneratesIdempotencyKeyAndKeepsGivenOne(): void
+    {
+        $group = ['id' => 'g1', 'fx' => null, 'transactions' => [['id' => 't1', 'posting_group_id' => 'g1']]];
+        $this->transport->queueToken();
+        $this->transport->queue(201, $group);
+        $this->transport->queue(200, $group);
+
+        $lc = $this->client();
+        $member = static fn (string $asset): array => ['postings' => [
+            ['account_id' => 'a1', 'direction' => 'DEBIT', 'amount' => ['asset' => $asset, 'amount' => '100']],
+            ['account_id' => 'a2', 'direction' => 'CREDIT', 'amount' => ['asset' => $asset, 'amount' => '100']],
+        ]];
+        $params = [
+            'ledger_id' => 'l1',
+            'fx' => ['quote_id' => 'q1', 'account_id' => 'fx1'],
+            'transactions' => [$member('USD'), $member('EUR')],
+        ];
+        $created = $lc->postingGroups->create($params);
+        $lc->postingGroups->create($params + ['idempotency_key' => 'fx-1']);
+
+        self::assertSame('g1', $created['transactions'][0]['posting_group_id']);
+        self::assertSame('POST', $this->transport->calls[1]['method']);
+        self::assertSame(self::BASE . '/v1/posting-groups', $this->transport->calls[1]['url']);
+        self::assertMatchesRegularExpression(self::UUID_V4, $this->transport->calls[1]['body']['idempotency_key']);
+        self::assertSame($params['fx'], $this->transport->calls[1]['body']['fx']);
+        self::assertSame($params['transactions'], $this->transport->calls[1]['body']['transactions']);
+        self::assertSame('fx-1', $this->transport->calls[2]['body']['idempotency_key']);
+    }
+
+    public function testPostingGroupGet(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(200, ['id' => 'g1']);
+
+        $this->client()->postingGroups->get('g1');
+
+        self::assertSame(self::BASE . '/v1/posting-groups/g1', $this->transport->calls[1]['url']);
+    }
+
     public function testBuildsQueryStringsFromParams(): void
     {
         $this->transport->queueToken();
