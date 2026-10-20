@@ -4,6 +4,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -231,6 +232,28 @@ func parseUnits(w http.ResponseWriter, r *http.Request, field, v string) (int64,
 		return 0, false
 	}
 	return n, true
+}
+
+type callbackJSON struct {
+	ID              uuid.UUID       `json:"id"`
+	SourceID        uuid.UUID       `json:"source_id"`
+	EventID         string          `json:"event_id"`
+	EventType       string          `json:"event_type"`
+	OccurredAt      time.Time       `json:"occurred_at"`
+	Data            json.RawMessage `json:"data"`
+	Status          string          `json:"status"`
+	ExternalID      *uuid.UUID      `json:"external_id"`
+	Duplicates      int             `json:"duplicates"`
+	LastDuplicateAt *time.Time      `json:"last_duplicate_at"`
+	ReceivedAt      time.Time       `json:"received_at"`
+}
+
+func toCallbackJSON(c domain.Callback) callbackJSON {
+	return callbackJSON{
+		ID: c.ID, SourceID: c.SourceID, EventID: c.EventID, EventType: c.EventType, OccurredAt: c.OccurredAt,
+		Data: c.Data, Status: string(c.Status), ExternalID: c.ExternalID, Duplicates: c.Duplicates,
+		LastDuplicateAt: c.LastDuplicateAt, ReceivedAt: c.ReceivedAt,
+	}
 }
 
 type summaryJSON struct {
@@ -545,6 +568,69 @@ func (s *Server) listSettlementBatches(w http.ResponseWriter, r *http.Request) {
 	resp := httpx.ListResponse[settlementBatchJSON]{Data: make([]settlementBatchJSON, 0, len(items)), NextCursor: next}
 	for _, b := range items {
 		resp.Data = append(resp.Data, toSettlementBatchJSON(b))
+	}
+	httpx.WriteJSON(w, http.StatusOK, resp)
+}
+
+// receiveCallback answers 201 for a new event and 200 for a redelivery of a
+// known one (same canonical payload), so a provider retry is harmless.
+func (s *Server) receiveCallback(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := tenant(w, r)
+	if !ok {
+		return
+	}
+	sourceID, ok := pathUUID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		EventID    string          `json:"event_id"`
+		EventType  string          `json:"event_type"`
+		OccurredAt time.Time       `json:"occurred_at"`
+		Data       json.RawMessage `json:"data"`
+	}
+	if err := httpx.DecodeJSON(w, r, &body); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	c, duplicate, err := s.svc.ReceiveCallback(r.Context(), tenantID, domain.Callback{
+		SourceID: sourceID, EventID: body.EventID, EventType: body.EventType, OccurredAt: body.OccurredAt, Data: body.Data,
+	})
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	status := http.StatusCreated
+	if duplicate {
+		status = http.StatusOK
+	}
+	httpx.WriteJSON(w, status, toCallbackJSON(c))
+}
+
+func (s *Server) listCallbacks(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := tenant(w, r)
+	if !ok {
+		return
+	}
+	sourceID, ok := pathUUID(w, r)
+	if !ok {
+		return
+	}
+	page, ok := httpx.ParsePage(w, r)
+	if !ok {
+		return
+	}
+	items, err := s.svc.ListCallbacks(r.Context(), tenantID, sourceID, r.URL.Query().Get("status"), page.FetchLimit(), page.Cursor)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	items, next := httpx.Window(items, page.Limit, func(c domain.Callback) httpx.Cursor {
+		return httpx.Cursor{CreatedAt: c.ReceivedAt, ID: c.ID}
+	})
+	resp := httpx.ListResponse[callbackJSON]{Data: make([]callbackJSON, 0, len(items)), NextCursor: next}
+	for _, c := range items {
+		resp.Data = append(resp.Data, toCallbackJSON(c))
 	}
 	httpx.WriteJSON(w, http.StatusOK, resp)
 }

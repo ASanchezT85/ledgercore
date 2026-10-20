@@ -61,6 +61,14 @@ type TxStore interface {
 	BatchCaptured(ctx context.Context, b domain.SettlementBatch) (int64, error)
 	ExternalsByRef(ctx context.Context, sourceID uuid.UUID, ref string) ([]domain.ExternalTransaction, error)
 
+	// GetCallback locks the source's callback with that event id.
+	GetCallback(ctx context.Context, sourceID uuid.UUID, eventID string) (domain.Callback, error)
+	// InsertCallback fails with domain.ErrConflict when a concurrent
+	// delivery of the same event won.
+	InsertCallback(ctx context.Context, c domain.Callback) error
+	MarkCallbackDuplicate(ctx context.Context, id uuid.UUID) (domain.Callback, error)
+	ListCallbacks(ctx context.Context, sourceID uuid.UUID, status domain.CallbackStatus, limit int, cursor httpx.Cursor) ([]domain.Callback, error)
+
 	// InsertMatchRule stores the source's next rule version and returns it.
 	InsertMatchRule(ctx context.Context, r domain.MatchRule) (domain.MatchRule, error)
 	ListMatchRules(ctx context.Context, sourceID uuid.UUID) ([]domain.MatchRule, error)
@@ -502,6 +510,89 @@ func newDiscrepancy(tenantID, sourceID uuid.UUID, runID *uuid.UUID, kind domain.
 	}
 	d.SetSeverity(domain.DefaultSeverity(kind))
 	return d
+}
+
+// ReceiveCallback puts a provider callback in the source's inbox. The first
+// delivery of an event is stored and, for a "transaction" event, becomes a
+// statement row of the source (picked up by the next run). A redelivery with
+// the same canonical payload returns the stored callback with duplicate=true;
+// the same event id with a different payload is a conflict.
+func (s *Service) ReceiveCallback(ctx context.Context, tenantID uuid.UUID, c domain.Callback) (domain.Callback, bool, error) {
+	if err := domain.PrepareCallback(&c); err != nil {
+		return domain.Callback{}, false, invalid("%s", err.Error())
+	}
+	var row *domain.StatementRow
+	if c.EventType == domain.CallbackTypeTransaction {
+		r, err := domain.CallbackRow(c)
+		if err != nil {
+			return domain.Callback{}, false, invalid("%s", err.Error())
+		}
+		row = &r
+	}
+	var out domain.Callback
+	var duplicate bool
+	receive := func(tx TxStore) error {
+		if _, err := tx.GetSource(ctx, c.SourceID); err != nil {
+			return err
+		}
+		prev, err := tx.GetCallback(ctx, c.SourceID, c.EventID)
+		switch {
+		case err == nil && prev.PayloadHash != c.PayloadHash:
+			return fmt.Errorf("%w: event_id %q was already received with a different payload", domain.ErrConflict, c.EventID)
+		case err == nil:
+			duplicate = true
+			out, err = tx.MarkCallbackDuplicate(ctx, prev.ID)
+			return err
+		case !errors.Is(err, domain.ErrNotFound):
+			return err
+		}
+		now := time.Now().UTC()
+		c.ID, c.TenantID, c.ReceivedAt, c.Status = newID(), tenantID, now, domain.CallbackIgnored
+		if row != nil {
+			imp := domain.Import{ID: newID(), TenantID: tenantID, SourceID: c.SourceID,
+				Filename: "callback:" + c.EventID, Status: domain.ImportProcessed, RowCount: 1, CreatedAt: now}
+			if err := tx.InsertImport(ctx, imp); err != nil {
+				return err
+			}
+			ext := domain.ExternalTransaction{ID: newID(), TenantID: tenantID, ImportID: imp.ID, SourceID: c.SourceID,
+				ExternalRef: row.ExternalRef, Amount: row.AmountUnits, Asset: row.Asset, Direction: row.Direction,
+				OccurredAt: row.OccurredAt, Raw: row.Raw, MatchStatus: domain.MatchUnmatched}
+			if err := tx.InsertExternalTransactions(ctx, []domain.ExternalTransaction{ext}); err != nil {
+				return err
+			}
+			c.Status, c.ExternalID = domain.CallbackProcessed, &ext.ID
+		}
+		out = c
+		return tx.InsertCallback(ctx, c)
+	}
+	err := s.store.Within(ctx, tenantID, receive)
+	if errors.Is(err, domain.ErrConflict) && !duplicate {
+		// A concurrent first delivery won the insert (or the payload really
+		// differs): run once more, which now sees the stored callback.
+		err = s.store.Within(ctx, tenantID, receive)
+	}
+	if err != nil {
+		return domain.Callback{}, false, err
+	}
+	return out, duplicate, nil
+}
+
+// ListCallbacks pages a source's inbox, newest first.
+func (s *Service) ListCallbacks(ctx context.Context, tenantID, sourceID uuid.UUID, status string, limit int, cursor httpx.Cursor) ([]domain.Callback, error) {
+	st := domain.CallbackStatus(status)
+	if st != "" && !domain.ValidCallbackStatus(st) {
+		return nil, invalid("status must be processed or ignored")
+	}
+	var out []domain.Callback
+	err := s.store.Within(ctx, tenantID, func(tx TxStore) error {
+		if _, err := tx.GetSource(ctx, sourceID); err != nil {
+			return err
+		}
+		var err error
+		out, err = tx.ListCallbacks(ctx, sourceID, st, limit, cursor)
+		return err
+	})
+	return out, err
 }
 
 // GetRun returns one run of the tenant.

@@ -55,6 +55,8 @@ Auth: JWT EdDSA validado contra el JWKS de identity (`ident.RequireAuth`). En de
 | GET | `/v1/reconciliation/sources/{id}/custody-balances` | Lista los saldos registrados de la fuente, el más nuevo primero (paginado) |
 | POST | `/v1/reconciliation/sources/{id}/settlement-batches` | Declara un lote de liquidación `{batch_ref, account_id, metadata_key?, asset, gross, fees?}`; se evalúa al crearlo. 409 si la fuente ya tiene ese `batch_ref` |
 | GET | `/v1/reconciliation/sources/{id}/settlement-batches?status=` | Lista los lotes de la fuente (paginado); filtro opcional `status` (`open\|settled\|mismatched`) |
+| POST | `/v1/reconciliation/sources/{id}/callbacks` | Recibe un evento del proveedor `{event_id, event_type, occurred_at, data}`: 201 si es nuevo, 200 si es una reentrega con el mismo payload canónico (suma `duplicates`), 409 si el mismo `event_id` llega con otro payload (ver [Inbox de callbacks de proveedor](#inbox-de-callbacks-de-proveedor)) |
+| GET | `/v1/reconciliation/sources/{id}/callbacks?status=` | Lista los callbacks de la fuente, el más nuevo primero (paginado); filtro opcional `status` (`processed\|ignored`) |
 | POST | `/v1/reconciliation/runs` | `{source_id, rule_version?}` — ejecuta el matcher síncronamente; `rule_version` 0 u omitido = última versión o la regla incorporada. 409 si un run concurrente ya emparejó una fila o asiento |
 | GET | `/v1/reconciliation/runs/{id}` | Detalle de un run (incluye `rule_version`; 0 = regla incorporada) |
 | GET | `/v1/reconciliation/reports` | Resumen por fuente: matched/unmatched/disputed + discrepancias abiertas y vencidas (`overdue_discrepancies`) |
@@ -148,6 +150,38 @@ El matching (arriba) empareja *líneas* del extracto con asientos. Dos controles
 `settled` y `mismatched` son finales; el lote solo se evalúa mientras está `open` (`OpenSettlementBatches` los bloquea `FOR UPDATE`). La fila del payout solo se referencia: el matching ADR-010 sigue emparejándola con el asiento de payout del ledger. Los reembolsos dentro de un lote no se netean todavía (se agregaría un campo `refunds` cuando un PSP los reporte aparte).
 
 **Discrepancias sin run.** Estas excepciones se crean fuera de un run (o en el run que evaluó el lote), así que toda discrepancia ahora lleva `source_id` y `run_id` puede ser `null` (migración recon `0006`, que rellena `source_id` desde el run de cada fila existente). **Los kinds `balance_mismatch` y `settlement_mismatch` aún no se publican como `recon.discrepancy.detected`**: el evento exige `run_id` y no tiene esos kinds. Se ven por la API y por la cola de vencidas (`overdue=true`).
+
+## Inbox de callbacks de proveedor
+
+Los proveedores (PSP, rieles de payout) además de extractos empujan eventos, y los entregan **al menos una vez**: el mismo evento vuelve por timeouts, reintentos y reenvíos manuales. [ADR-012](../../docs/adr/ADR-012-provider-callback-inbox.md) los recibe sin contar nada dos veces (`recon.provider_callbacks`, migración recon `0007`).
+
+- **Una vez por `(fuente, event_id)`:** `UNIQUE (source_id, event_id)`, con el id que da el proveedor.
+- **Duplicado = mismo `event_id` y mismo payload canónico.** El hash cubre `event_type`, `occurred_at` (UTC) y `data` re-codificado con llaves ordenadas y números tal cual; reordenar llaves, cambiar espacios o la zona horaria sigue siendo duplicado. Responde `200` con el callback guardado y suma `duplicates` (y `last_duplicate_at`); no se reprocesa nada. El mismo `event_id` con otro payload es `409`.
+- **Primeras entregas concurrentes:** la que pierde el insert único reintenta una vez, encuentra la fila ganadora y queda como duplicada, no como error.
+- **Solo `transaction` tiene efecto:** `data = {external_ref, amount (unidades mínimas, string), asset, direction?}` se convierte en una fila del extracto de la fuente, bajo su propio import `callback:<event_id>`; el siguiente run la empareja con la regla de la fuente (ADR-010). Cualquier otro `event_type` se guarda como `ignored`, solo como evidencia.
+- **Evidencia inmutable:** el trigger `provider_callbacks_guard` solo deja cambiar `duplicates` y `last_duplicate_at`.
+- **Quién llama:** la ruta va detrás de la auth de la plataforma (JWT, `reconciliation:write`). La integración del tenant recibe el webhook del proveedor, verifica su firma con el secreto del proveedor, mapea el evento a esta forma y lo reenvía; recon no guarda secretos de proveedores. Que el proveedor llame directo (firmas por fuente y endpoint público) queda para otro cambio.
+
+```bash
+TENANT=1f0a6a2e-9c1b-7f2e-8a11-3c5d7e9f0b21
+SOURCE=<id de la fuente>
+
+# Primera entrega: 201, status "processed", external_id con la fila creada
+curl -s -i -X POST localhost:8083/v1/reconciliation/sources/$SOURCE/callbacks \
+  -H "X-Tenant-Id: $TENANT" -H 'Content-Type: application/json' \
+  -d '{"event_id":"evt_9f3a1c","event_type":"transaction","occurred_at":"2026-10-19T09:30:00Z",
+       "data":{"external_ref":"PSP-TX-20261019-0042","amount":"12500","asset":"USD","direction":"CREDIT"}}'
+
+# Reentrega (aunque cambie el orden de las llaves): 200, "duplicates": 1
+curl -s -i -X POST localhost:8083/v1/reconciliation/sources/$SOURCE/callbacks \
+  -H "X-Tenant-Id: $TENANT" -H 'Content-Type: application/json' \
+  -d '{"event_type":"transaction","event_id":"evt_9f3a1c","occurred_at":"2026-10-19T09:30:00Z",
+       "data":{"asset":"USD","amount":"12500","external_ref":"PSP-TX-20261019-0042","direction":"CREDIT"}}'
+
+# Lista (solo los procesados)
+curl -s "localhost:8083/v1/reconciliation/sources/$SOURCE/callbacks?status=processed" \
+  -H "X-Tenant-Id: $TENANT"
+```
 
 ## Excepciones: dueño, severidad, SLA y antigüedad
 

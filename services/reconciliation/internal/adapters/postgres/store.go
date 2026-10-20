@@ -757,6 +757,87 @@ func (t *txStore) ExternalsByRef(ctx context.Context, sourceID uuid.UUID, ref st
 	return scanExternals(rows)
 }
 
+const callbackColumns = `id, tenant_id, source_id, event_id, event_type, occurred_at, data, payload_hash,
+	status, external_id, duplicates, last_duplicate_at, received_at`
+
+func scanCallback(row pgx.Row) (domain.Callback, error) {
+	var c domain.Callback
+	var status string
+	var data []byte
+	if err := row.Scan(&c.ID, &c.TenantID, &c.SourceID, &c.EventID, &c.EventType, &c.OccurredAt, &data,
+		&c.PayloadHash, &status, &c.ExternalID, &c.Duplicates, &c.LastDuplicateAt, &c.ReceivedAt); err != nil {
+		return domain.Callback{}, err
+	}
+	c.Data, c.Status = data, domain.CallbackStatus(status)
+	return c, nil
+}
+
+// GetCallback locks and returns the source's callback with that provider
+// event id, or ErrNotFound.
+func (t *txStore) GetCallback(ctx context.Context, sourceID uuid.UUID, eventID string) (domain.Callback, error) {
+	c, err := scanCallback(t.tx.QueryRow(ctx, `SELECT `+callbackColumns+` FROM provider_callbacks
+		WHERE source_id = $1 AND event_id = $2 FOR UPDATE`, sourceID, eventID))
+	if err != nil {
+		return domain.Callback{}, notFound(err)
+	}
+	return c, nil
+}
+
+// InsertCallback fails with domain.ErrConflict when a concurrent delivery
+// of the same event won the insert.
+func (t *txStore) InsertCallback(ctx context.Context, c domain.Callback) error {
+	_, err := t.tx.Exec(ctx, `
+		INSERT INTO provider_callbacks
+			(id, tenant_id, source_id, event_id, event_type, occurred_at, data, payload_hash, status, external_id, received_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11)`,
+		c.ID, c.TenantID, c.SourceID, c.EventID, c.EventType, c.OccurredAt, []byte(c.Data), c.PayloadHash,
+		string(c.Status), c.ExternalID, c.ReceivedAt)
+	if isUniqueViolation(err) {
+		return fmt.Errorf("%w: callback %q was delivered concurrently", domain.ErrConflict, c.EventID)
+	}
+	if err != nil {
+		return fmt.Errorf("postgres: insert callback: %w", err)
+	}
+	return nil
+}
+
+// MarkCallbackDuplicate counts one more delivery of a known event.
+func (t *txStore) MarkCallbackDuplicate(ctx context.Context, id uuid.UUID) (domain.Callback, error) {
+	c, err := scanCallback(t.tx.QueryRow(ctx, `
+		UPDATE provider_callbacks SET duplicates = duplicates + 1, last_duplicate_at = now()
+		WHERE id = $1 RETURNING `+callbackColumns, id))
+	if err != nil {
+		return domain.Callback{}, fmt.Errorf("postgres: mark callback duplicate: %w", err)
+	}
+	return c, nil
+}
+
+// ListCallbacks pages a source's inbox, newest first; status "" lists all.
+func (t *txStore) ListCallbacks(ctx context.Context, sourceID uuid.UUID, status domain.CallbackStatus, limit int, cursor httpx.Cursor) ([]domain.Callback, error) {
+	var cAt, cID any
+	if !cursor.IsZero() {
+		cAt, cID = cursor.CreatedAt, cursor.ID
+	}
+	rows, err := t.tx.Query(ctx, `SELECT `+callbackColumns+` FROM provider_callbacks
+		WHERE source_id = $1 AND ($2 = '' OR status = $2)
+		  AND ($3::timestamptz IS NULL OR (received_at, id) < ($3, $4::uuid))
+		ORDER BY received_at DESC, id DESC
+		LIMIT $5`, sourceID, string(status), cAt, cID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list callbacks: %w", err)
+	}
+	defer rows.Close()
+	out := []domain.Callback{}
+	for rows.Next() {
+		c, err := scanCallback(rows)
+		if err != nil {
+			return nil, fmt.Errorf("postgres: scan callback: %w", err)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 func isUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
