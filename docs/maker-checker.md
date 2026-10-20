@@ -23,7 +23,10 @@ dos distintas (los *checkers*).
   Se agrega cuando un cliente lo pida.
 
 Un ajuste enviado a `POST /v1/transactions` responde 422 `approval_required`
-(si además viola las reglas de periodo, gana el error de periodo).
+(si además viola las reglas de periodo, gana el error de periodo). Un ajuste
+nunca es un draft: con `status: draft` responde 400 `validation_failed` antes
+que cualquier otra regla, porque ni siquiera una solicitud aprobada lo
+escribiría así.
 
 ## Flujo
 
@@ -45,7 +48,8 @@ cualquiera: POST /v1/adjustment-requests/{id}/execute  -> 201 transacción (post
   puede aprobar (403 `self_approval`), cada identidad aprueba una sola vez
   (409 `conflict`) y el hash debe ser el de la solicitud (409
   `request_hash_mismatch`). La segunda aprobación la pasa a `approved`.
-- **Ejecutar:** escribe la transacción por el camino normal (periodos, lista
+- **Ejecutar:** escribe la transacción **`posted`, en un paso**, nunca un
+  draft (ADR-009), por el camino normal (periodos, lista
   blanca, sobregiro, cadena de hashes) con idempotency key
   `adjustment-request:<id>`, y enlaza solicitud ↔ transacción
   (`transaction_id` en la solicitud, `adjusts_period_id` en la transacción).
@@ -128,6 +132,10 @@ para cualquier escritor, SQL directo incluido:
 - `transactions_require_approval`: un `INSERT` en `transactions` con
   `adjusts_period_id` exige una solicitud `executed` enlazada a esa
   transacción, del mismo libro, periodo y fecha.
+- `transactions_adjustment_not_draft` (migración `0024`): un ajuste nunca es
+  `draft`, aunque quien escribe marque la solicitud `executed` a mano. Es
+  `NOT VALID`: no revisa las filas anteriores a `0018`, que igual se pueden
+  postear o descartar.
 
 La base no puede saber quién está detrás de una conexión: hace cumplir la
 estructura (actores distintos, hash, orden); las identidades las pone la API.

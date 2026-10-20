@@ -341,3 +341,52 @@ func TestAdjustmentRequestLifecycleAndDatabaseGuards(t *testing.T) {
 		t.Fatalf("pending list = (%v, %v), want only %s with its approval", list, err, r.ID)
 	}
 }
+
+// TestAdjustmentsAreNeverDrafts: maker-checker never writes a draft (ADR-009).
+// The store refuses a draft adjustment, and so does the database for a writer
+// that fakes the execution in SQL: it marks an approved request executed and
+// inserts the linked transaction itself. Posted, the same forgery passes the
+// approval trigger, so the draft is refused by transactions_adjustment_not_draft.
+func TestAdjustmentsAreNeverDrafts(t *testing.T) {
+	s, pool := newTestStore(t)
+	f := newFixture(t, s)
+	ctx := context.Background()
+	base, last, _ := twoPeriods(t, s, f)
+	inLast := base.Add(-90 * time.Minute)
+	transition(t, s, f, last, domain.PeriodSoftClosed)
+
+	draft := datedTx(f, "nd-store", inLast, &last.ID)
+	draft.Status, draft.PostedAt = domain.TransactionDraft, nil
+	if _, _, err := s.CreateTransaction(ctx, draft); !errors.Is(err, domain.ErrInvalidAdjustment) {
+		t.Fatalf("draft adjustment through the store = %v, want ErrInvalidAdjustment", err)
+	}
+
+	forge := func(key string, status domain.TransactionStatus) error {
+		r, _, err := s.CreateAdjustmentRequest(apiContext(t, "req-create", maker), proposal(f, key, inLast, &last.ID))
+		if err != nil {
+			t.Fatalf("create request %s: %v", key, err)
+		}
+		r = approveTwice(t, s, r)
+		tx, err := r.Transaction(uuid.NewV7, time.Now().UTC())
+		if err != nil {
+			t.Fatalf("build transaction: %v", err)
+		}
+		if status == domain.TransactionDraft {
+			tx.Status, tx.PostedAt = domain.TransactionDraft, nil
+		}
+		return mapErr(pgxutil.WithTenantTx(ctx, pool, f.tenantID, func(q pgx.Tx) error {
+			if _, err := q.Exec(ctx, `UPDATE adjustment_requests SET status = 'executed', transaction_id = $2, updated_at = now() WHERE id = $1`,
+				r.ID, tx.ID); err != nil {
+				return err
+			}
+			return insertTransactionTx(ctx, q, tx)
+		}))
+	}
+	if err := forge("nd-posted", domain.TransactionPosted); err != nil {
+		t.Fatalf("forged posted execution = %v, want accepted (control)", err)
+	}
+	err := forge("nd-draft", domain.TransactionDraft)
+	if !errors.Is(err, domain.ErrInvalidAdjustment) || !strings.Contains(err.Error(), "transactions_adjustment_not_draft") {
+		t.Fatalf("forged draft execution = %v, want the transactions_adjustment_not_draft CHECK", err)
+	}
+}
