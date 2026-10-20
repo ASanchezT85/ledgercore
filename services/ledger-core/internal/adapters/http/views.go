@@ -224,6 +224,7 @@ type transactionView struct {
 	Reverses       *uuid.UUID        `json:"reverses"`
 	AdjustsPeriod  *uuid.UUID        `json:"adjusts_period_id"`
 	PostingGroup   *uuid.UUID        `json:"posting_group_id"`
+	PostingRule    *uuid.UUID        `json:"posting_rule_id"`
 	EffectiveAt    time.Time         `json:"effective_at"`
 	CreatedAt      time.Time         `json:"created_at"`
 	PostedAt       *time.Time        `json:"posted_at"`
@@ -252,6 +253,7 @@ func newTransactionView(t domain.Transaction) transactionView {
 		Reverses:       t.ReversesID,
 		AdjustsPeriod:  t.AdjustsPeriodID,
 		PostingGroup:   t.PostingGroupID,
+		PostingRule:    t.PostingRuleID,
 		EffectiveAt:    t.EffectiveAt,
 		CreatedAt:      t.CreatedAt,
 		PostedAt:       t.PostedAt,
@@ -626,4 +628,52 @@ func newPostingGroupView(g domain.PostingGroup) postingGroupView {
 		v.Transactions[i] = newTransactionView(t)
 	}
 	return v
+}
+
+type postingRuleView struct {
+	ID          uuid.UUID         `json:"id"`
+	LedgerID    uuid.UUID         `json:"ledger_id"`
+	EventType   string            `json:"event_type"`
+	Version     int               `json:"version"`
+	Description string            `json:"description,omitempty"`
+	Lines       []domain.RuleLine `json:"lines"`
+	RuleHash    string            `json:"rule_hash"`
+	CreatedAt   time.Time         `json:"created_at"`
+}
+
+func newPostingRuleView(r domain.PostingRule) postingRuleView {
+	return postingRuleView{
+		ID: r.ID, LedgerID: r.LedgerID, EventType: r.EventType, Version: r.Version, Description: r.Description,
+		Lines: r.Lines, RuleHash: hex.EncodeToString(r.RuleHash), CreatedAt: r.CreatedAt,
+	}
+}
+
+type postingEventView struct {
+	ID             uuid.UUID            `json:"id"`
+	LedgerID       uuid.UUID            `json:"ledger_id"`
+	EventType      string               `json:"event_type"`
+	IdempotencyKey string               `json:"idempotency_key"`
+	RuleID         uuid.UUID            `json:"rule_id"`
+	RuleVersion    int                  `json:"rule_version"`
+	Asset          string               `json:"asset,omitempty"`
+	Amounts        map[string]string    `json:"amounts"`
+	Accounts       map[string]uuid.UUID `json:"accounts"`
+	Transaction    transactionView      `json:"transaction"`
+	CreatedAt      time.Time            `json:"created_at"`
+}
+
+func newPostingEventView(ev domain.PostingEvent, t domain.Transaction) postingEventView {
+	amounts := make(map[string]string, len(ev.Params.Amounts))
+	for k, v := range ev.Params.Amounts {
+		amounts[k] = strconv.FormatInt(v, 10)
+	}
+	accounts := ev.Params.Accounts
+	if accounts == nil {
+		accounts = map[string]uuid.UUID{}
+	}
+	return postingEventView{
+		ID: ev.ID, LedgerID: ev.LedgerID, EventType: ev.EventType, IdempotencyKey: ev.IdempotencyKey,
+		RuleID: ev.RuleID, RuleVersion: ev.RuleVersion, Asset: ev.Params.Asset, Amounts: amounts,
+		Accounts: accounts, Transaction: newTransactionView(t), CreatedAt: ev.CreatedAt,
+	}
 }

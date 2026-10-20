@@ -157,6 +157,8 @@ export interface Transaction {
   adjusts_period_id?: string | null;
   /** The posting group this transaction belongs to; null for a standalone transaction. */
   posting_group_id?: string | null;
+  /** The posting rule version this transaction was booked through; null when it was not booked from an event. */
+  posting_rule_id?: string | null;
   effective_at: string;
   created_at: string;
   posted_at: string | null;
@@ -368,6 +370,78 @@ export interface PostingGroupCreateParams {
   fx?: GroupFX;
   /** Two or more single-asset transactions, written atomically. */
   transactions: GroupTransactionParams[];
+}
+
+// ---- Posting rules and canonical events -----------------------------------
+
+/** One line template of a posting rule: exactly one of `account_id` and `account`. */
+export interface RuleLine {
+  /** Fixed account this line always posts to. */
+  account_id?: string;
+  /** Account role; the event supplies the account in `accounts`. */
+  account?: string;
+  direction: Direction;
+  /** Name of one of the event's `amounts`. */
+  amount: string;
+  /** Defaults to the event's asset. */
+  asset?: string;
+}
+
+/** An immutable version of the mapping from an event type to transaction lines. */
+export interface PostingRule {
+  id: string;
+  ledger_id: string;
+  event_type: string;
+  version: number;
+  description?: string;
+  lines: RuleLine[];
+  /** Hex SHA-256 of the rule's event type and lines. */
+  rule_hash: string;
+  created_at: string;
+}
+
+export interface PostingRuleCreateParams {
+  ledger_id: string;
+  /** `^[a-z0-9][a-z0-9._-]{0,63}$`. */
+  event_type: string;
+  description?: string;
+  /** 2 to 100 lines, at least one DEBIT and one CREDIT. */
+  lines: RuleLine[];
+}
+
+export interface PostingEvent {
+  id: string;
+  ledger_id: string;
+  event_type: string;
+  idempotency_key: string;
+  rule_id: string;
+  rule_version: number;
+  asset?: string;
+  /** Amount name to string-encoded integer in minor units. */
+  amounts: Record<string, string>;
+  /** Account role to account id. */
+  accounts: Record<string, string>;
+  transaction: Transaction;
+  created_at: string;
+}
+
+export interface PostingEventCreateParams {
+  ledger_id: string;
+  event_type: string;
+  /** Generated (UUID v4) by the SDK when omitted. Max 240 chars. */
+  idempotencyKey?: string;
+  /** 0 or omitted applies the latest version of the rule. */
+  rule_version?: number;
+  reference?: string;
+  description?: string;
+  effective_at?: string;
+  metadata?: MetadataInput;
+  /** Asset for the rule lines that name none. */
+  asset?: string;
+  /** Amount name to string-encoded integer (minor units); exactly the names the rule uses. */
+  amounts: Record<string, string>;
+  /** Account role to account id; exactly the roles the rule uses. */
+  accounts?: Record<string, string>;
 }
 
 // ---- Reports --------------------------------------------------------------

@@ -1,0 +1,229 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package postgres
+
+import (
+	"context"
+	"errors"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ASanchezT85/ledgercore/libs/go/pgxutil"
+
+	"github.com/ASanchezT85/ledgercore/services/ledger-core/internal/app"
+	"github.com/ASanchezT85/ledgercore/services/ledger-core/internal/domain"
+)
+
+// publishDepositRules publishes deposit.settled v1 (cash debited the gross,
+// the wallet role credited the net, fees credited the fee) and v2 (no fee).
+func publishDepositRules(t *testing.T, svc *app.Service, f fixture) (v1, v2 domain.PostingRule) {
+	t.Helper()
+	ctx := context.Background()
+	var err error
+	v1, err = svc.CreatePostingRule(ctx, f.tenantID, app.CreatePostingRuleInput{
+		LedgerID: f.ledger.ID, EventType: "deposit.settled", Lines: []domain.RuleLine{
+			{AccountID: &f.cash.ID, Direction: domain.DirectionDebit, Amount: "gross"},
+			{Account: "wallet", Direction: domain.DirectionCredit, Amount: "net"},
+			{AccountID: &f.fees.ID, Direction: domain.DirectionCredit, Amount: "fee"},
+		}})
+	if err != nil {
+		t.Fatalf("publish v1: %v", err)
+	}
+	v2, err = svc.CreatePostingRule(ctx, f.tenantID, app.CreatePostingRuleInput{
+		LedgerID: f.ledger.ID, EventType: "deposit.settled", Lines: []domain.RuleLine{
+			{AccountID: &f.cash.ID, Direction: domain.DirectionDebit, Amount: "gross"},
+			{Account: "wallet", Direction: domain.DirectionCredit, Amount: "gross"},
+		}})
+	if err != nil {
+		t.Fatalf("publish v2: %v", err)
+	}
+	return v1, v2
+}
+
+func depositEvent(f fixture, key string, version int, amounts map[string]int64) app.CreatePostingEventInput {
+	return app.CreatePostingEventInput{
+		LedgerID: f.ledger.ID, EventType: "deposit.settled", IdempotencyKey: key, RuleVersion: version,
+		Params: domain.EventParams{Asset: "USD", Amounts: amounts, Accounts: map[string]uuid.UUID{"wallet": f.wallet.ID}},
+	}
+}
+
+func postingKeys(ps []domain.Posting) []string {
+	out := make([]string, len(ps))
+	for i, p := range ps {
+		out[i] = p.AccountID.String() + "|" + string(p.Direction) + "|" + p.Amount.Asset + "|" + strconv.FormatInt(p.Amount.Units, 10)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func TestPostingRulesAreVersionedAndReplayable(t *testing.T) {
+	s, pool := newTestStore(t)
+	f := newFixture(t, s)
+	svc := app.NewService(s)
+	ctx := context.Background()
+	v1, v2 := publishDepositRules(t, svc, f)
+	if v1.Version != 1 || v2.Version != 2 || len(v1.RuleHash) != 32 || string(v1.RuleHash) == string(v2.RuleHash) {
+		t.Fatalf("versions = %d/%d, hashes %x/%x", v1.Version, v2.Version, v1.RuleHash, v2.RuleHash)
+	}
+
+	// v1 asked for explicitly; v2 is the default.
+	ev1, tx1, replayed, err := svc.CreatePostingEvent(ctx, f.tenantID,
+		depositEvent(f, "dep-1", 1, map[string]int64{"gross": 10000, "net": 9700, "fee": 300}))
+	if err != nil || replayed || ev1.RuleVersion != 1 || tx1.PostingRuleID == nil || *tx1.PostingRuleID != v1.ID || len(tx1.Postings) != 3 {
+		t.Fatalf("book v1 = (%+v, %+v, %v, %v)", ev1, tx1, replayed, err)
+	}
+	ev2, tx2, _, err := svc.CreatePostingEvent(ctx, f.tenantID, depositEvent(f, "dep-2", 0, map[string]int64{"gross": 500}))
+	if err != nil || ev2.RuleVersion != 2 || *tx2.PostingRuleID != v2.ID {
+		t.Fatalf("book latest = (%+v, %v)", ev2, err)
+	}
+	if b := balanceFor(t, s, f.tenantID, f.wallet.ID, "USD"); b.PostedNet(domain.NormalCredit) != 10200 {
+		t.Errorf("wallet = %d, want 10200", b.PostedNet(domain.NormalCredit))
+	}
+
+	// A third version must not change what a retry of dep-2 (latest) returns.
+	if _, err := svc.CreatePostingRule(ctx, f.tenantID, app.CreatePostingRuleInput{
+		LedgerID: f.ledger.ID, EventType: "deposit.settled", Lines: v1.Lines}); err != nil {
+		t.Fatalf("publish v3: %v", err)
+	}
+	again, againTx, replayed, err := svc.CreatePostingEvent(ctx, f.tenantID, depositEvent(f, "dep-2", 0, map[string]int64{"gross": 500}))
+	if err != nil || !replayed || again.ID != ev2.ID || againTx.ID != tx2.ID || again.RuleVersion != 2 {
+		t.Fatalf("replay = (%+v, %v, %v)", again, replayed, err)
+	}
+	if _, _, _, err := svc.CreatePostingEvent(ctx, f.tenantID, depositEvent(f, "dep-2", 0, map[string]int64{"gross": 501})); !errors.Is(err, app.ErrIdempotencyConflict) {
+		t.Fatalf("reused key = %v, want ErrIdempotencyConflict", err)
+	}
+
+	// Deterministic replay: the stored rule applied to the stored event gives
+	// the stored postings.
+	storedEv, storedTx, err := svc.GetPostingEvent(ctx, f.tenantID, ev1.ID)
+	if err != nil {
+		t.Fatalf("get event: %v", err)
+	}
+	rule, err := svc.GetPostingRule(ctx, f.tenantID, storedEv.RuleID)
+	if err != nil {
+		t.Fatalf("get rule: %v", err)
+	}
+	reapplied, err := rule.Apply(storedEv.Params)
+	if err != nil || strings.Join(postingKeys(reapplied), ",") != strings.Join(postingKeys(storedTx.Postings), ",") {
+		t.Fatalf("re-applied %v (%v), stored %v", postingKeys(reapplied), err, postingKeys(storedTx.Postings))
+	}
+
+	// The rule is in the hash: v4 with the rule line, and the chain verifies.
+	var canonical string
+	if err := pgxutil.WithTenantTx(ctx, pool, f.tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT entry_canonical(id, journal_number, prev_hash) FROM transactions WHERE id = $1`, tx1.ID).Scan(&canonical)
+	}); err != nil {
+		t.Fatalf("canonical: %v", err)
+	}
+	if !strings.HasPrefix(canonical, "ledgercore.entry.v4\n") || !strings.Contains(canonical, "\nreverses=\nposting_rule="+v1.ID.String()+"\nreference=") {
+		t.Errorf("canonical form:\n%s", canonical)
+	}
+	if _, breaks, err := s.VerifyChain(ctx, f.tenantID, f.ledger.ID); err != nil || len(breaks) != 0 {
+		t.Errorf("verify chain = (%v, %v)", breaks, err)
+	}
+
+	rules, err := svc.ListPostingRules(ctx, f.tenantID, f.ledger.ID, "deposit.settled", app.Page{Limit: 10})
+	if err != nil || len(rules) != 3 || rules[0].Version != 3 {
+		t.Fatalf("list = (%d rules, %v)", len(rules), err)
+	}
+}
+
+func TestPostingEventsRejectWithoutWriting(t *testing.T) {
+	s, pool := newTestStore(t)
+	f := newFixture(t, s)
+	svc := app.NewService(s)
+	ctx := context.Background()
+	publishDepositRules(t, svc, f)
+
+	other := newLedgerFixture(t, s, f.tenantID, "other")
+	if _, err := svc.CreatePostingRule(ctx, f.tenantID, app.CreatePostingRuleInput{
+		LedgerID: f.ledger.ID, EventType: "alien", Lines: []domain.RuleLine{
+			{AccountID: &other.cash.ID, Direction: domain.DirectionDebit, Amount: "a"},
+			{Account: "x", Direction: domain.DirectionCredit, Amount: "a"},
+		}}); !errors.Is(err, app.ErrValidation) {
+		t.Fatalf("rule with another ledger's account = %v, want ErrValidation", err)
+	}
+
+	taken := move(f, domain.TransactionPosted, f.cash, f.wallet, 1)
+	taken.IdempotencyKey = "taken"
+	if _, _, err := s.CreateTransaction(ctx, taken); err != nil {
+		t.Fatalf("plain transaction: %v", err)
+	}
+	for name, c := range map[string]struct {
+		in   app.CreatePostingEventInput
+		want error
+	}{
+		"amounts do not balance":    {depositEvent(f, "bad-1", 1, map[string]int64{"gross": 100, "net": 90, "fee": 5}), domain.ErrUnbalanced},
+		"missing amount":            {depositEvent(f, "bad-2", 1, map[string]int64{"gross": 100, "net": 100}), domain.ErrInvalidEvent},
+		"no such version":           {depositEvent(f, "bad-3", 9, map[string]int64{"gross": 1}), app.ErrNotFound},
+		"key held by a transaction": {depositEvent(f, "taken", 0, map[string]int64{"gross": 1}), app.ErrIdempotencyConflict},
+	} {
+		if _, _, _, err := svc.CreatePostingEvent(ctx, f.tenantID, c.in); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", name, err, c.want)
+		}
+	}
+	var events int
+	if err := pgxutil.WithTenantTx(ctx, pool, f.tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM posting_events`).Scan(&events)
+	}); err != nil || events != 0 {
+		t.Fatalf("events written = %d (%v), want 0", events, err)
+	}
+
+	// Immutability, whoever writes.
+	if _, _, _, err := svc.CreatePostingEvent(ctx, f.tenantID, depositEvent(f, "ok", 2, map[string]int64{"gross": 1})); err != nil {
+		t.Fatalf("book: %v", err)
+	}
+	for name, sql := range map[string]string{
+		"edit rule":       `UPDATE posting_rules SET lines = '[]'`,
+		"delete rule":     `DELETE FROM posting_rules`,
+		"edit event":      `UPDATE posting_events SET params = '{}'`,
+		"delete event":    `DELETE FROM posting_events`,
+		"unlink the rule": `UPDATE transactions SET posting_rule_id = NULL WHERE posting_rule_id IS NOT NULL`,
+	} {
+		if err := pgxutil.WithTenantTx(ctx, pool, f.tenantID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, sql)
+			return err
+		}); err == nil {
+			t.Errorf("%s: committed, want refused", name)
+		}
+	}
+}
+
+// TestConcurrentRulePublishesGetDistinctVersions: publishers of one event type
+// serialise on an advisory lock, so n concurrent publishes are versions 1..n.
+func TestConcurrentRulePublishesGetDistinctVersions(t *testing.T) {
+	s, _ := newTestStore(t)
+	f := newFixture(t, s)
+	svc := app.NewService(s)
+	ctx := context.Background()
+	const n = 10
+	versions := make(chan int, n)
+	for range n {
+		go func() {
+			r, err := svc.CreatePostingRule(ctx, f.tenantID, app.CreatePostingRuleInput{
+				LedgerID: f.ledger.ID, EventType: "race", Lines: []domain.RuleLine{
+					{AccountID: &f.cash.ID, Direction: domain.DirectionDebit, Amount: "a"},
+					{Account: "to", Direction: domain.DirectionCredit, Amount: "a"},
+				}})
+			if err != nil {
+				t.Errorf("publish: %v", err)
+			}
+			versions <- r.Version
+		}()
+	}
+	seen := map[int]bool{}
+	for range n {
+		seen[<-versions] = true
+	}
+	for v := 1; v <= n; v++ {
+		if !seen[v] {
+			t.Errorf("version %d missing: %v", v, seen)
+		}
+	}
+}

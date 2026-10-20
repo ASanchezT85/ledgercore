@@ -109,6 +109,23 @@ so no earlier hash changes. The group row and the FX quote it cites are not
 hashed: they are immutable by trigger (`immutable_row_guard`), and the member
 links to them by the hashed group id.
 
+## Canonical form, version 4 (entries booked from a posting rule)
+
+An entry booked from a canonical event through a posting rule (a transaction
+with `posting_rule_id`, migration `0021_posting_rules.sql`,
+[ADR-014](adr/ADR-014-versioned-posting-rules.md)) serializes as v4: the v3
+rules (the `adjusts_period=` and `posting_group=` lines only when the entry has
+them) with `ledgercore.entry.v4` as the version line and one extra line right
+after:
+
+```text
+posting_rule=<uuid of the posting rule version>
+```
+
+v4 exactly when the entry has `posting_rule_id`. The rule's content is not in
+the entry hash; the rule row is immutable and carries its own `rule_hash`
+(SHA-256 of its event type and lines).
+
 What the chain covers: the fields above. What it does not: lifecycle columns
 (`status`, `posted_at`, `reversed_by_id`), the idempotency key, and the derived
 `account_balances` (checked by `rebuild-balances`, invariant I-6).

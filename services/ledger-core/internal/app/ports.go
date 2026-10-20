@@ -140,4 +140,19 @@ type Store interface {
 	// The bool result is true on an idempotent replay.
 	CreatePostingGroup(ctx context.Context, g domain.PostingGroup) (domain.PostingGroup, bool, error)
 	GetPostingGroup(ctx context.Context, tenantID, id uuid.UUID) (domain.PostingGroup, error)
+
+	// CreatePostingRule publishes the next version of the rule for its ledger
+	// and event type (ADR-014); fixed accounts must belong to the ledger.
+	CreatePostingRule(ctx context.Context, r domain.PostingRule) (domain.PostingRule, error)
+	GetPostingRule(ctx context.Context, tenantID, id uuid.UUID) (domain.PostingRule, error)
+	// ListPostingRules pages through a ledger's rules, newest first,
+	// optionally for one event type.
+	ListPostingRules(ctx context.Context, tenantID, ledgerID uuid.UUID, eventType string, page Page) ([]domain.PostingRule, error)
+	// BookPostingEvent replays the event stored under its key when the
+	// request matches, or applies the rule version asked for (0 = latest) and
+	// writes the resulting transaction and the event together. tmpl carries
+	// every transaction field but the postings. The bool result reports a
+	// replay.
+	BookPostingEvent(ctx context.Context, ev domain.PostingEvent, requestedVersion int, tmpl domain.Transaction) (domain.PostingEvent, domain.Transaction, bool, error)
+	GetPostingEvent(ctx context.Context, tenantID, id uuid.UUID) (domain.PostingEvent, domain.Transaction, error)
 }

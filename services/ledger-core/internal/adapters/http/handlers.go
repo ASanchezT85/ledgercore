@@ -135,6 +135,7 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		errors.Is(err, domain.ErrInvalidAdjustment),
 		errors.Is(err, domain.ErrInvalidRate), errors.Is(err, domain.ErrInvalidQuote),
 		errors.Is(err, domain.ErrInvalidGroup), errors.Is(err, domain.ErrMixedAssetEntry),
+		errors.Is(err, domain.ErrInvalidRule), errors.Is(err, domain.ErrInvalidEvent),
 		errors.Is(err, app.ErrValidation):
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, trimSentinel(err.Error()))
 	default:
@@ -1310,4 +1311,159 @@ func (h *handler) getPostingGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, newPostingGroupView(g))
+}
+
+// ---- posting rules and canonical events (ADR-014) -----------------------------------
+
+type createPostingRuleRequest struct {
+	LedgerID    uuid.UUID         `json:"ledger_id"`
+	EventType   string            `json:"event_type"`
+	Description string            `json:"description"`
+	Lines       []domain.RuleLine `json:"lines"`
+}
+
+func (h *handler) createPostingRule(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	var req createPostingRuleRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	for i := range req.Lines {
+		req.Lines[i].Direction = domain.Direction(strings.ToUpper(string(req.Lines[i].Direction)))
+	}
+	rule, err := h.svc.CreatePostingRule(r.Context(), tenantID, app.CreatePostingRuleInput{
+		LedgerID: req.LedgerID, EventType: req.EventType, Description: req.Description, Lines: req.Lines,
+	})
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, newPostingRuleView(rule))
+}
+
+func (h *handler) listPostingRules(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	ledgerID, err := uuid.Parse(r.URL.Query().Get("ledger_id"))
+	if err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "ledger_id query parameter is required and must be a UUID")
+		return
+	}
+	page, limit, ok := parsePage(w, r)
+	if !ok {
+		return
+	}
+	rules, err := h.svc.ListPostingRules(r.Context(), tenantID, ledgerID, r.URL.Query().Get("event_type"), page)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	rules, next := httpx.Window(rules, limit, func(p domain.PostingRule) httpx.Cursor {
+		return httpx.Cursor{CreatedAt: p.CreatedAt, ID: p.ID}
+	})
+	resp := listResponse[postingRuleView]{Data: make([]postingRuleView, len(rules)), NextCursor: next}
+	for i, p := range rules {
+		resp.Data[i] = newPostingRuleView(p)
+	}
+	httpx.WriteJSON(w, http.StatusOK, resp)
+}
+
+func (h *handler) getPostingRule(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	rule, err := h.svc.GetPostingRule(r.Context(), tenantID, id)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newPostingRuleView(rule))
+}
+
+type createPostingEventRequest struct {
+	LedgerID       uuid.UUID            `json:"ledger_id"`
+	EventType      string               `json:"event_type"`
+	IdempotencyKey string               `json:"idempotency_key"`
+	RuleVersion    int                  `json:"rule_version"`
+	Reference      string               `json:"reference"`
+	Description    string               `json:"description"`
+	EffectiveAt    *time.Time           `json:"effective_at"`
+	Metadata       metadataBody         `json:"metadata"`
+	Asset          string               `json:"asset"`
+	Amounts        map[string]string    `json:"amounts"`
+	Accounts       map[string]uuid.UUID `json:"accounts"`
+}
+
+func (h *handler) createPostingEvent(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	var req createPostingEventRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	if req.IdempotencyKey == "" {
+		req.IdempotencyKey = r.Header.Get("Idempotency-Key")
+	}
+	md, err := req.Metadata.toMap()
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	amounts := make(map[string]int64, len(req.Amounts))
+	for name, raw := range req.Amounts {
+		units, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+		if err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed,
+				"amounts."+name+" must be a string-encoded integer")
+			return
+		}
+		amounts[name] = units
+	}
+	ev, t, replayed, err := h.svc.CreatePostingEvent(r.Context(), tenantID, app.CreatePostingEventInput{
+		LedgerID: req.LedgerID, EventType: req.EventType, IdempotencyKey: req.IdempotencyKey,
+		RuleVersion: req.RuleVersion, Reference: req.Reference, Description: req.Description,
+		EffectiveAt: req.EffectiveAt, Metadata: md,
+		Params: domain.EventParams{Asset: req.Asset, Amounts: amounts, Accounts: req.Accounts},
+	})
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	status := http.StatusCreated
+	if replayed {
+		w.Header().Set(idempotencyReplayHeader, "true")
+		status = http.StatusOK
+	}
+	httpx.WriteJSON(w, status, newPostingEventView(ev, t))
+}
+
+func (h *handler) getPostingEvent(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	ev, t, err := h.svc.GetPostingEvent(r.Context(), tenantID, id)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newPostingEventView(ev, t))
 }

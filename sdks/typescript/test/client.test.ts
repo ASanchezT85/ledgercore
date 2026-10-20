@@ -552,3 +552,68 @@ describe("postingGroups", () => {
     expect(calls[1]!.url).toBe("http://api.test/v1/posting-groups/g1");
   });
 });
+
+describe("postingRules", () => {
+  it("create posts the rule as is, list sends the filters and get hits the right path", async () => {
+    const rule = { id: "r1", event_type: "card.settled", version: 1, rule_hash: "ab" };
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(201, rule),
+      () => json(200, { data: [rule], next_cursor: null }),
+      () => json(200, rule),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const params = {
+      ledger_id: "l1",
+      event_type: "card.settled",
+      lines: [
+        { account: "clearing", direction: "DEBIT" as const, amount: "gross" },
+        { account: "wallet", direction: "CREDIT" as const, amount: "gross" },
+      ],
+    };
+    const created = await lc.postingRules.create(params);
+    const page = await lc.postingRules.list({ ledgerId: "l1", eventType: "card.settled", limit: 10 });
+    await lc.postingRules.get("r1");
+    expect(created.version).toBe(1);
+    expect(page.data).toHaveLength(1);
+    expect(calls[1]!.method).toBe("POST");
+    expect(calls[1]!.url).toBe("http://api.test/v1/posting-rules");
+    expect(calls[1]!.body).toEqual(params);
+    expect(calls[2]!.url).toBe("http://api.test/v1/posting-rules?ledger_id=l1&event_type=card.settled&limit=10");
+    expect(calls[3]!.url).toBe("http://api.test/v1/posting-rules/r1");
+  });
+});
+
+describe("postingEvents", () => {
+  it("create auto-generates the idempotency key and keeps a given one", async () => {
+    const event = { id: "e1", rule_version: 1, transaction: { id: "t1", posting_rule_id: "r1" } };
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(201, event),
+      () => json(200, event),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const params = {
+      ledger_id: "l1",
+      event_type: "card.settled",
+      asset: "USD",
+      amounts: { gross: "10000" },
+      accounts: { clearing: "a1", wallet: "a2" },
+    };
+    const created = await lc.postingEvents.create(params);
+    await lc.postingEvents.create({ ...params, idempotencyKey: "settle-1" });
+    expect(created.transaction.posting_rule_id).toBe("r1");
+    expect(calls[1]!.method).toBe("POST");
+    expect(calls[1]!.url).toBe("http://api.test/v1/posting-events");
+    expect((calls[1]!.body as { idempotency_key: string }).idempotency_key).toMatch(UUID_V4);
+    expect(calls[1]!.body).toMatchObject(params);
+    expect((calls[2]!.body as { idempotency_key: string }).idempotency_key).toBe("settle-1");
+  });
+
+  it("get hits the right path", async () => {
+    const { fetchMock, calls } = makeFetch([() => tokenResponse(), () => json(200, { id: "e1" })]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    await lc.postingEvents.get("e1");
+    expect(calls[1]!.url).toBe("http://api.test/v1/posting-events/e1");
+  });
+});

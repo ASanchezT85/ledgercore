@@ -26,8 +26,12 @@ import type {
   Period,
   PeriodCreateParams,
   PeriodStatus,
+  PostingEvent,
+  PostingEventCreateParams,
   PostingGroup,
   PostingGroupCreateParams,
+  PostingRule,
+  PostingRuleCreateParams,
   ProviderPositions,
   RotatedSecret,
   Statement,
@@ -453,6 +457,46 @@ export class LedgerCore {
     },
     get: (id: string): Promise<PostingGroup> =>
       this.request(`/v1/posting-groups/${encodeURIComponent(id)}`),
+  };
+
+  readonly postingRules = {
+    /** Publishes the next immutable version of the rule for `event_type`; not idempotent. */
+    create: (params: PostingRuleCreateParams): Promise<PostingRule> =>
+      this.request("/v1/posting-rules", { method: "POST", body: params }),
+    /** Versions of a ledger's rules, newest first; `eventType` narrows to one event type. */
+    list: (params: {
+      ledgerId: string;
+      eventType?: string;
+      limit?: number;
+      cursor?: string;
+    }): Promise<Page<PostingRule>> =>
+      this.request("/v1/posting-rules", {
+        query: {
+          ledger_id: params.ledgerId,
+          event_type: params.eventType,
+          limit: params.limit,
+          cursor: params.cursor,
+        },
+      }),
+    get: (id: string): Promise<PostingRule> =>
+      this.request(`/v1/posting-rules/${encodeURIComponent(id)}`),
+  };
+
+  readonly postingEvents = {
+    /**
+     * Books a canonical event through its rule into one posted transaction.
+     * `idempotencyKey` makes retries safe: pass your own, or let the SDK
+     * generate a UUID v4.
+     */
+    create: (params: PostingEventCreateParams): Promise<PostingEvent> => {
+      const { idempotencyKey, ...rest } = params;
+      return this.request("/v1/posting-events", {
+        method: "POST",
+        body: { ...rest, idempotency_key: idempotencyKey ?? uuid() },
+      });
+    },
+    get: (id: string): Promise<PostingEvent> =>
+      this.request(`/v1/posting-events/${encodeURIComponent(id)}`),
   };
 
   readonly statements = {

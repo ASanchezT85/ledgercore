@@ -153,6 +153,21 @@ func (fakeStore) CreatePostingGroup(_ context.Context, g domain.PostingGroup) (d
 func (fakeStore) GetPostingGroup(context.Context, uuid.UUID, uuid.UUID) (domain.PostingGroup, error) {
 	return domain.PostingGroup{}, nil
 }
+func (fakeStore) CreatePostingRule(_ context.Context, r domain.PostingRule) (domain.PostingRule, error) {
+	return r, nil
+}
+func (fakeStore) GetPostingRule(context.Context, uuid.UUID, uuid.UUID) (domain.PostingRule, error) {
+	return domain.PostingRule{}, nil
+}
+func (fakeStore) ListPostingRules(context.Context, uuid.UUID, uuid.UUID, string, app.Page) ([]domain.PostingRule, error) {
+	return nil, nil
+}
+func (fakeStore) BookPostingEvent(_ context.Context, ev domain.PostingEvent, _ int, t domain.Transaction) (domain.PostingEvent, domain.Transaction, bool, error) {
+	return ev, t, false, nil
+}
+func (fakeStore) GetPostingEvent(context.Context, uuid.UUID, uuid.UUID) (domain.PostingEvent, domain.Transaction, error) {
+	return domain.PostingEvent{}, domain.Transaction{}, nil
+}
 
 func newAuthzHarness(t *testing.T) (http.Handler, func(scopes []string, aud []string) string) {
 	t.Helper()
@@ -247,9 +262,9 @@ func TestLedgerAuthorization(t *testing.T) {
 		}
 	})
 
-	t.Run("fx quotes and posting groups with read-only token are 403", func(t *testing.T) {
+	t.Run("fx quotes, posting groups, rules and events with read-only token are 403", func(t *testing.T) {
 		tok := mint([]string{ident.ScopeLedgerRead}, goodAud)
-		for _, path := range []string{"/v1/fx-quotes", "/v1/posting-groups"} {
+		for _, path := range []string{"/v1/fx-quotes", "/v1/posting-groups", "/v1/posting-rules", "/v1/posting-events"} {
 			if code := call(http.MethodPost, path, tok); code != http.StatusForbidden {
 				t.Errorf("POST %s with read-only scope = %d, want 403", path, code)
 			}
