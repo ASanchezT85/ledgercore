@@ -32,6 +32,7 @@ final class ErrorCode
     public const APPROVAL_REQUIRED = 'approval_required';
     public const SELF_APPROVAL = 'self_approval';
     public const REQUEST_HASH_MISMATCH = 'request_hash_mismatch';
+    public const HOLD_EXPIRED = 'hold_expired';
     public const METADATA_NOT_SCALAR = 'metadata_not_scalar';
     public const METADATA_TOO_LARGE = 'metadata_too_large';
     public const METADATA_PII_DETECTED = 'metadata_pii_detected';
@@ -61,6 +62,7 @@ final class ErrorCode
         self::APPROVAL_REQUIRED,
         self::SELF_APPROVAL,
         self::REQUEST_HASH_MISMATCH,
+        self::HOLD_EXPIRED,
         self::METADATA_NOT_SCALAR,
         self::METADATA_TOO_LARGE,
         self::METADATA_PII_DETECTED,

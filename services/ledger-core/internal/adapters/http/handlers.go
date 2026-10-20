@@ -89,6 +89,8 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeIdempotencyConflict, "idempotency key reused with a different request payload")
 	case errors.Is(err, app.ErrConflict):
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, "a resource with those unique attributes already exists")
+	case errors.Is(err, domain.ErrHoldExpired):
+		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeHoldExpired, err.Error())
 	case errors.Is(err, app.ErrInvalidState):
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, trimSentinel(err.Error()))
 	case errors.Is(err, domain.ErrAccountClosed), errors.Is(err, domain.ErrAccountNotEmpty),

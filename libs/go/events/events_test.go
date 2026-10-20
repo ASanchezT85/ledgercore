@@ -96,6 +96,7 @@ func TestTopicConstants(t *testing.T) {
 		TopicHoldCreated:          "ledger.hold.created",
 		TopicHoldCaptured:         "ledger.hold.captured",
 		TopicHoldReleased:         "ledger.hold.released",
+		TopicHoldExpired:          "ledger.hold.expired",
 		TopicAccountUpdated:       "ledger.account.updated",
 		TopicDiscrepancyDetected:  "recon.discrepancy.detected",
 	}

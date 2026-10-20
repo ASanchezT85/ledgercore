@@ -48,6 +48,8 @@ type config struct {
 	AuthDisabled bool
 	AutoMigrate  bool
 	Env          string // LEDGERCORE_ENV: dev (default) or sandbox-public
+	// HoldSweepInterval: how often expired holds are swept (ADR-016).
+	HoldSweepInterval time.Duration
 }
 
 func loadConfig() (config, error) {
@@ -62,6 +64,14 @@ func loadConfig() (config, error) {
 	}
 	if cfg.DatabaseURL == "" {
 		return config{}, errors.New("LEDGERCORE_DATABASE_URL is required")
+	}
+	cfg.HoldSweepInterval = time.Minute
+	if v := os.Getenv("LEDGERCORE_HOLD_SWEEP_INTERVAL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			return config{}, fmt.Errorf("LEDGERCORE_HOLD_SWEEP_INTERVAL must be a positive duration (e.g. 1m), got %q", v)
+		}
+		cfg.HoldSweepInterval = d
 	}
 	// Fail closed on public sandbox deployments: disabled auth must never
 	// reach an internet-facing environment.
@@ -136,6 +146,7 @@ func run() error {
 
 	store := postgres.NewStore(pool)
 	svc := app.NewService(store)
+	go svc.RunHoldSweeper(ctx, cfg.HoldSweepInterval)
 
 	// Outbox poller: only when NATS is configured. Without it the service
 	// still works; events accumulate in the outbox until a poller drains them.

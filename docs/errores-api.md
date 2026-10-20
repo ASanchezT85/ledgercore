@@ -47,6 +47,7 @@ al cliente sólo le llega `internal`.
 | `approval_required` | 422 | Un ajuste (`adjusts_period_id`) enviado a `POST /v1/transactions`: los ajustes solo se escriben ejecutando una solicitud aprobada (`POST /v1/adjustment-requests`, [maker-checker.md](maker-checker.md)). |
 | `self_approval` | 403 | Quien creó la solicitud de ajuste intentó aprobarla. |
 | `request_hash_mismatch` | 409 | La aprobación nombra un `request_hash` distinto al de la solicitud. |
+| `hold_expired` | 409 | Capturar o liberar un hold (o citarlo con `hold_id` en `POST /v1/transactions`) que ya llegó a su `expires_at`. El sweeper lo pasa a `expired` y libera los fondos ([ADR-016](adr/ADR-016-hold-expiry.md)). No es transitorio: crea un hold nuevo. |
 | `metadata_not_scalar` | 422 | Un valor de `metadata` es un objeto, un array o `null`; solo se aceptan strings, números y booleanos. |
 | `metadata_too_large` | 422 | Más de 50 claves de `metadata`, una clave vacía o de más de 64 bytes, o un valor de más de 500 bytes. |
 | `metadata_pii_detected` | 422 | Una clave o un valor de `metadata` parece un email, una tarjeta, un teléfono o un IBAN. El mensaje nunca repite el valor ([metadata-y-cobertura.md](metadata-y-cobertura.md)). |

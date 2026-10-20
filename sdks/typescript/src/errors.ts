@@ -27,6 +27,7 @@ export const ERROR_CODES = [
   "approval_required",
   "self_approval",
   "request_hash_mismatch",
+  "hold_expired",
   "metadata_not_scalar",
   "metadata_too_large",
   "metadata_pii_detected",

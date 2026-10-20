@@ -397,10 +397,20 @@ A hold is a **reservation**, not an accounting entry. Creating one lowers
 transaction — capture does not create accounting entries of its own. Capturing
 or releasing twice is a `conflict`.
 
+A hold stops reserving at `expires_at`
+([ADR-016](adr/ADR-016-hold-expiry.md)). The sweeper moves it to `expired` and
+subtracts it from `held` in one transaction, under the same locks as a
+release, so `held` is always the sum of the active holds. A capture, release
+or `hold_id` past `expires_at` is `hold_expired` (409), even before the sweep.
+Until the sweep, a due hold still lowers `available`, which errs on the safe
+side.
+
 **Enforced by:** App.
 
-**Tests:** `TestHoldLifecycle`, and `0008_hold_request_hash.sql` extends I-4 to
-hold requests.
+**Tests:** `TestHoldLifecycle`, `TestHoldExpiry`,
+`TestHoldSweeperExpiresDueHolds`, `TestSettlingADueHoldExpiresIt`, scenario N of
+[`examples/golden-scenarios.sh`](../examples/golden-scenarios.sh), and
+`0008_hold_request_hash.sql` extends I-4 to hold requests.
 
 > Because holds are a reservation layer, they have no representation in the
 > trial balance. That is a deliberate limitation, stated in the README, not an

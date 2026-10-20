@@ -686,8 +686,10 @@ func captureHoldForTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, acco
 	if err != nil {
 		return domain.Hold{}, err
 	}
-	if h.Status != domain.HoldActive {
-		return domain.Hold{}, fmt.Errorf("%w: hold is already %s", app.ErrInvalidState, h.Status)
+	// A due hold is refused but not expired here: the whole transaction rolls
+	// back, so the sweeper moves it to expired.
+	if err := checkHoldSettleable(h, t.CreatedAt); err != nil {
+		return domain.Hold{}, err
 	}
 	if h.LedgerID != t.LedgerID {
 		return domain.Hold{}, fmt.Errorf("%w: hold %s belongs to another ledger", app.ErrValidation, h.ID)
@@ -1641,13 +1643,18 @@ func releaseHeld(ctx context.Context, tx pgx.Tx, h domain.Hold) error {
 // release the remainder (reflected in the event payload).
 func (s *Store) CaptureHold(ctx context.Context, tenantID, id uuid.UUID, amount *money.Amount, transactionID *uuid.UUID, now time.Time) (domain.Hold, error) {
 	var out domain.Hold
+	var expired error
 	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
 		h, err := getHoldTx(ctx, tx, id, true)
 		if err != nil {
 			return err
 		}
-		if h.Status != domain.HoldActive {
-			return fmt.Errorf("%w: hold is already %s", app.ErrInvalidState, h.Status)
+		if h.Due(now) {
+			expired = h.CheckNotExpired(now)
+			return expireHoldTx(ctx, tx, h, now)
+		}
+		if err := checkHoldSettleable(h, now); err != nil {
+			return err
 		}
 		captured := h.Amount
 		if amount != nil {
@@ -1707,19 +1714,27 @@ func (s *Store) CaptureHold(ctx context.Context, tenantID, id uuid.UUID, amount 
 		out = h
 		return nil
 	})
+	if err == nil && expired != nil {
+		return domain.Hold{}, expired
+	}
 	return out, mapErr(err)
 }
 
 // ReleaseHold frees the reserved funds without moving money.
 func (s *Store) ReleaseHold(ctx context.Context, tenantID, id uuid.UUID, now time.Time) (domain.Hold, error) {
 	var out domain.Hold
+	var expired error
 	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
 		h, err := getHoldTx(ctx, tx, id, true)
 		if err != nil {
 			return err
 		}
-		if h.Status != domain.HoldActive {
-			return fmt.Errorf("%w: hold is already %s", app.ErrInvalidState, h.Status)
+		if h.Due(now) {
+			expired = h.CheckNotExpired(now)
+			return expireHoldTx(ctx, tx, h, now)
+		}
+		if err := checkHoldSettleable(h, now); err != nil {
+			return err
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE holds SET status = 'released', updated_at = $2 WHERE id = $1`, id, now); err != nil {
@@ -1750,7 +1765,83 @@ func (s *Store) ReleaseHold(ctx context.Context, tenantID, id uuid.UUID, now tim
 		out = h
 		return nil
 	})
+	if err == nil && expired != nil {
+		return domain.Hold{}, expired
+	}
 	return out, mapErr(err)
+}
+
+// checkHoldSettleable is the state check shared by every capture and release:
+// an expired hold (swept or past expires_at) is ErrHoldExpired, any other
+// non-active state a conflict.
+func checkHoldSettleable(h domain.Hold, now time.Time) error {
+	if err := h.CheckNotExpired(now); err != nil {
+		return err
+	}
+	if h.Status != domain.HoldActive {
+		return fmt.Errorf("%w: hold is already %s", app.ErrInvalidState, h.Status)
+	}
+	return nil
+}
+
+// expireHoldTx moves a due hold to expired and frees its reservation, with
+// the same row locks as a release (hold, then balance row): available =
+// posted - held stays exact at every commit. A capture or release that finds
+// its hold due calls it too and reports ErrHoldExpired only after COMMIT, so
+// the funds are freed once even before the sweeper runs. The audit row is written by
+// "system": expiry is the clock's decision, not the caller's.
+func expireHoldTx(ctx context.Context, tx pgx.Tx, h domain.Hold, now time.Time) error {
+	if _, err := tx.Exec(ctx, `
+		UPDATE holds SET status = 'expired', updated_at = $2 WHERE id = $1`, h.ID, now); err != nil {
+		return err
+	}
+	if err := releaseHeld(ctx, tx, h); err != nil {
+		return err
+	}
+	payload := app.HoldExpiredEvent{
+		HoldID:    h.ID,
+		LedgerID:  h.LedgerID,
+		AccountID: h.AccountID,
+		Amount:    app.NewEventMoney(h.Amount),
+		ExpiresAt: h.ExpiresAt,
+		ExpiredAt: now,
+	}
+	if err := insertOutbox(ctx, tx, events.TopicHoldExpired, h.TenantID, payload); err != nil {
+		return err
+	}
+	return audit.Record(audit.WithActor(ctx, audit.ActorSystem), tx, audit.Event{
+		TenantID: h.TenantID, Action: "hold.expire", ResourceType: "hold", ResourceID: h.ID.String(),
+		Before: map[string]any{"status": h.Status, "expires_at": h.ExpiresAt},
+		After:  map[string]any{"status": domain.HoldExpired},
+	})
+}
+
+// DueHolds lists up to limit active holds past expires_at at now, across
+// tenants, through the maint-owned due_holds() (holds are FORCE RLS).
+func (s *Store) DueHolds(ctx context.Context, now time.Time, limit int) ([]app.HoldRef, error) {
+	rows, err := s.pool.Query(ctx, `SELECT tenant_id, id FROM due_holds($1, $2)`, now, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (app.HoldRef, error) {
+		var r app.HoldRef
+		return r, row.Scan(&r.TenantID, &r.ID)
+	})
+}
+
+// ExpireHold expires one hold in its tenant if it is still due at now. It
+// reports false when a capture, release or another sweeper got there first.
+func (s *Store) ExpireHold(ctx context.Context, tenantID, id uuid.UUID, now time.Time) (bool, error) {
+	expired := false
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		h, err := getHoldTx(ctx, tx, id, true)
+		if err != nil || !h.Due(now) {
+			return err
+		}
+		expired = true
+		return expireHoldTx(ctx, tx, h, now)
+	})
+	return expired && err == nil, mapErr(err)
 }
 
 // GetHold fetches one hold.

@@ -255,6 +255,25 @@ type Hold struct {
 	CreatedAt             time.Time         `json:"created_at"`
 }
 
+// ErrHoldExpired: the hold reached expires_at. It no longer reserves funds
+// and can be neither captured nor released.
+var ErrHoldExpired = errors.New("domain: hold has expired")
+
+// Due reports whether an active hold has reached expires_at and must move to
+// expired. expires_at itself is the first expired instant.
+func (h Hold) Due(now time.Time) bool {
+	return h.Status == HoldActive && !now.Before(h.ExpiresAt)
+}
+
+// CheckNotExpired rejects settling (capture, release) a hold that expired,
+// whether or not the sweeper has already moved it to expired.
+func (h Hold) CheckNotExpired(now time.Time) error {
+	if h.Status == HoldExpired || h.Due(now) {
+		return fmt.Errorf("%w: hold %s expired at %s", ErrHoldExpired, h.ID, h.ExpiresAt.UTC().Format(time.RFC3339))
+	}
+	return nil
+}
+
 // Balance is the per-asset running balance of an account, maintained
 // transactionally alongside postings.
 type Balance struct {

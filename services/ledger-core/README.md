@@ -49,6 +49,11 @@ Reglas centrales del dominio:
   `FOR UPDATE SKIP LOCKED`) publica a NATS JetStream con `MsgId` = id del
   evento, así el broker deduplica reentregas. Sin `LEDGERCORE_NATS_URL`, el
   servicio funciona y los eventos quedan acumulados en la tabla.
+- **Vencimiento de holds:** un barrido (cada `LEDGERCORE_HOLD_SWEEP_INTERVAL`)
+  pasa a `expired` cada hold activo con `expires_at` vencido, libera su
+  reserva y emite `ledger.hold.expired`, uno por transacción de su tenant
+  ([ADR-016](../../docs/adr/ADR-016-hold-expiry.md)). Capturar o liberar un
+  hold vencido es 409 `hold_expired`.
 
 ## Endpoints
 
@@ -98,6 +103,7 @@ Los montos viajan como string de int64 en unidades mínimas
 | `LEDGERCORE_JWKS_URL` | JWKS de identity para validar tokens |
 | `LEDGERCORE_AUTH_DISABLED` | `true` solo en dev: tenant por header `X-Tenant-Id` |
 | `LEDGERCORE_AUTO_MIGRATE` | `true` = aplica migraciones goose al arrancar |
+| `LEDGERCORE_HOLD_SWEEP_INTERVAL` | Cada cuánto el barrido pasa a `expired` los holds vencidos (default `1m`, [ADR-016](../../docs/adr/ADR-016-hold-expiry.md)) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OpenTelemetry estándar; sin definir = no-op |
 
 Ver `.env.example` (credenciales solo de desarrollo).
@@ -171,8 +177,6 @@ docker build -f services/ledger-core/Dockerfile -t ledgercore/ledger-core .
 
 ## Pendientes conocidos
 
-- Expiración automática de holds (`expired`): el estado existe, falta el
-  barrido programado que libere holds vencidos.
 - `GET /v1/statements` y `GET /v1/provider-positions` devuelven 501.
 - El parámetro `as_of` de la balanza de comprobación se ignora: siempre se
   calcula sobre los balances actuales.

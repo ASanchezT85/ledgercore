@@ -530,6 +530,31 @@ xfer "ic-same-$RUN" 100 100 "$LEDGER" >/dev/null
 expect_code "a transfer inside one ledger -> validation_failed" validation_failed "$TMP/x.json"
 
 # ---------------------------------------------------------------------------
+head1 "N · Hold expiry — an expired hold stops reserving funds"
+
+EXPW="$(mkacct "liabilities:customer:expiry:$RUN" liability CREDIT)"
+code="$(deposit "exp-dep-$RUN" 1000 "$EXPW" | tr -d "[:space:]")"
+[ "$code" = "201" ] && ok "fresh wallet funded with 1000" || bad "expiry setup" "HTTP $code: $(head -c 200 "$TMP/d.json")"
+# 3 s ahead; the sleep below leaves 2 s of slack for client/server clock skew.
+EXP_AT="$(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc)+d.timedelta(seconds=3)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
+post /v1/holds "{\"ledger_id\":\"$LEDGER\",\"account_id\":\"$EXPW\",\"idempotency_key\":\"hold-exp-$RUN\",
+  \"amount\":{\"asset\":\"USD\",\"amount\":\"400\"},\"expires_at\":\"$EXP_AT\"}" "$TMP/h.json" >/dev/null
+EXPHOLD="$(jget "$TMP/h.json" id)"
+[ -n "$EXPHOLD" ] && [ "$(balance "$EXPW" available)" = "600" ] \
+  && ok "hold of 400 expiring in 3 s reserves funds (available 600)" || bad "expiring hold" "$(head -c 200 "$TMP/h.json")"
+sleep 5
+# Whether or not the sweeper got there first, a capture past expires_at is
+# refused and leaves the hold expired with its funds free.
+post "/v1/holds/$EXPHOLD/capture" '{}' "$TMP/e.json" >/dev/null
+expect_code "capture past expires_at -> hold_expired" hold_expired "$TMP/e.json"
+curl -s "$API/v1/holds/$EXPHOLD" -H "$H_AUTH" -o "$TMP/c.json"
+[ "$(jget "$TMP/c.json" status)" = "expired" ] && ok "hold status is expired" || bad "expired status" "$(head -c 200 "$TMP/c.json")"
+[ "$(balance "$EXPW" held)" = "0" ] && [ "$(balance "$EXPW" available)" = "1000" ] \
+  && ok "expiry freed the funds (held 0, available 1000)" || bad "funds after expiry" "held=$(balance "$EXPW" held) available=$(balance "$EXPW" available)"
+post "/v1/holds/$EXPHOLD/release" '{}' "$TMP/e.json" >/dev/null
+expect_code "release of an expired hold -> hold_expired" hold_expired "$TMP/e.json"
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1m%s\033[0m\n' "Result"
 printf '  passed: %d\n  failed: %d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

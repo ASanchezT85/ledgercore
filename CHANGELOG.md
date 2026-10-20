@@ -9,6 +9,18 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Hold expiry** (ledger-core,
+  [ADR-016](docs/adr/ADR-016-hold-expiry.md)). A sweeper (every
+  `LEDGERCORE_HOLD_SWEEP_INTERVAL`, default `1m`) moves each active hold past
+  `expires_at` to `expired` in its tenant's transaction: it frees the
+  reservation (`held`), emits the new event `ledger.hold.expired` (JSON schema,
+  webhooks) and writes a `hold.expire` audit row as `system`. Capture,
+  release, or `hold_id` on `POST /v1/transactions` past `expires_at` fails with
+  the new error `hold_expired` (409); a standalone capture or release also
+  expires the hold. Migration `0023`: `due_holds()` (SECURITY DEFINER,
+  maint-owned, ids only), a maint-only read policy on `holds` and a partial
+  index. Golden scenario N.
+
 - **Transfers between ledgers** (ledger-core,
   [ADR-015](docs/adr/ADR-015-transfers-between-ledgers.md)).
   `POST`/`GET /v1/ledger-transfers` write one posted transaction in each of
