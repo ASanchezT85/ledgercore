@@ -7,6 +7,8 @@ breaking change; each one is listed here explicitly.
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-10-20
+
 ### Added
 
 - **Public provider callbacks signed with per-source secrets**
