@@ -55,3 +55,33 @@ func TestValidOwner(t *testing.T) {
 		}
 	}
 }
+
+func TestEvaluateBatch(t *testing.T) {
+	b := SettlementBatch{BatchRef: "B-1", Asset: "USD", Gross: 3500, Fees: 100}
+	payout := ExternalTransaction{ExternalRef: "B-1", Asset: "USD", Amount: 3400}
+	cases := []struct {
+		name     string
+		captured int64
+		payouts  []ExternalTransaction
+		want     BatchStatus
+	}{
+		{"no payout yet stays open", 0, nil, BatchOpen},
+		{"payout = net and captures = gross", 3500, []ExternalTransaction{payout}, BatchSettled},
+		{"payout is gross, fees not deducted", 3500, []ExternalTransaction{{Asset: "USD", Amount: 3500}}, BatchMismatched},
+		{"captures short of gross", 3000, []ExternalTransaction{payout}, BatchMismatched},
+		{"payout in another asset", 3500, []ExternalTransaction{{Asset: "EUR", Amount: 3400}}, BatchMismatched},
+		{"payout reported twice", 3500, []ExternalTransaction{payout, payout}, BatchMismatched},
+	}
+	for _, c := range cases {
+		got, p, why := EvaluateBatch(b, c.captured, c.payouts)
+		if got != c.want {
+			t.Errorf("%s: status %s (%s), want %s", c.name, got, why, c.want)
+		}
+		if (got == BatchMismatched) != (why != "") || (len(c.payouts) > 0) != (p != nil) {
+			t.Errorf("%s: why %q payout %v", c.name, why, p)
+		}
+	}
+	if (SettlementBatch{BatchRef: "x", AccountID: [16]byte{1}, MetadataKey: "k", Asset: "USD", Gross: 1, Fees: 2}).Validate() == nil {
+		t.Error("fees above gross must be rejected")
+	}
+}

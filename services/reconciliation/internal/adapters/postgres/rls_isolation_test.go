@@ -64,7 +64,7 @@ func TestReconRLSCrossTenantIsolation(t *testing.T) {
 	imp := domain.Import{ID: uuid.New(), TenantID: tenantA, SourceID: src.ID, Filename: "s.csv", Status: domain.ImportProcessed, RowCount: 1, CreatedAt: time.Now().UTC()}
 	ext := domain.ExternalTransaction{ID: uuid.New(), TenantID: tenantA, ImportID: imp.ID, SourceID: src.ID, ExternalRef: "r1", Amount: 100, Asset: "USD", Direction: domain.DirectionDebit, OccurredAt: time.Now().UTC(), MatchStatus: domain.MatchUnmatched}
 	run := domain.Run{ID: uuid.New(), TenantID: tenantA, SourceID: src.ID, Status: domain.RunCompleted, StartedAt: time.Now().UTC()}
-	disc := domain.Discrepancy{ID: uuid.New(), TenantID: tenantA, RunID: run.ID, Kind: domain.KindMissingInternal, Details: map[string]any{"x": "y"}, Status: domain.DiscrepancyOpen, CreatedAt: time.Now().UTC()}
+	disc := domain.Discrepancy{ID: uuid.New(), TenantID: tenantA, SourceID: src.ID, RunID: &run.ID, Kind: domain.KindMissingInternal, Details: map[string]any{"x": "y"}, Status: domain.DiscrepancyOpen, CreatedAt: time.Now().UTC()}
 
 	if err := store.Within(ctx, tenantA, func(tx app.TxStore) error {
 		if err := tx.InsertSource(ctx, src); err != nil {
@@ -83,9 +83,16 @@ func TestReconRLSCrossTenantIsolation(t *testing.T) {
 		if err := tx.InsertDiscrepancy(ctx, disc); err != nil {
 			return err
 		}
-		_, err := tx.InsertMatchRule(ctx, domain.MatchRule{ID: uuid.New(), TenantID: tenantA, SourceID: src.ID,
-			Cardinality: domain.OneToOne, GroupBy: domain.GroupByReference, CreatedAt: time.Now().UTC()})
-		return err
+		if _, err := tx.InsertMatchRule(ctx, domain.MatchRule{ID: uuid.New(), TenantID: tenantA, SourceID: src.ID,
+			Cardinality: domain.OneToOne, GroupBy: domain.GroupByReference, CreatedAt: time.Now().UTC()}); err != nil {
+			return err
+		}
+		if err := tx.InsertCustodyBalance(ctx, domain.CustodyBalance{ID: uuid.New(), TenantID: tenantA, SourceID: src.ID,
+			AccountID: uuid.New(), Asset: "USD", AsOf: time.Now().UTC(), CreatedAt: time.Now().UTC()}); err != nil {
+			return err
+		}
+		return tx.InsertSettlementBatch(ctx, domain.SettlementBatch{ID: uuid.New(), TenantID: tenantA, SourceID: src.ID,
+			BatchRef: "b", AccountID: uuid.New(), MetadataKey: "k", Asset: "USD", Status: domain.BatchOpen, CreatedAt: time.Now().UTC()})
 	}); err != nil {
 		t.Fatalf("seed tenant A: %v", err)
 	}
@@ -109,6 +116,12 @@ func TestReconRLSCrossTenantIsolation(t *testing.T) {
 			}
 			if got, err := tx.ListMatchRules(ctx, src.ID); err != nil || len(got) != 0 {
 				t.Errorf("ListMatchRules: want 0 rows, got %d err=%v", len(got), err)
+			}
+			if got, err := tx.ListCustodyBalances(ctx, src.ID, 50, httpx.Cursor{}); err != nil || len(got) != 0 {
+				t.Errorf("ListCustodyBalances: want 0 rows, got %d err=%v", len(got), err)
+			}
+			if got, err := tx.OpenSettlementBatches(ctx, src.ID); err != nil || len(got) != 0 {
+				t.Errorf("OpenSettlementBatches: want 0 rows, got %d err=%v", len(got), err)
 			}
 			if _, err := tx.GetMatchRule(ctx, src.ID, 0); err != domain.ErrNotFound {
 				t.Errorf("GetMatchRule: want ErrNotFound, got %v", err)

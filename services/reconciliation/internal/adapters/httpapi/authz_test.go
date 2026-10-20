@@ -59,6 +59,27 @@ func (fakeTxStore) ListMirrorEntries(context.Context, *uuid.UUID) ([]domain.Mirr
 	return nil, nil
 }
 func (fakeTxStore) InsertMatch(context.Context, domain.MatchRecord) error { return nil }
+func (fakeTxStore) MirrorBalance(context.Context, uuid.UUID, string, time.Time) (int64, error) {
+	return 0, nil
+}
+func (fakeTxStore) InsertCustodyBalance(context.Context, domain.CustodyBalance) error { return nil }
+func (fakeTxStore) ListCustodyBalances(context.Context, uuid.UUID, int, httpx.Cursor) ([]domain.CustodyBalance, error) {
+	return nil, nil
+}
+func (fakeTxStore) InsertSettlementBatch(context.Context, domain.SettlementBatch) error { return nil }
+func (fakeTxStore) ListSettlementBatches(context.Context, uuid.UUID, domain.BatchStatus, int, httpx.Cursor) ([]domain.SettlementBatch, error) {
+	return nil, nil
+}
+func (fakeTxStore) OpenSettlementBatches(context.Context, uuid.UUID) ([]domain.SettlementBatch, error) {
+	return nil, nil
+}
+func (fakeTxStore) UpdateSettlementBatch(context.Context, domain.SettlementBatch) error { return nil }
+func (fakeTxStore) BatchCaptured(context.Context, domain.SettlementBatch) (int64, error) {
+	return 0, nil
+}
+func (fakeTxStore) ExternalsByRef(context.Context, uuid.UUID, string) ([]domain.ExternalTransaction, error) {
+	return nil, nil
+}
 func (fakeTxStore) InsertMatchRule(context.Context, domain.MatchRule) (domain.MatchRule, error) {
 	return domain.MatchRule{}, nil
 }
@@ -68,9 +89,9 @@ func (fakeTxStore) ListMatchRules(context.Context, uuid.UUID) ([]domain.MatchRul
 func (fakeTxStore) GetMatchRule(context.Context, uuid.UUID, int) (domain.MatchRule, error) {
 	return domain.MatchRule{}, domain.ErrNotFound
 }
-func (fakeTxStore) MarkExternalDisputed(context.Context, uuid.UUID) error           { return nil }
-func (fakeTxStore) InsertRun(context.Context, domain.Run) error                     { return nil }
-func (fakeTxStore) UpdateRun(context.Context, domain.Run) error                     { return nil }
+func (fakeTxStore) MarkExternalDisputed(context.Context, uuid.UUID) error { return nil }
+func (fakeTxStore) InsertRun(context.Context, domain.Run) error           { return nil }
+func (fakeTxStore) UpdateRun(context.Context, domain.Run) error           { return nil }
 func (fakeTxStore) GetRun(context.Context, uuid.UUID) (domain.Run, error) {
 	return domain.Run{}, domain.ErrNotFound
 }
