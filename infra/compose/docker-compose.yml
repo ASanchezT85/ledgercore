@@ -202,6 +202,9 @@ services:
       LEDGERCORE_JWKS_URL: "http://identity:8082/.well-known/jwks.json"
       LEDGERCORE_AUTO_MIGRATE: "false"
       LEDGERCORE_AUTH_DISABLED: "true"
+      # Seals per-source callback signing secrets (ADR-017). Dev default
+      # only; the sandbox overlay requires a real one.
+      LEDGERCORE_MASTER_KEY: "${LEDGERCORE_MASTER_KEY:-6465762d6f6e6c792d6d61737465722d6b65792d33322d62797465732d646576}"
     ports:
       - "${LEDGERCORE_RECON_PORT:-8083}:8083"
     depends_on:

@@ -22,22 +22,32 @@ import (
 	"github.com/ASanchezT85/ledgercore/libs/go/httpx"
 	"github.com/ASanchezT85/ledgercore/services/reconciliation/internal/app"
 	"github.com/ASanchezT85/ledgercore/services/reconciliation/internal/domain"
+	"github.com/ASanchezT85/ledgercore/services/reconciliation/internal/keycrypt"
 )
 
 // Store implements app.Store over a pgx pool whose search_path is pinned to
 // the recon schema. All table names below are unqualified on purpose.
 type Store struct {
 	pool *pgxpool.Pool
+	// cipher seals callback signing secrets (ADR-017). Nil without
+	// LEDGERCORE_MASTER_KEY: secrets can then be neither created nor read.
+	cipher *keycrypt.Cipher
 }
 
 // NewStore wraps the pool.
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
+// WithCipher sets the master-key cipher for callback signing secrets.
+func (s *Store) WithCipher(c *keycrypt.Cipher) *Store {
+	s.cipher = c
+	return s
+}
+
 // Within opens a tenant transaction (SET LOCAL app.tenant_id -> RLS applies)
 // and runs fn against a transaction-scoped store.
 func (s *Store) Within(ctx context.Context, tenantID uuid.UUID, fn func(app.TxStore) error) error {
 	return pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
-		return fn(&txStore{tx: tx})
+		return fn(&txStore{tx: tx, cipher: s.cipher})
 	})
 }
 
@@ -143,7 +153,8 @@ func (s *Store) DrainOutbox(ctx context.Context, pub events.Publisher, limit int
 // ---- txStore -----------------------------------------------------------------
 
 type txStore struct {
-	tx pgx.Tx
+	tx     pgx.Tx
+	cipher *keycrypt.Cipher
 }
 
 var _ app.TxStore = (*txStore)(nil)
@@ -841,6 +852,57 @@ func (t *txStore) ListCallbacks(ctx context.Context, sourceID uuid.UUID, status 
 func isUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
+// callbackSecretAAD binds a sealed secret to its row.
+func callbackSecretAAD(tenantID, sourceID uuid.UUID) string {
+	return tenantID.String() + ":" + sourceID.String()
+}
+
+// PutCallbackSecret seals secret and installs it as the source's current
+// signing secret. On a rotation the old blob (same AAD) becomes
+// previous_secret until prevExpiresAt. It reports whether the row is new.
+func (t *txStore) PutCallbackSecret(ctx context.Context, tenantID, sourceID uuid.UUID, secret string, now, prevExpiresAt time.Time) (bool, error) {
+	sealed, err := t.cipher.Encrypt(secret, callbackSecretAAD(tenantID, sourceID))
+	if err != nil {
+		return false, err
+	}
+	var created bool
+	err = t.tx.QueryRow(ctx, `
+		INSERT INTO callback_secrets (source_id, tenant_id, secret, created_at)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (source_id) DO UPDATE
+			SET previous_secret = callback_secrets.secret, previous_expires_at = $5,
+			    secret = EXCLUDED.secret, rotated_at = $4
+		RETURNING xmax = 0`, sourceID, tenantID, sealed, now, prevExpiresAt).Scan(&created)
+	if err != nil {
+		return false, fmt.Errorf("postgres: put callback secret: %w", err)
+	}
+	return created, nil
+}
+
+// GetCallbackSecrets returns the source's signing secrets in plaintext, or
+// ErrNotFound when the source (in this tenant) has none.
+func (t *txStore) GetCallbackSecrets(ctx context.Context, sourceID uuid.UUID) (domain.CallbackSecrets, error) {
+	var tenantID uuid.UUID
+	var cur string
+	var prev *string
+	var out domain.CallbackSecrets
+	err := t.tx.QueryRow(ctx, `SELECT tenant_id, secret, previous_secret, previous_expires_at
+		FROM callback_secrets WHERE source_id = $1`, sourceID).Scan(&tenantID, &cur, &prev, &out.PreviousExpiresAt)
+	if err != nil {
+		return domain.CallbackSecrets{}, notFound(err)
+	}
+	aad := callbackSecretAAD(tenantID, sourceID)
+	if out.Current, err = t.cipher.Decrypt(cur, aad); err != nil {
+		return domain.CallbackSecrets{}, err
+	}
+	if prev != nil {
+		if out.Previous, err = t.cipher.Decrypt(*prev, aad); err != nil {
+			return domain.CallbackSecrets{}, err
+		}
+	}
+	return out, nil
 }
 
 func (t *txStore) RecordAudit(ctx context.Context, e audit.Event) error {

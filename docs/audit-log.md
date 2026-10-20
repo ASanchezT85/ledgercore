@@ -40,6 +40,8 @@ revertir una transacción siguen sin auditarse.
 | webhooks | `subscription.rotate_secret` | `POST …/{id}/rotate-secret` | `api_key:<id>` | — → hasta cuándo vale el secreto anterior (ningún secreto) |
 | webhooks | `tenant.purge` | consumidor de `identity.tenant.expired` | `system` | — → filas borradas |
 | reconciliation | `discrepancy.update` | `PATCH /v1/reconciliation/discrepancies/{id}` | `api_key:<id>` | status; de la nota solo si se puso (es texto libre) |
+| reconciliation | `callback_secret.create` | `POST /v1/reconciliation/sources/{id}/callback-secret` (primera vez) | `api_key:<id>` | — (ningún secreto) |
+| reconciliation | `callback_secret.rotate` | `POST /v1/reconciliation/sources/{id}/callback-secret` (rotación) | `api_key:<id>` | — → hasta cuándo vale el secreto anterior (ningún secreto) |
 | reconciliation | `tenant.purge` | consumidor de `identity.tenant.expired` | `system` | — → filas borradas |
 
 Fuera del censo, a propósito:

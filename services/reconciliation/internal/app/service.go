@@ -68,6 +68,11 @@ type TxStore interface {
 	InsertCallback(ctx context.Context, c domain.Callback) error
 	MarkCallbackDuplicate(ctx context.Context, id uuid.UUID) (domain.Callback, error)
 	ListCallbacks(ctx context.Context, sourceID uuid.UUID, status domain.CallbackStatus, limit int, cursor httpx.Cursor) ([]domain.Callback, error)
+	// PutCallbackSecret seals and installs a source's signing secret,
+	// keeping the old one until prevExpiresAt; true when it is the first.
+	PutCallbackSecret(ctx context.Context, tenantID, sourceID uuid.UUID, secret string, now, prevExpiresAt time.Time) (bool, error)
+	// GetCallbackSecrets returns the decrypted secrets, or ErrNotFound.
+	GetCallbackSecrets(ctx context.Context, sourceID uuid.UUID) (domain.CallbackSecrets, error)
 
 	// InsertMatchRule stores the source's next rule version and returns it.
 	InsertMatchRule(ctx context.Context, r domain.MatchRule) (domain.MatchRule, error)
@@ -575,6 +580,61 @@ func (s *Service) ReceiveCallback(ctx context.Context, tenantID uuid.UUID, c dom
 		return domain.Callback{}, false, err
 	}
 	return out, duplicate, nil
+}
+
+// RotateCallbackSecret gives the source a new callback signing secret and
+// returns it; it is never stored or logged in plaintext (ADR-017). created
+// is true the first time. On a rotation the old secret keeps verifying until
+// previousExpiresAt.
+func (s *Service) RotateCallbackSecret(ctx context.Context, tenantID, sourceID uuid.UUID) (secret string, created bool, previousExpiresAt *time.Time, err error) {
+	if secret, err = domain.NewCallbackSecret(); err != nil {
+		return "", false, nil, err
+	}
+	now := time.Now().UTC()
+	grace := now.Add(domain.CallbackSecretGrace)
+	err = s.store.Within(ctx, tenantID, func(tx TxStore) error {
+		if _, err := tx.GetSource(ctx, sourceID); err != nil {
+			return err
+		}
+		var err error
+		if created, err = tx.PutCallbackSecret(ctx, tenantID, sourceID, secret, now, grace); err != nil {
+			return err
+		}
+		e := audit.Event{TenantID: tenantID, Action: "callback_secret.create", ResourceType: "source", ResourceID: sourceID.String()}
+		if !created {
+			e.Action, e.After = "callback_secret.rotate", map[string]any{"previous_expires_at": grace}
+		}
+		return tx.RecordAudit(ctx, e)
+	})
+	if err != nil {
+		return "", false, nil, err
+	}
+	if !created {
+		previousExpiresAt = &grace
+	}
+	return secret, created, previousExpiresAt, nil
+}
+
+// AuthenticateCallback checks a public callback's signature against the
+// source's secrets, looked up under the URL's tenant (RLS decides what is
+// visible). Every authentication failure is domain.ErrUnauthenticated.
+func (s *Service) AuthenticateCallback(ctx context.Context, tenantID, sourceID uuid.UUID, ts, sig string, body []byte) error {
+	if tenantID == uuid.Nil {
+		return domain.ErrUnauthenticated
+	}
+	var sec domain.CallbackSecrets
+	err := s.store.Within(ctx, tenantID, func(tx TxStore) error {
+		var err error
+		sec, err = tx.GetCallbackSecrets(ctx, sourceID)
+		return err
+	})
+	if errors.Is(err, domain.ErrNotFound) {
+		return fmt.Errorf("%w: no callback secret", domain.ErrUnauthenticated)
+	}
+	if err != nil {
+		return err
+	}
+	return domain.VerifyCallbackSignature(sec, ts, sig, body, time.Now())
 }
 
 // ListCallbacks pages a source's inbox, newest first.

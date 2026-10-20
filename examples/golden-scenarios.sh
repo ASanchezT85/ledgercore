@@ -583,6 +583,48 @@ adjust "adj-direct-$RUN" posted
 expect_code "a posted adjustment without a request -> approval_required" approval_required "$TMP/adj.json"
 
 # ---------------------------------------------------------------------------
+head1 "P · Public provider callbacks — signed with a per-source secret (ADR-017)"
+
+# Token mode goes through the gateway ($API); dev mode talks to recon directly.
+if [ -n "$TOKEN_MODE" ]; then RECON="$API"; else RECON="${RECON_API:-http://localhost:8083}"; fi
+if [ -z "$TOKEN_MODE" ] && ! curl -sf "$RECON/healthz" >/dev/null 2>&1; then
+  printf '  SKIP  P: reconciliation is not answering at %s/healthz (set RECON_API)\n' "$RECON"
+else
+  if [ -n "$TOKEN_MODE" ]; then # the tenant is the token's tenant_id claim
+    CB_TENANT="$(python3 -c 'import base64,json,sys; p=sys.argv[1].split(".")[1]; print(json.loads(base64.urlsafe_b64decode(p+"="*(-len(p)%4)))["tenant_id"])' "$TOKEN")"
+  else
+    CB_TENANT="$TENANT"
+  fi
+  rpost() { curl -s -X POST "$RECON$1" -H "$H_AUTH" -H "$H_JSON" -d "$2" -o "$3" -w '%{http_code}'; }
+  pubcb() { # pubcb SECRET BODY -> status; no Authorization header, only the signature
+    local t sig; t="$(date +%s)"
+    sig="$(python3 -c 'import hmac,hashlib,sys; print(hmac.new(sys.argv[1].encode(),(sys.argv[2]+"."+sys.argv[3]).encode(),hashlib.sha256).hexdigest())' "$1" "$t" "$2")"
+    curl -s -X POST "$RECON/v1/reconciliation/public/$CB_TENANT/sources/$CBSRC/callbacks" -H "$H_JSON" \
+      -H "LedgerCore-Timestamp: $t" -H "LedgerCore-Signature: v1=$sig" --data-binary "$2" -o "$TMP/pcb.json" -w '%{http_code}'
+  }
+  rpost /v1/reconciliation/sources "{\"name\":\"golden-cb-$RUN\",\"kind\":\"psp\"}" "$TMP/src.json" >/dev/null
+  CBSRC="$(jget "$TMP/src.json" id)"
+  code="$(rpost "/v1/reconciliation/sources/$CBSRC/callback-secret" '' "$TMP/sec.json")"
+  SEC1="$(jget "$TMP/sec.json" secret)"
+  [ "$code" = "201" ] && [ -n "$SEC1" ] && ok "callback secret created, shown once" || bad "callback secret" "HTTP $code: $(head -c 200 "$TMP/sec.json")"
+  CB='{"event_id":"evt-'$RUN'","event_type":"transaction","occurred_at":"2026-10-19T12:00:00Z","data":{"external_ref":"po-'$RUN'","amount":"1050","asset":"USD"}}'
+  code="$(pubcb "$SEC1" "$CB")"
+  [ "$code" = "201" ] && [ "$(jget "$TMP/pcb.json" status)" = "processed" ] \
+    && ok "signed public callback stored without a JWT" || bad "signed public callback" "HTTP $code: $(head -c 200 "$TMP/pcb.json")"
+  code="$(pubcb "$SEC1" "$CB")"
+  [ "$code" = "200" ] && [ "$(jget "$TMP/pcb.json" duplicates)" = "1" ] \
+    && ok "redelivery -> 200, counted as a duplicate" || bad "redelivery" "HTTP $code: $(head -c 200 "$TMP/pcb.json")"
+  code="$(pubcb "lccb_not-the-secret" "$CB")"
+  [ "$code" = "401" ] && expect_code "wrong signature -> 401 unauthorized" unauthorized "$TMP/pcb.json" \
+    || bad "wrong signature" "HTTP $code: $(head -c 200 "$TMP/pcb.json")"
+  code="$(rpost "/v1/reconciliation/sources/$CBSRC/callback-secret" '' "$TMP/sec.json")"
+  CB2="${CB/evt-$RUN/evt2-$RUN}"
+  [ "$code" = "200" ] && [ "$(pubcb "$SEC1" "$CB2")" = "201" ] \
+    && ok "rotation -> 200; the previous secret still verifies within the grace window" \
+    || bad "rotation" "HTTP $code: $(head -c 200 "$TMP/pcb.json")"
+fi
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1m%s\033[0m\n' "Result"
 printf '  passed: %d\n  failed: %d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

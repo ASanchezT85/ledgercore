@@ -3,7 +3,8 @@
 
 // Package httpapi exposes the reconciliation REST API using only net/http
 // (ServeMux with method patterns). Auth is enforced on /v1 via
-// ident.RequireAuth; /healthz and /readyz stay open.
+// ident.RequireAuth; /healthz, /readyz and the signed public callback route
+// (ADR-017) stay outside it.
 package httpapi
 
 import (
@@ -49,6 +50,7 @@ func NewHandler(svc *app.Service, pool *pgxpool.Pool, jwksURL string, authDisabl
 	api.Handle("GET /v1/reconciliation/sources/{id}/settlement-batches", read(http.HandlerFunc(s.listSettlementBatches)))
 	api.Handle("POST /v1/reconciliation/sources/{id}/callbacks", write(http.HandlerFunc(s.receiveCallback)))
 	api.Handle("GET /v1/reconciliation/sources/{id}/callbacks", read(http.HandlerFunc(s.listCallbacks)))
+	api.Handle("POST /v1/reconciliation/sources/{id}/callback-secret", write(http.HandlerFunc(s.rotateCallbackSecret)))
 	api.Handle("POST /v1/reconciliation/imports", write(http.HandlerFunc(s.createImport)))
 	api.Handle("POST /v1/reconciliation/runs", write(http.HandlerFunc(s.createRun)))
 	api.Handle("GET /v1/reconciliation/runs/{id}", read(http.HandlerFunc(s.getRun)))
@@ -67,6 +69,11 @@ func NewHandler(svc *app.Service, pool *pgxpool.Pool, jwksURL string, authDisabl
 	root.HandleFunc("GET /healthz", s.healthz)
 	root.HandleFunc("GET /readyz", s.readyz)
 	root.Handle("/v1/", auth(obs.Route(api)))
+	// Provider-facing inbox (ADR-017): authenticated by the source's signing
+	// secret, not a JWT, so it sits outside auth. Only this exact route is
+	// public; anything else under /v1/reconciliation/public/ falls to "/v1/".
+	root.Handle("POST /v1/reconciliation/public/{tenant_id}/sources/{source_id}/callbacks",
+		obs.Route(http.HandlerFunc(s.receivePublicCallback)))
 
 	return httpx.RequestID(httpx.Recover(httpx.Logger(httpx.CORSDev(root))))
 }

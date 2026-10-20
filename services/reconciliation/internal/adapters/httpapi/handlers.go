@@ -4,8 +4,10 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/ASanchezT85/ledgercore/services/reconciliation/internal/app"
 	"github.com/ASanchezT85/ledgercore/services/reconciliation/internal/domain"
+	"github.com/ASanchezT85/ledgercore/services/reconciliation/internal/keycrypt"
 )
 
 // maxImportBytes caps a CSV upload at 10 MiB.
@@ -583,6 +586,75 @@ func (s *Server) receiveCallback(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.acceptCallback(w, r, tenantID, sourceID)
+}
+
+// publicCallbackRejected is the one answer to every public callback that
+// fails authentication, whatever the reason, so the route is not an oracle.
+func publicCallbackRejected(w http.ResponseWriter, r *http.Request) {
+	httpx.WriteError(w, r, http.StatusUnauthorized, httpx.CodeUnauthorized, "callback signature is missing or invalid")
+}
+
+// receivePublicCallback is the provider-facing inbox route (ADR-017): no
+// JWT; the source's signing secret authenticates the raw body, which then
+// goes through the same path as receiveCallback.
+func (s *Server) receivePublicCallback(w http.ResponseWriter, r *http.Request) {
+	tenantID, err1 := uuid.Parse(r.PathValue("tenant_id"))
+	sourceID, err2 := uuid.Parse(r.PathValue("source_id"))
+	if err1 != nil || err2 != nil {
+		publicCallbackRejected(w, r)
+		return
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, httpx.MaxBodyBytes))
+	if err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "request body exceeds the size limit or could not be read")
+		return
+	}
+	err = s.svc.AuthenticateCallback(r.Context(), tenantID, sourceID,
+		r.Header.Get("LedgerCore-Timestamp"), r.Header.Get("LedgerCore-Signature"), raw)
+	if errors.Is(err, domain.ErrUnauthenticated) {
+		publicCallbackRejected(w, r)
+		return
+	}
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+	s.acceptCallback(w, r, tenantID, sourceID)
+}
+
+// rotateCallbackSecret returns a new signing secret once: 201 the first time,
+// 200 on a rotation (the old secret verifies until previous_expires_at).
+func (s *Server) rotateCallbackSecret(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := tenant(w, r)
+	if !ok {
+		return
+	}
+	sourceID, ok := pathUUID(w, r)
+	if !ok {
+		return
+	}
+	secret, created, prevExpiresAt, err := s.svc.RotateCallbackSecret(r.Context(), tenantID, sourceID)
+	if errors.Is(err, keycrypt.ErrNoMasterKey) {
+		httpx.WriteError(w, r, http.StatusServiceUnavailable, httpx.CodeServiceUnavailable, "callback secrets need LEDGERCORE_MASTER_KEY")
+		return
+	}
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	httpx.WriteJSON(w, status, map[string]any{
+		"source_id": sourceID, "secret": secret, "previous_expires_at": prevExpiresAt,
+	})
+}
+
+// acceptCallback decodes a canonical callback and puts it in the inbox.
+func (s *Server) acceptCallback(w http.ResponseWriter, r *http.Request, tenantID, sourceID uuid.UUID) {
 	var body struct {
 		EventID    string          `json:"event_id"`
 		EventType  string          `json:"event_type"`
