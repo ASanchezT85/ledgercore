@@ -12,6 +12,8 @@ Files in [`infra/host/`](../infra/host/) are installed as-is:
 | `ledgercore-diskcheck.cron` | `/etc/cron.d/ledgercore-diskcheck` (644) | runs the disk check at minute 7 |
 | `ledgercore-golden` | `/usr/local/sbin/ledgercore-golden` (700) | `examples/golden-scenarios.sh` against the public URL in a throwaway sandbox tenant; one line per run in `/var/log/ledgercore-golden.log`, full output on failure |
 | `ledgercore-golden.cron` | `/etc/cron.d/ledgercore-golden` (644) | runs it daily at 05:40 UTC (after the backup and the reboot window) |
+| `ledgercore-anchor` | `/usr/local/sbin/ledgercore-anchor` (700) | daily journal anchor of the tenants in `/etc/ledgercore-anchor.env`, kept in `/var/backups/ledgercore/anchors/` and copied to B2 `anchors/` ([ledger-hash-chain.md](ledger-hash-chain.md)) |
+| `ledgercore-anchor.cron` | `/etc/cron.d/ledgercore-anchor` (644) | runs it daily at 03:45 UTC, after the backup |
 
 `unattended-upgrades` ships enabled on Ubuntu. The automatic reboot is safe because every
 long-running service in `docker-compose.sandbox.yml` has `restart: unless-stopped`; the
@@ -33,4 +35,8 @@ install -m 644 infra/host/ledgercore-diskcheck.cron /etc/cron.d/ledgercore-diskc
 install -m 700 infra/host/ledgercore-golden /usr/local/sbin/
 install -m 644 infra/host/ledgercore-golden.cron /etc/cron.d/ledgercore-golden
 ledgercore-golden   # first run by hand; prints "<time> ok <sha> passed: N failed: 0 ..."
+printf 'ANCHOR_TENANTS=<uuid>[,<uuid>...]\n' > /etc/ledgercore-anchor.env && chmod 600 /etc/ledgercore-anchor.env
+install -m 700 infra/host/ledgercore-anchor /usr/local/sbin/
+install -m 644 infra/host/ledgercore-anchor.cron /etc/cron.d/ledgercore-anchor
+ledgercore-anchor   # first run by hand; prints "<time> ok anchor-<date>.jsonl N ledgers"
 ```
