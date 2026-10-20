@@ -220,9 +220,14 @@ Pick at least one; both is better:
   operator's machine, an email to an auditor). The anchor contains ids and
   hashes only, no amounts or names.
 
-Nothing in the repository schedules this. On the demo host it is a daily job
-for whoever operates it (a cron entry running steps 1–2); it is deliberately
-not configured from here.
+On the demo host steps 1–2 run daily at 03:45 UTC: `infra/host/ledgercore-anchor`
+anchors the tenants listed in `/etc/ledgercore-anchor.env`
+(`ANCHOR_TENANTS=<uuid>[,<uuid>...]`), keeps every file in
+`/var/backups/ledgercore/anchors/` and copies it to the backup bucket under
+`anchors/` with the backups' write-only key, so the server can add anchors but
+cannot rewrite the off-site copies. Install steps in
+[host-hardening.md](host-hardening.md). A signed commit to a separate
+repository is still the stronger option for anyone auditing the demo.
 
 ### 3. Verify against an anchor
 

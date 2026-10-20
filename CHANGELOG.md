@@ -7,6 +7,14 @@ breaking change; each one is listed here explicitly.
 
 ## [Unreleased]
 
+### Operations
+
+- **Daily journal anchor on the hosted demo**: `infra/host/ledgercore-anchor`
+  (cron 03:45 UTC) runs `anchor-heads` for the tenants in
+  `/etc/ledgercore-anchor.env`, keeps each file in
+  `/var/backups/ledgercore/anchors/` and copies it to the backup bucket with the
+  write-only key. Runbook in `docs/ledger-hash-chain.md`.
+
 ## [0.3.0] — 2026-10-20
 
 ### Added
