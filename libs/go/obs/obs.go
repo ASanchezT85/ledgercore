@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -28,6 +29,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // shutdownTimeout bounds the final flush of both providers.
@@ -90,21 +92,55 @@ func Setup(ctx context.Context, serviceName string) (func(), error) {
 	}, nil
 }
 
+// routeKey carries the *string that Route fills with the matched pattern.
+type routeKey struct{}
+
 // HTTP wraps h with OpenTelemetry server instrumentation (spans and the
-// standard http.server.* metrics). Spans are named "METHOD route" using the
-// matched ServeMux pattern to keep cardinality low, and /healthz and /readyz
-// are not traced. With no providers installed (Setup was a no-op) the global
-// providers are no-ops, so the wrapper costs almost nothing.
+// standard http.server.* metrics). /healthz and /readyz are not traced. With
+// no providers installed (Setup was a no-op) the global providers are no-ops,
+// so the wrapper costs almost nothing.
+//
+// The span starts as "METHOD" because the mux has not run yet; once h returns
+// it is renamed "METHOD /pattern" (low cardinality) and tagged http.route,
+// using the pattern recorded by Route. Wrap the innermost ServeMux with Route:
+// middlewares between HTTP and the mux clone the request, so r.Pattern set by
+// the mux never reaches the request seen here.
 func HTTP(h http.Handler, serviceName string) http.Handler {
-	return otelhttp.NewHandler(h, serviceName,
-		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
-			if r.Pattern != "" { // already "METHOD /path" in Go 1.22+ muxes
-				return r.Pattern
-			}
-			return r.Method
-		}),
+	named := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var route string
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), routeKey{}, &route)))
+		if route != "" { // already "METHOD /path" in Go 1.22+ muxes
+			span := trace.SpanFromContext(r.Context())
+			span.SetName(route)
+			span.SetAttributes(attribute.String("http.route", routePath(route)))
+		}
+	})
+	return otelhttp.NewHandler(named, serviceName,
+		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string { return r.Method }),
 		otelhttp.WithFilter(func(r *http.Request) bool {
 			return r.URL.Path != "/healthz" && r.URL.Path != "/readyz"
 		}),
 	)
+}
+
+// Route wraps a ServeMux so HTTP can name the span after the matched pattern.
+// It must wrap the mux directly (no middleware in between): the mux sets
+// r.Pattern on the request it receives, and Route reads it afterwards.
+func Route(mux http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mux.ServeHTTP(w, r)
+		if p, ok := r.Context().Value(routeKey{}).(*string); ok && r.Pattern != "" {
+			*p = r.Pattern
+		}
+	})
+}
+
+// routePath drops the "METHOD " prefix of a ServeMux pattern (the mux used
+// here has no host patterns).
+func routePath(pattern string) string {
+	_, path, ok := strings.Cut(pattern, " ")
+	if !ok {
+		return pattern
+	}
+	return path
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/ASanchezT85/ledgercore/libs/go/httpx"
 	"github.com/ASanchezT85/ledgercore/libs/go/ident"
+	"github.com/ASanchezT85/ledgercore/libs/go/obs"
 
 	"github.com/ASanchezT85/ledgercore/services/ledger-core/internal/app"
 )
@@ -111,7 +112,7 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	root.Handle("/v1/", auth(api))
+	root.Handle("/v1/", auth(obs.Route(api)))
 
 	var handler http.Handler = root
 	// CORS must wrap the auth middleware: browser preflights (OPTIONS) carry
