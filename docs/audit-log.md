@@ -30,7 +30,7 @@ revertir una transacción siguen sin auditarse.
 | ledger-core | `ledger.metadata_policy.update` | `PUT /v1/ledgers/{id}/metadata-policy` | `api_key:<id>` | transaction_keys, account_keys; repetir la política vigente no deja fila |
 | ledger-core | `transaction.discard` | `POST /v1/transactions/{id}/discard` | `api_key:<id>` | `draft` → `discarded`; descartar una ya descartada no deja fila |
 | ledger-core | `hold.create` | `POST /v1/holds` | `api_key:<id>` | — → status, cuenta, monto, vencimiento; un replay idempotente no deja fila |
-| ledger-core | `hold.capture` | `POST /v1/holds/{id}/capture` | `api_key:<id>` | `active` → `captured`, monto capturado, transacción |
+| ledger-core | `hold.capture` | `POST /v1/holds/{id}/capture`, o un pago que lo liquida con `hold_id` en `POST /v1/transactions` (misma transacción de base) | `api_key:<id>` | `active` → `captured`, monto capturado, transacción; el replay idempotente del pago no deja fila |
 | ledger-core | `hold.release` | `POST /v1/holds/{id}/release` | `api_key:<id>` | `active` → `released` |
 | ledger-core | `hold.expire` | barrido de holds vencidos, o una captura/liberación que llega después de `expires_at` ([ADR-016](adr/ADR-016-hold-expiry.md)) | `system` | `active` (con `expires_at`) → `expired`; un hold ya vencido no deja segunda fila |
 | ledger-core | `balances.rebuild` | `ledger-core rebuild-balances … -apply` | `operator` | — → cuenta (si se acotó), filas con deriva; el dry run no deja fila |

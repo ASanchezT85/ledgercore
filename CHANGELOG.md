@@ -159,6 +159,12 @@ breaking change; each one is listed here explicitly.
 
 ### Fixed
 
+- **Settling a hold with `hold_id` is audited** (ledger-core). A payment
+  that captures a hold through `hold_id` on `POST /v1/transactions` now writes
+  the same `hold.capture` audit row as `POST /v1/holds/{id}/capture`, in the
+  same database transaction (actor, request id, before/after). An idempotent
+  replay adds no row. Found while writing ADR-009.
+
 - **OpenTelemetry spans are named `METHOD /route` again** (all services): spans
   arrived as bare `GET`/`POST` because `httpx.RequestID` clones the request
   before the mux sets `r.Pattern`. `obs.Route` now wraps each service's

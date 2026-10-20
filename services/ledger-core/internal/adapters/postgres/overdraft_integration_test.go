@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/events"
 	"github.com/ASanchezT85/ledgercore/libs/go/money"
 	"github.com/ASanchezT85/ledgercore/libs/go/pgxutil"
@@ -196,7 +197,7 @@ func TestPaymentSettlesItsHold(t *testing.T) {
 	// remainder of the reservation is released.
 	captured0 := countOutbox(t, pool, f.tenantID, events.TopicHoldCaptured)
 	pay.HoldID = &hold.ID
-	paid, _, err := s.CreateTransaction(ctx, pay)
+	paid, _, err := s.CreateTransaction(apiContext(t, "req-settle", "api_key:payer"), pay)
 	if err != nil {
 		t.Fatalf("settling payment: %v", err)
 	}
@@ -215,6 +216,24 @@ func TestPaymentSettlesItsHold(t *testing.T) {
 	// Replay is idempotent; the same key with another hold is a conflict.
 	if _, replayed, err := s.CreateTransaction(ctx, pay); err != nil || !replayed {
 		t.Errorf("replay = (%v, %v), want replayed", replayed, err)
+	}
+
+	// The settlement is audited like a direct capture, once (the replay adds
+	// nothing), by the caller, in the request.
+	var captures []audit.Entry
+	for _, e := range auditTrail(t, pool, f.tenantID) {
+		if e.Action == "hold.capture" && e.ResourceID == hold.ID.String() {
+			captures = append(captures, e)
+		}
+	}
+	if len(captures) != 1 {
+		t.Fatalf("hold.capture audit rows = %d, want 1", len(captures))
+	}
+	c := captures[0]
+	if c.Actor != "api_key:payer" || c.RequestID == nil || *c.RequestID != "req-settle" ||
+		jsonField(t, c.Before, "status") != "active" || jsonField(t, c.After, "status") != "captured" ||
+		jsonField(t, c.After, "transaction_id") != paid.ID.String() {
+		t.Errorf("hold.capture row = %+v (before %s, after %s)", c, c.Before, c.After)
 	}
 	other := newHold("auth-2", 100)
 	conflicting := pay
