@@ -49,6 +49,26 @@ type TxStore interface {
 	InsertMatch(ctx context.Context, m domain.MatchRecord) error
 	MarkExternalDisputed(ctx context.Context, externalID uuid.UUID) error
 
+	MirrorBalance(ctx context.Context, accountID uuid.UUID, asset string, asOf time.Time) (int64, error)
+	InsertCustodyBalance(ctx context.Context, c domain.CustodyBalance) error
+	ListCustodyBalances(ctx context.Context, sourceID uuid.UUID, limit int, cursor httpx.Cursor) ([]domain.CustodyBalance, error)
+	// InsertSettlementBatch fails with domain.ErrConflict on a repeated ref.
+	InsertSettlementBatch(ctx context.Context, b domain.SettlementBatch) error
+	ListSettlementBatches(ctx context.Context, sourceID uuid.UUID, status domain.BatchStatus, limit int, cursor httpx.Cursor) ([]domain.SettlementBatch, error)
+	// OpenSettlementBatches locks the source's open batches.
+	OpenSettlementBatches(ctx context.Context, sourceID uuid.UUID) ([]domain.SettlementBatch, error)
+	UpdateSettlementBatch(ctx context.Context, b domain.SettlementBatch) error
+	BatchCaptured(ctx context.Context, b domain.SettlementBatch) (int64, error)
+	ExternalsByRef(ctx context.Context, sourceID uuid.UUID, ref string) ([]domain.ExternalTransaction, error)
+
+	// GetCallback locks the source's callback with that event id.
+	GetCallback(ctx context.Context, sourceID uuid.UUID, eventID string) (domain.Callback, error)
+	// InsertCallback fails with domain.ErrConflict when a concurrent
+	// delivery of the same event won.
+	InsertCallback(ctx context.Context, c domain.Callback) error
+	MarkCallbackDuplicate(ctx context.Context, id uuid.UUID) (domain.Callback, error)
+	ListCallbacks(ctx context.Context, sourceID uuid.UUID, status domain.CallbackStatus, limit int, cursor httpx.Cursor) ([]domain.Callback, error)
+
 	// InsertMatchRule stores the source's next rule version and returns it.
 	InsertMatchRule(ctx context.Context, r domain.MatchRule) (domain.MatchRule, error)
 	ListMatchRules(ctx context.Context, sourceID uuid.UUID) ([]domain.MatchRule, error)
@@ -319,6 +339,18 @@ func (s *Service) StartRun(ctx context.Context, tenantID, sourceID uuid.UUID, ru
 			}
 		}
 
+		// Statement rows that just arrived may be the payout of an open
+		// settlement batch.
+		batches, err := tx.OpenSettlementBatches(ctx, sourceID)
+		if err != nil {
+			return err
+		}
+		for _, b := range batches {
+			if _, err := evaluateBatch(ctx, tx, b, &run.ID); err != nil {
+				return err
+			}
+		}
+
 		now := time.Now().UTC()
 		run.Status = domain.RunCompleted
 		run.FinishedAt = &now
@@ -328,6 +360,239 @@ func (s *Service) StartRun(ctx context.Context, tenantID, sourceID uuid.UUID, ru
 		return domain.Run{}, err
 	}
 	return run, nil
+}
+
+// RecordCustodyBalance stores a custodian's reported balance for a ledger
+// account next to the mirror's balance at the same cut-off (ADR-011). A
+// difference opens a critical balance_mismatch exception.
+func (s *Service) RecordCustodyBalance(ctx context.Context, tenantID uuid.UUID, c domain.CustodyBalance) (domain.CustodyBalance, error) {
+	switch {
+	case c.AccountID == uuid.Nil:
+		return domain.CustodyBalance{}, invalid("account_id is required")
+	case c.Asset == "" || len(c.Asset) > 12:
+		return domain.CustodyBalance{}, invalid("asset is required")
+	case c.AsOf.IsZero():
+		return domain.CustodyBalance{}, invalid("as_of is required")
+	}
+	now := time.Now().UTC()
+	c.ID, c.TenantID, c.CreatedAt = newID(), tenantID, now
+	err := s.store.Within(ctx, tenantID, func(tx TxStore) error {
+		if _, err := tx.GetSource(ctx, c.SourceID); err != nil {
+			return err
+		}
+		var err error
+		if c.Ledger, err = tx.MirrorBalance(ctx, c.AccountID, c.Asset, c.AsOf); err != nil {
+			return err
+		}
+		if c.Difference() != 0 {
+			d := newDiscrepancy(tenantID, c.SourceID, nil, domain.KindBalanceMismatch, map[string]any{
+				"custody_balance_id": c.ID.String(),
+				"account_id":         c.AccountID.String(),
+				"asset":              c.Asset,
+				"as_of":              c.AsOf,
+				"reported":           strconv.FormatInt(c.Reported, 10),
+				"ledger":             strconv.FormatInt(c.Ledger, 10),
+				"detail": fmt.Sprintf("custodian reports %d %s on %s at %s, the ledger has %d",
+					c.Reported, c.Asset, c.AccountID, c.AsOf.Format(time.RFC3339), c.Ledger),
+			})
+			if err := tx.InsertDiscrepancy(ctx, d); err != nil {
+				return err
+			}
+			c.DiscrepancyID = &d.ID
+		}
+		return tx.InsertCustodyBalance(ctx, c)
+	})
+	if err != nil {
+		return domain.CustodyBalance{}, err
+	}
+	return c, nil
+}
+
+// ListCustodyBalances pages a source's custody snapshots, newest first.
+func (s *Service) ListCustodyBalances(ctx context.Context, tenantID, sourceID uuid.UUID, limit int, cursor httpx.Cursor) ([]domain.CustodyBalance, error) {
+	var out []domain.CustodyBalance
+	err := s.store.Within(ctx, tenantID, func(tx TxStore) error {
+		if _, err := tx.GetSource(ctx, sourceID); err != nil {
+			return err
+		}
+		var err error
+		out, err = tx.ListCustodyBalances(ctx, sourceID, limit, cursor)
+		return err
+	})
+	return out, err
+}
+
+// CreateSettlementBatch registers a PSP settlement report and evaluates it
+// at once (the payout may already be on an imported statement).
+func (s *Service) CreateSettlementBatch(ctx context.Context, tenantID uuid.UUID, b domain.SettlementBatch) (domain.SettlementBatch, error) {
+	if b.MetadataKey == "" {
+		b.MetadataKey = domain.DefaultBatchMetadataKey
+	}
+	if err := b.Validate(); err != nil {
+		return domain.SettlementBatch{}, invalid("%s", err.Error())
+	}
+	b.ID, b.TenantID, b.Status, b.CreatedAt = newID(), tenantID, domain.BatchOpen, time.Now().UTC()
+	var out domain.SettlementBatch
+	err := s.store.Within(ctx, tenantID, func(tx TxStore) error {
+		if _, err := tx.GetSource(ctx, b.SourceID); err != nil {
+			return err
+		}
+		if err := tx.InsertSettlementBatch(ctx, b); err != nil {
+			return err
+		}
+		var err error
+		out, err = evaluateBatch(ctx, tx, b, nil)
+		return err
+	})
+	return out, err
+}
+
+// ListSettlementBatches pages a source's batches, newest first.
+func (s *Service) ListSettlementBatches(ctx context.Context, tenantID, sourceID uuid.UUID, status string, limit int, cursor httpx.Cursor) ([]domain.SettlementBatch, error) {
+	st := domain.BatchStatus(status)
+	if st != "" && !domain.ValidBatchStatus(st) {
+		return nil, invalid("status must be one of open, settled, mismatched")
+	}
+	var out []domain.SettlementBatch
+	err := s.store.Within(ctx, tenantID, func(tx TxStore) error {
+		if _, err := tx.GetSource(ctx, sourceID); err != nil {
+			return err
+		}
+		var err error
+		out, err = tx.ListSettlementBatches(ctx, sourceID, st, limit, cursor)
+		return err
+	})
+	return out, err
+}
+
+// evaluateBatch re-checks an open batch against the ledger captures and the
+// statement, stores the outcome and, on a mismatch, opens a
+// settlement_mismatch exception. runID is the run that triggered it, if any.
+func evaluateBatch(ctx context.Context, tx TxStore, b domain.SettlementBatch, runID *uuid.UUID) (domain.SettlementBatch, error) {
+	captured, err := tx.BatchCaptured(ctx, b)
+	if err != nil {
+		return b, err
+	}
+	payouts, err := tx.ExternalsByRef(ctx, b.SourceID, b.BatchRef)
+	if err != nil {
+		return b, err
+	}
+	status, payout, why := domain.EvaluateBatch(b, captured, payouts)
+	now := time.Now().UTC()
+	b.Status, b.Captured, b.EvaluatedAt = status, &captured, &now
+	if payout != nil {
+		b.PayoutExternalID = &payout.ID
+	}
+	if status == domain.BatchMismatched {
+		d := newDiscrepancy(b.TenantID, b.SourceID, runID, domain.KindSettlementMismatch, map[string]any{
+			"settlement_batch_id": b.ID.String(),
+			"batch_ref":           b.BatchRef,
+			"asset":               b.Asset,
+			"gross":               strconv.FormatInt(b.Gross, 10),
+			"fees":                strconv.FormatInt(b.Fees, 10),
+			"captured":            strconv.FormatInt(captured, 10),
+			"detail":              why,
+		})
+		if err := tx.InsertDiscrepancy(ctx, d); err != nil {
+			return b, err
+		}
+		b.DiscrepancyID = &d.ID
+	}
+	return b, tx.UpdateSettlementBatch(ctx, b)
+}
+
+// newDiscrepancy builds an open exception with the default severity of its
+// kind.
+func newDiscrepancy(tenantID, sourceID uuid.UUID, runID *uuid.UUID, kind domain.DiscrepancyKind, details map[string]any) domain.Discrepancy {
+	d := domain.Discrepancy{
+		ID: newID(), TenantID: tenantID, SourceID: sourceID, RunID: runID, Kind: kind,
+		Details: details, Status: domain.DiscrepancyOpen, CreatedAt: time.Now().UTC(),
+	}
+	d.SetSeverity(domain.DefaultSeverity(kind))
+	return d
+}
+
+// ReceiveCallback puts a provider callback in the source's inbox. The first
+// delivery of an event is stored and, for a "transaction" event, becomes a
+// statement row of the source (picked up by the next run). A redelivery with
+// the same canonical payload returns the stored callback with duplicate=true;
+// the same event id with a different payload is a conflict.
+func (s *Service) ReceiveCallback(ctx context.Context, tenantID uuid.UUID, c domain.Callback) (domain.Callback, bool, error) {
+	if err := domain.PrepareCallback(&c); err != nil {
+		return domain.Callback{}, false, invalid("%s", err.Error())
+	}
+	var row *domain.StatementRow
+	if c.EventType == domain.CallbackTypeTransaction {
+		r, err := domain.CallbackRow(c)
+		if err != nil {
+			return domain.Callback{}, false, invalid("%s", err.Error())
+		}
+		row = &r
+	}
+	var out domain.Callback
+	var duplicate bool
+	receive := func(tx TxStore) error {
+		if _, err := tx.GetSource(ctx, c.SourceID); err != nil {
+			return err
+		}
+		prev, err := tx.GetCallback(ctx, c.SourceID, c.EventID)
+		switch {
+		case err == nil && prev.PayloadHash != c.PayloadHash:
+			return fmt.Errorf("%w: event_id %q was already received with a different payload", domain.ErrConflict, c.EventID)
+		case err == nil:
+			duplicate = true
+			out, err = tx.MarkCallbackDuplicate(ctx, prev.ID)
+			return err
+		case !errors.Is(err, domain.ErrNotFound):
+			return err
+		}
+		now := time.Now().UTC()
+		c.ID, c.TenantID, c.ReceivedAt, c.Status = newID(), tenantID, now, domain.CallbackIgnored
+		if row != nil {
+			imp := domain.Import{ID: newID(), TenantID: tenantID, SourceID: c.SourceID,
+				Filename: "callback:" + c.EventID, Status: domain.ImportProcessed, RowCount: 1, CreatedAt: now}
+			if err := tx.InsertImport(ctx, imp); err != nil {
+				return err
+			}
+			ext := domain.ExternalTransaction{ID: newID(), TenantID: tenantID, ImportID: imp.ID, SourceID: c.SourceID,
+				ExternalRef: row.ExternalRef, Amount: row.AmountUnits, Asset: row.Asset, Direction: row.Direction,
+				OccurredAt: row.OccurredAt, Raw: row.Raw, MatchStatus: domain.MatchUnmatched}
+			if err := tx.InsertExternalTransactions(ctx, []domain.ExternalTransaction{ext}); err != nil {
+				return err
+			}
+			c.Status, c.ExternalID = domain.CallbackProcessed, &ext.ID
+		}
+		out = c
+		return tx.InsertCallback(ctx, c)
+	}
+	err := s.store.Within(ctx, tenantID, receive)
+	if errors.Is(err, domain.ErrConflict) && !duplicate {
+		// A concurrent first delivery won the insert (or the payload really
+		// differs): run once more, which now sees the stored callback.
+		err = s.store.Within(ctx, tenantID, receive)
+	}
+	if err != nil {
+		return domain.Callback{}, false, err
+	}
+	return out, duplicate, nil
+}
+
+// ListCallbacks pages a source's inbox, newest first.
+func (s *Service) ListCallbacks(ctx context.Context, tenantID, sourceID uuid.UUID, status string, limit int, cursor httpx.Cursor) ([]domain.Callback, error) {
+	st := domain.CallbackStatus(status)
+	if st != "" && !domain.ValidCallbackStatus(st) {
+		return nil, invalid("status must be processed or ignored")
+	}
+	var out []domain.Callback
+	err := s.store.Within(ctx, tenantID, func(tx TxStore) error {
+		if _, err := tx.GetSource(ctx, sourceID); err != nil {
+			return err
+		}
+		var err error
+		out, err = tx.ListCallbacks(ctx, sourceID, st, limit, cursor)
+		return err
+	})
+	return out, err
 }
 
 // GetRun returns one run of the tenant.
@@ -480,10 +745,12 @@ func discrepancyFromFinding(run domain.Run, f domain.Finding) domain.Discrepancy
 		details["entry_amount"] = strconv.FormatInt(f.Entry.Amount, 10)
 		details["entry_asset"] = f.Entry.Asset
 	}
+	runID := run.ID
 	d := domain.Discrepancy{
 		ID:        newID(),
 		TenantID:  run.TenantID,
-		RunID:     run.ID,
+		SourceID:  run.SourceID,
+		RunID:     &runID,
 		Kind:      f.Kind,
 		Details:   details,
 		Status:    domain.DiscrepancyOpen,

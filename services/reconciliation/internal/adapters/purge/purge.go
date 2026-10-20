@@ -34,6 +34,9 @@ var statements = []struct {
 	table string
 	sql   string
 }{
+	{"provider_callbacks", `DELETE FROM provider_callbacks WHERE tenant_id = $1`},
+	{"settlement_batches", `DELETE FROM settlement_batches WHERE tenant_id = $1`},
+	{"custody_balances", `DELETE FROM custody_balances WHERE tenant_id = $1`},
 	{"discrepancies", `DELETE FROM discrepancies WHERE tenant_id = $1`},
 	{"external_transactions", `DELETE FROM external_transactions WHERE tenant_id = $1`},
 	{"ledger_entries_mirror", `DELETE FROM ledger_entries_mirror WHERE tenant_id = $1`},

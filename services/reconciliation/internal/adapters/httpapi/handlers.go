@@ -4,6 +4,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -111,7 +112,8 @@ func toRunJSON(r domain.Run) runJSON {
 
 type discrepancyJSON struct {
 	ID         uuid.UUID      `json:"id"`
-	RunID      uuid.UUID      `json:"run_id"`
+	SourceID   uuid.UUID      `json:"source_id"`
+	RunID      *uuid.UUID     `json:"run_id"`
 	Kind       string         `json:"kind"`
 	Details    map[string]any `json:"details"`
 	Status     string         `json:"status"`
@@ -136,7 +138,7 @@ func toDiscrepancyJSON(d domain.Discrepancy, now time.Time) discrepancyJSON {
 		owner = &d.Owner
 	}
 	return discrepancyJSON{
-		ID: d.ID, RunID: d.RunID, Kind: string(d.Kind),
+		ID: d.ID, SourceID: d.SourceID, RunID: d.RunID, Kind: string(d.Kind),
 		Details: details, Status: string(d.Status),
 		Severity: string(d.Severity), Owner: owner, DueAt: d.DueAt, ResolvedAt: d.ResolvedAt,
 		AgeSeconds: int64(d.Age(now) / time.Second), SLABreached: d.SLABreached(now),
@@ -165,6 +167,92 @@ func toMatchRuleJSON(r domain.MatchRule) matchRuleJSON {
 		ID: r.ID, SourceID: r.SourceID, Version: r.Version, Cardinality: string(r.Cardinality),
 		GroupBy: string(r.GroupBy), MetadataKey: key, AccountID: r.AccountID,
 		AmountTolerance: strconv.FormatInt(r.AmountTolerance, 10), CreatedAt: r.CreatedAt,
+	}
+}
+
+type custodyBalanceJSON struct {
+	ID            uuid.UUID  `json:"id"`
+	SourceID      uuid.UUID  `json:"source_id"`
+	AccountID     uuid.UUID  `json:"account_id"`
+	Asset         string     `json:"asset"`
+	AsOf          time.Time  `json:"as_of"`
+	Reported      string     `json:"reported"`
+	Ledger        string     `json:"ledger"`
+	Difference    string     `json:"difference"`
+	DiscrepancyID *uuid.UUID `json:"discrepancy_id"`
+	CreatedAt     time.Time  `json:"created_at"`
+}
+
+func toCustodyBalanceJSON(c domain.CustodyBalance) custodyBalanceJSON {
+	return custodyBalanceJSON{
+		ID: c.ID, SourceID: c.SourceID, AccountID: c.AccountID, Asset: c.Asset, AsOf: c.AsOf,
+		Reported: strconv.FormatInt(c.Reported, 10), Ledger: strconv.FormatInt(c.Ledger, 10),
+		Difference: strconv.FormatInt(c.Difference(), 10), DiscrepancyID: c.DiscrepancyID, CreatedAt: c.CreatedAt,
+	}
+}
+
+type settlementBatchJSON struct {
+	ID               uuid.UUID  `json:"id"`
+	SourceID         uuid.UUID  `json:"source_id"`
+	BatchRef         string     `json:"batch_ref"`
+	AccountID        uuid.UUID  `json:"account_id"`
+	MetadataKey      string     `json:"metadata_key"`
+	Asset            string     `json:"asset"`
+	Gross            string     `json:"gross"`
+	Fees             string     `json:"fees"`
+	Net              string     `json:"net"`
+	Status           string     `json:"status"`
+	Captured         *string    `json:"captured"`
+	PayoutExternalID *uuid.UUID `json:"payout_external_id"`
+	DiscrepancyID    *uuid.UUID `json:"discrepancy_id"`
+	EvaluatedAt      *time.Time `json:"evaluated_at"`
+	CreatedAt        time.Time  `json:"created_at"`
+}
+
+func toSettlementBatchJSON(b domain.SettlementBatch) settlementBatchJSON {
+	var captured *string
+	if b.Captured != nil {
+		c := strconv.FormatInt(*b.Captured, 10)
+		captured = &c
+	}
+	return settlementBatchJSON{
+		ID: b.ID, SourceID: b.SourceID, BatchRef: b.BatchRef, AccountID: b.AccountID, MetadataKey: b.MetadataKey,
+		Asset: b.Asset, Gross: strconv.FormatInt(b.Gross, 10), Fees: strconv.FormatInt(b.Fees, 10),
+		Net: strconv.FormatInt(b.Net(), 10), Status: string(b.Status), Captured: captured,
+		PayoutExternalID: b.PayoutExternalID, DiscrepancyID: b.DiscrepancyID, EvaluatedAt: b.EvaluatedAt, CreatedAt: b.CreatedAt,
+	}
+}
+
+// parseUnits reads a string-encoded integer amount in minor units.
+func parseUnits(w http.ResponseWriter, r *http.Request, field, v string) (int64, bool) {
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed,
+			field+" must be an integer in minor units, string-encoded")
+		return 0, false
+	}
+	return n, true
+}
+
+type callbackJSON struct {
+	ID              uuid.UUID       `json:"id"`
+	SourceID        uuid.UUID       `json:"source_id"`
+	EventID         string          `json:"event_id"`
+	EventType       string          `json:"event_type"`
+	OccurredAt      time.Time       `json:"occurred_at"`
+	Data            json.RawMessage `json:"data"`
+	Status          string          `json:"status"`
+	ExternalID      *uuid.UUID      `json:"external_id"`
+	Duplicates      int             `json:"duplicates"`
+	LastDuplicateAt *time.Time      `json:"last_duplicate_at"`
+	ReceivedAt      time.Time       `json:"received_at"`
+}
+
+func toCallbackJSON(c domain.Callback) callbackJSON {
+	return callbackJSON{
+		ID: c.ID, SourceID: c.SourceID, EventID: c.EventID, EventType: c.EventType, OccurredAt: c.OccurredAt,
+		Data: c.Data, Status: string(c.Status), ExternalID: c.ExternalID, Duplicates: c.Duplicates,
+		LastDuplicateAt: c.LastDuplicateAt, ReceivedAt: c.ReceivedAt,
 	}
 }
 
@@ -350,6 +438,201 @@ func (s *Server) listMatchRules(w http.ResponseWriter, r *http.Request) {
 		out = append(out, toMatchRuleJSON(rule))
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": out})
+}
+
+func (s *Server) createCustodyBalance(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := tenant(w, r)
+	if !ok {
+		return
+	}
+	sourceID, ok := pathUUID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		AccountID uuid.UUID `json:"account_id"`
+		Asset     string    `json:"asset"`
+		AsOf      time.Time `json:"as_of"`
+		Balance   string    `json:"balance"`
+	}
+	if err := httpx.DecodeJSON(w, r, &body); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	reported, ok := parseUnits(w, r, "balance", body.Balance)
+	if !ok {
+		return
+	}
+	c, err := s.svc.RecordCustodyBalance(r.Context(), tenantID, domain.CustodyBalance{
+		SourceID: sourceID, AccountID: body.AccountID, Asset: body.Asset, AsOf: body.AsOf.UTC(), Reported: reported,
+	})
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, toCustodyBalanceJSON(c))
+}
+
+func (s *Server) listCustodyBalances(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := tenant(w, r)
+	if !ok {
+		return
+	}
+	sourceID, ok := pathUUID(w, r)
+	if !ok {
+		return
+	}
+	page, ok := httpx.ParsePage(w, r)
+	if !ok {
+		return
+	}
+	items, err := s.svc.ListCustodyBalances(r.Context(), tenantID, sourceID, page.FetchLimit(), page.Cursor)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	items, next := httpx.Window(items, page.Limit, func(c domain.CustodyBalance) httpx.Cursor {
+		return httpx.Cursor{CreatedAt: c.CreatedAt, ID: c.ID}
+	})
+	resp := httpx.ListResponse[custodyBalanceJSON]{Data: make([]custodyBalanceJSON, 0, len(items)), NextCursor: next}
+	for _, c := range items {
+		resp.Data = append(resp.Data, toCustodyBalanceJSON(c))
+	}
+	httpx.WriteJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) createSettlementBatch(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := tenant(w, r)
+	if !ok {
+		return
+	}
+	sourceID, ok := pathUUID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		BatchRef    string    `json:"batch_ref"`
+		AccountID   uuid.UUID `json:"account_id"`
+		MetadataKey string    `json:"metadata_key"`
+		Asset       string    `json:"asset"`
+		Gross       string    `json:"gross"`
+		Fees        string    `json:"fees"`
+	}
+	if err := httpx.DecodeJSON(w, r, &body); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	gross, ok := parseUnits(w, r, "gross", body.Gross)
+	if !ok {
+		return
+	}
+	if body.Fees == "" {
+		body.Fees = "0"
+	}
+	fees, ok := parseUnits(w, r, "fees", body.Fees)
+	if !ok {
+		return
+	}
+	b, err := s.svc.CreateSettlementBatch(r.Context(), tenantID, domain.SettlementBatch{
+		SourceID: sourceID, BatchRef: body.BatchRef, AccountID: body.AccountID, MetadataKey: body.MetadataKey,
+		Asset: body.Asset, Gross: gross, Fees: fees,
+	})
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, toSettlementBatchJSON(b))
+}
+
+func (s *Server) listSettlementBatches(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := tenant(w, r)
+	if !ok {
+		return
+	}
+	sourceID, ok := pathUUID(w, r)
+	if !ok {
+		return
+	}
+	page, ok := httpx.ParsePage(w, r)
+	if !ok {
+		return
+	}
+	items, err := s.svc.ListSettlementBatches(r.Context(), tenantID, sourceID, r.URL.Query().Get("status"), page.FetchLimit(), page.Cursor)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	items, next := httpx.Window(items, page.Limit, func(b domain.SettlementBatch) httpx.Cursor {
+		return httpx.Cursor{CreatedAt: b.CreatedAt, ID: b.ID}
+	})
+	resp := httpx.ListResponse[settlementBatchJSON]{Data: make([]settlementBatchJSON, 0, len(items)), NextCursor: next}
+	for _, b := range items {
+		resp.Data = append(resp.Data, toSettlementBatchJSON(b))
+	}
+	httpx.WriteJSON(w, http.StatusOK, resp)
+}
+
+// receiveCallback answers 201 for a new event and 200 for a redelivery of a
+// known one (same canonical payload), so a provider retry is harmless.
+func (s *Server) receiveCallback(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := tenant(w, r)
+	if !ok {
+		return
+	}
+	sourceID, ok := pathUUID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		EventID    string          `json:"event_id"`
+		EventType  string          `json:"event_type"`
+		OccurredAt time.Time       `json:"occurred_at"`
+		Data       json.RawMessage `json:"data"`
+	}
+	if err := httpx.DecodeJSON(w, r, &body); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	c, duplicate, err := s.svc.ReceiveCallback(r.Context(), tenantID, domain.Callback{
+		SourceID: sourceID, EventID: body.EventID, EventType: body.EventType, OccurredAt: body.OccurredAt, Data: body.Data,
+	})
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	status := http.StatusCreated
+	if duplicate {
+		status = http.StatusOK
+	}
+	httpx.WriteJSON(w, status, toCallbackJSON(c))
+}
+
+func (s *Server) listCallbacks(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := tenant(w, r)
+	if !ok {
+		return
+	}
+	sourceID, ok := pathUUID(w, r)
+	if !ok {
+		return
+	}
+	page, ok := httpx.ParsePage(w, r)
+	if !ok {
+		return
+	}
+	items, err := s.svc.ListCallbacks(r.Context(), tenantID, sourceID, r.URL.Query().Get("status"), page.FetchLimit(), page.Cursor)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	items, next := httpx.Window(items, page.Limit, func(c domain.Callback) httpx.Cursor {
+		return httpx.Cursor{CreatedAt: c.ReceivedAt, ID: c.ID}
+	})
+	resp := httpx.ListResponse[callbackJSON]{Data: make([]callbackJSON, 0, len(items)), NextCursor: next}
+	for _, c := range items {
+		resp.Data = append(resp.Data, toCallbackJSON(c))
+	}
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {

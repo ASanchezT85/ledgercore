@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/events"
@@ -258,7 +260,10 @@ func (t *txStore) ListUnmatchedExternals(ctx context.Context, sourceID uuid.UUID
 		return nil, fmt.Errorf("postgres: list unmatched externals: %w", err)
 	}
 	defer rows.Close()
+	return scanExternals(rows)
+}
 
+func scanExternals(rows pgx.Rows) ([]domain.ExternalTransaction, error) {
 	out := []domain.ExternalTransaction{}
 	for rows.Next() {
 		var x domain.ExternalTransaction
@@ -399,9 +404,9 @@ func (t *txStore) InsertDiscrepancy(ctx context.Context, d domain.Discrepancy) e
 	}
 	_, err = t.tx.Exec(ctx, `
 		INSERT INTO discrepancies
-			(id, tenant_id, run_id, kind, details, status, severity, owner, due_at, resolved_at, created_at)
-		VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11)`,
-		d.ID, d.TenantID, d.RunID, string(d.Kind), details, string(d.Status),
+			(id, tenant_id, source_id, run_id, kind, details, status, severity, owner, due_at, resolved_at, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11, $12)`,
+		d.ID, d.TenantID, d.SourceID, d.RunID, string(d.Kind), details, string(d.Status),
 		string(d.Severity), nullable(d.Owner), d.DueAt, d.ResolvedAt, d.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("postgres: insert discrepancy: %w", err)
@@ -417,14 +422,14 @@ func nullable(s string) any {
 	return s
 }
 
-const discrepancyColumns = `id, tenant_id, run_id, kind, details, status, severity, owner, due_at, resolved_at, created_at`
+const discrepancyColumns = `id, tenant_id, source_id, run_id, kind, details, status, severity, owner, due_at, resolved_at, created_at`
 
 func scanDiscrepancy(row pgx.Row) (domain.Discrepancy, error) {
 	var d domain.Discrepancy
 	var kind, status, severity string
 	var owner *string
 	var details []byte
-	if err := row.Scan(&d.ID, &d.TenantID, &d.RunID, &kind, &details, &status,
+	if err := row.Scan(&d.ID, &d.TenantID, &d.SourceID, &d.RunID, &kind, &details, &status,
 		&severity, &owner, &d.DueAt, &d.ResolvedAt, &d.CreatedAt); err != nil {
 		return domain.Discrepancy{}, err
 	}
@@ -578,6 +583,266 @@ func (t *txStore) GetMatchRule(ctx context.Context, sourceID uuid.UUID, version 
 	return r, nil
 }
 
+// MirrorBalance is Σ debits − Σ credits of every mirrored posting on the
+// account in the asset, posted at or before asOf (matched or not). SUM over
+// BIGINT is NUMERIC, so it cannot overflow; a result outside int64 fails the
+// scan instead of wrapping.
+func (t *txStore) MirrorBalance(ctx context.Context, accountID uuid.UUID, asset string, asOf time.Time) (int64, error) {
+	var bal int64
+	err := t.tx.QueryRow(ctx, `
+		SELECT COALESCE(SUM(CASE direction WHEN 'DEBIT' THEN amount ELSE -amount END), 0)
+		FROM ledger_entries_mirror
+		WHERE account_id = $1 AND asset = $2 AND posted_at <= $3`, accountID, asset, asOf).Scan(&bal)
+	if err != nil {
+		return 0, fmt.Errorf("postgres: mirror balance: %w", err)
+	}
+	return bal, nil
+}
+
+func (t *txStore) InsertCustodyBalance(ctx context.Context, c domain.CustodyBalance) error {
+	_, err := t.tx.Exec(ctx, `
+		INSERT INTO custody_balances
+			(id, tenant_id, source_id, account_id, asset, as_of, reported, ledger, discrepancy_id, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		c.ID, c.TenantID, c.SourceID, c.AccountID, c.Asset, c.AsOf, c.Reported, c.Ledger, c.DiscrepancyID, c.CreatedAt)
+	if err != nil {
+		return fmt.Errorf("postgres: insert custody balance: %w", err)
+	}
+	return nil
+}
+
+func (t *txStore) ListCustodyBalances(ctx context.Context, sourceID uuid.UUID, limit int, cursor httpx.Cursor) ([]domain.CustodyBalance, error) {
+	var cAt, cID any
+	if !cursor.IsZero() {
+		cAt, cID = cursor.CreatedAt, cursor.ID
+	}
+	rows, err := t.tx.Query(ctx, `
+		SELECT id, tenant_id, source_id, account_id, asset, as_of, reported, ledger, discrepancy_id, created_at
+		FROM custody_balances
+		WHERE source_id = $1 AND ($2::timestamptz IS NULL OR (created_at, id) < ($2, $3::uuid))
+		ORDER BY created_at DESC, id DESC
+		LIMIT $4`, sourceID, cAt, cID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list custody balances: %w", err)
+	}
+	defer rows.Close()
+	out := []domain.CustodyBalance{}
+	for rows.Next() {
+		var c domain.CustodyBalance
+		if err := rows.Scan(&c.ID, &c.TenantID, &c.SourceID, &c.AccountID, &c.Asset, &c.AsOf,
+			&c.Reported, &c.Ledger, &c.DiscrepancyID, &c.CreatedAt); err != nil {
+			return nil, fmt.Errorf("postgres: scan custody balance: %w", err)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+const batchColumns = `id, tenant_id, source_id, batch_ref, account_id, metadata_key, asset, gross, fees,
+	status, captured, payout_external_id, discrepancy_id, evaluated_at, created_at`
+
+func scanBatch(row pgx.Row) (domain.SettlementBatch, error) {
+	var b domain.SettlementBatch
+	var status string
+	if err := row.Scan(&b.ID, &b.TenantID, &b.SourceID, &b.BatchRef, &b.AccountID, &b.MetadataKey, &b.Asset,
+		&b.Gross, &b.Fees, &status, &b.Captured, &b.PayoutExternalID, &b.DiscrepancyID, &b.EvaluatedAt, &b.CreatedAt); err != nil {
+		return domain.SettlementBatch{}, err
+	}
+	b.Status = domain.BatchStatus(status)
+	return b, nil
+}
+
+// InsertSettlementBatch fails with domain.ErrConflict when the source
+// already has a batch with that ref.
+func (t *txStore) InsertSettlementBatch(ctx context.Context, b domain.SettlementBatch) error {
+	_, err := t.tx.Exec(ctx, `
+		INSERT INTO settlement_batches
+			(id, tenant_id, source_id, batch_ref, account_id, metadata_key, asset, gross, fees, status, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		b.ID, b.TenantID, b.SourceID, b.BatchRef, b.AccountID, b.MetadataKey, b.Asset, b.Gross, b.Fees,
+		string(b.Status), b.CreatedAt)
+	if isUniqueViolation(err) {
+		return fmt.Errorf("%w: source already has a settlement batch %q", domain.ErrConflict, b.BatchRef)
+	}
+	if err != nil {
+		return fmt.Errorf("postgres: insert settlement batch: %w", err)
+	}
+	return nil
+}
+
+// ListSettlementBatches pages a source's batches, newest first; status ""
+// lists all.
+func (t *txStore) ListSettlementBatches(ctx context.Context, sourceID uuid.UUID, status domain.BatchStatus, limit int, cursor httpx.Cursor) ([]domain.SettlementBatch, error) {
+	var cAt, cID any
+	if !cursor.IsZero() {
+		cAt, cID = cursor.CreatedAt, cursor.ID
+	}
+	rows, err := t.tx.Query(ctx, `SELECT `+batchColumns+` FROM settlement_batches
+		WHERE source_id = $1 AND ($2 = '' OR status = $2)
+		  AND ($3::timestamptz IS NULL OR (created_at, id) < ($3, $4::uuid))
+		ORDER BY created_at DESC, id DESC
+		LIMIT $5`, sourceID, string(status), cAt, cID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list settlement batches: %w", err)
+	}
+	defer rows.Close()
+	out := []domain.SettlementBatch{}
+	for rows.Next() {
+		b, err := scanBatch(rows)
+		if err != nil {
+			return nil, fmt.Errorf("postgres: scan settlement batch: %w", err)
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// OpenSettlementBatches locks and returns every open batch of a source.
+func (t *txStore) OpenSettlementBatches(ctx context.Context, sourceID uuid.UUID) ([]domain.SettlementBatch, error) {
+	rows, err := t.tx.Query(ctx, `SELECT `+batchColumns+` FROM settlement_batches
+		WHERE source_id = $1 AND status = 'open' ORDER BY created_at, id FOR UPDATE`, sourceID)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: open settlement batches: %w", err)
+	}
+	defer rows.Close()
+	out := []domain.SettlementBatch{}
+	for rows.Next() {
+		b, err := scanBatch(rows)
+		if err != nil {
+			return nil, fmt.Errorf("postgres: scan settlement batch: %w", err)
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+func (t *txStore) UpdateSettlementBatch(ctx context.Context, b domain.SettlementBatch) error {
+	_, err := t.tx.Exec(ctx, `
+		UPDATE settlement_batches
+		SET status = $2, captured = $3, payout_external_id = $4, discrepancy_id = $5, evaluated_at = $6
+		WHERE id = $1`,
+		b.ID, string(b.Status), b.Captured, b.PayoutExternalID, b.DiscrepancyID, b.EvaluatedAt)
+	if err != nil {
+		return fmt.Errorf("postgres: update settlement batch: %w", err)
+	}
+	return nil
+}
+
+// BatchCaptured sums the debit legs tagged metadata[key] = ref on the
+// clearing account in the asset.
+func (t *txStore) BatchCaptured(ctx context.Context, b domain.SettlementBatch) (int64, error) {
+	var sum int64
+	err := t.tx.QueryRow(ctx, `
+		SELECT COALESCE(SUM(amount), 0) FROM ledger_entries_mirror
+		WHERE account_id = $1 AND asset = $2 AND direction = 'DEBIT' AND metadata ->> $3 = $4`,
+		b.AccountID, b.Asset, b.MetadataKey, b.BatchRef).Scan(&sum)
+	if err != nil {
+		return 0, fmt.Errorf("postgres: batch captured: %w", err)
+	}
+	return sum, nil
+}
+
+// ExternalsByRef returns a source's statement rows with that external_ref,
+// whatever their match status.
+func (t *txStore) ExternalsByRef(ctx context.Context, sourceID uuid.UUID, ref string) ([]domain.ExternalTransaction, error) {
+	rows, err := t.tx.Query(ctx, `
+		SELECT id, tenant_id, import_id, source_id, external_ref, amount, asset, direction, occurred_at, match_status, matched_entry_id
+		FROM external_transactions
+		WHERE source_id = $1 AND external_ref = $2
+		ORDER BY occurred_at, id`, sourceID, ref)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: externals by ref: %w", err)
+	}
+	defer rows.Close()
+	return scanExternals(rows)
+}
+
+const callbackColumns = `id, tenant_id, source_id, event_id, event_type, occurred_at, data, payload_hash,
+	status, external_id, duplicates, last_duplicate_at, received_at`
+
+func scanCallback(row pgx.Row) (domain.Callback, error) {
+	var c domain.Callback
+	var status string
+	var data []byte
+	if err := row.Scan(&c.ID, &c.TenantID, &c.SourceID, &c.EventID, &c.EventType, &c.OccurredAt, &data,
+		&c.PayloadHash, &status, &c.ExternalID, &c.Duplicates, &c.LastDuplicateAt, &c.ReceivedAt); err != nil {
+		return domain.Callback{}, err
+	}
+	c.Data, c.Status = data, domain.CallbackStatus(status)
+	return c, nil
+}
+
+// GetCallback locks and returns the source's callback with that provider
+// event id, or ErrNotFound.
+func (t *txStore) GetCallback(ctx context.Context, sourceID uuid.UUID, eventID string) (domain.Callback, error) {
+	c, err := scanCallback(t.tx.QueryRow(ctx, `SELECT `+callbackColumns+` FROM provider_callbacks
+		WHERE source_id = $1 AND event_id = $2 FOR UPDATE`, sourceID, eventID))
+	if err != nil {
+		return domain.Callback{}, notFound(err)
+	}
+	return c, nil
+}
+
+// InsertCallback fails with domain.ErrConflict when a concurrent delivery
+// of the same event won the insert.
+func (t *txStore) InsertCallback(ctx context.Context, c domain.Callback) error {
+	_, err := t.tx.Exec(ctx, `
+		INSERT INTO provider_callbacks
+			(id, tenant_id, source_id, event_id, event_type, occurred_at, data, payload_hash, status, external_id, received_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11)`,
+		c.ID, c.TenantID, c.SourceID, c.EventID, c.EventType, c.OccurredAt, []byte(c.Data), c.PayloadHash,
+		string(c.Status), c.ExternalID, c.ReceivedAt)
+	if isUniqueViolation(err) {
+		return fmt.Errorf("%w: callback %q was delivered concurrently", domain.ErrConflict, c.EventID)
+	}
+	if err != nil {
+		return fmt.Errorf("postgres: insert callback: %w", err)
+	}
+	return nil
+}
+
+// MarkCallbackDuplicate counts one more delivery of a known event.
+func (t *txStore) MarkCallbackDuplicate(ctx context.Context, id uuid.UUID) (domain.Callback, error) {
+	c, err := scanCallback(t.tx.QueryRow(ctx, `
+		UPDATE provider_callbacks SET duplicates = duplicates + 1, last_duplicate_at = now()
+		WHERE id = $1 RETURNING `+callbackColumns, id))
+	if err != nil {
+		return domain.Callback{}, fmt.Errorf("postgres: mark callback duplicate: %w", err)
+	}
+	return c, nil
+}
+
+// ListCallbacks pages a source's inbox, newest first; status "" lists all.
+func (t *txStore) ListCallbacks(ctx context.Context, sourceID uuid.UUID, status domain.CallbackStatus, limit int, cursor httpx.Cursor) ([]domain.Callback, error) {
+	var cAt, cID any
+	if !cursor.IsZero() {
+		cAt, cID = cursor.CreatedAt, cursor.ID
+	}
+	rows, err := t.tx.Query(ctx, `SELECT `+callbackColumns+` FROM provider_callbacks
+		WHERE source_id = $1 AND ($2 = '' OR status = $2)
+		  AND ($3::timestamptz IS NULL OR (received_at, id) < ($3, $4::uuid))
+		ORDER BY received_at DESC, id DESC
+		LIMIT $5`, sourceID, string(status), cAt, cID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list callbacks: %w", err)
+	}
+	defer rows.Close()
+	out := []domain.Callback{}
+	for rows.Next() {
+		c, err := scanCallback(rows)
+		if err != nil {
+			return nil, fmt.Errorf("postgres: scan callback: %w", err)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
 func (t *txStore) RecordAudit(ctx context.Context, e audit.Event) error {
 	return audit.Record(ctx, t.tx, e)
 }
@@ -595,12 +860,11 @@ func (t *txStore) SourceSummaries(ctx context.Context) ([]domain.SourceSummary, 
 		FROM sources s
 		LEFT JOIN external_transactions et ON et.source_id = s.id
 		LEFT JOIN (
-			SELECT r.source_id,
+			SELECT d.source_id,
 				COUNT(*) FILTER (WHERE d.status = 'open') AS open_count,
 				COUNT(*) FILTER (WHERE d.status <> 'resolved' AND d.due_at < now()) AS overdue_count
 			FROM discrepancies d
-			JOIN reconciliation_runs r ON r.id = d.run_id
-			GROUP BY r.source_id
+			GROUP BY d.source_id
 		) od ON od.source_id = s.id
 		GROUP BY s.id, s.name, od.open_count, od.overdue_count
 		ORDER BY s.name`)

@@ -554,6 +554,41 @@ rolls the whole run back. The trigger `match_rules_no_update` refuses any
 `services/reconciliation/internal/adapters/postgres`), `TestMatchOneToManyByMetadata`
 and `TestMatchManyToOneWithTolerance` (domain unit tests).
 
+## I-11c · A custody snapshot and a settled batch are evidence
+
+A custody snapshot is never updated, and it has an exception exactly when
+`reported` ≠ `ledger`. A settlement batch is `mismatched` exactly when it has an
+exception, and leaves `open` only once: `settled` and `mismatched` are final.
+
+**Enforced by:** DB + App.
+Recon `0006_custody_and_settlement.sql` adds the trigger
+`custody_balances_no_update` and the CHECKs on `custody_balances` and
+`settlement_batches`; `net` is a generated column. `evaluateBatch` only touches
+open batches (`OpenSettlementBatches` locks them `FOR UPDATE`).
+
+**Tests:** `TestCustodyBalancesAndSettlementBatches` (Postgres integration, in
+`services/reconciliation/internal/adapters/postgres`) and `TestEvaluateBatch`
+(domain unit test).
+
+## I-11d · A provider event reaches the statement at most once
+
+Each `(source, event_id)` is stored once. A redelivery with the same canonical
+payload is counted and never reprocessed; a different payload under the same id
+is refused (409). The stored event cannot change except for its duplicate
+counter.
+
+**Enforced by:** DB + App.
+Recon `0007_provider_callbacks.sql` adds `UNIQUE (source_id, event_id)` and the
+trigger `provider_callbacks_guard`, which lets only `duplicates` and
+`last_duplicate_at` change. `ReceiveCallback` compares the canonical payload
+hash; the loser of a concurrent first delivery retries once and finds the
+winner's row.
+
+**Tests:** `TestProviderCallbackInbox` (Postgres integration, in
+`services/reconciliation/internal/adapters/postgres`, includes concurrent
+deliveries), `TestPrepareCallbackCanonicalHash` and `TestCallbackRow` (domain
+unit tests).
+
 ## I-12 · An event exists only if its transaction committed
 
 Events are written to an `outbox` table in the same database transaction as the

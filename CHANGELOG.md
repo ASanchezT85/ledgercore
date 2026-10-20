@@ -59,6 +59,51 @@ breaking change; each one is listed here explicitly.
   existing 1:1 pairs as matches with no run; if two statement rows had been
   paired with one entry by different runs, the entry keeps the first pairing.
 
+- **Reconciliation: custody balances and settlement batches** (reconciliation,
+  [ADR-011](docs/adr/ADR-011-custody-balances-and-settlement-batches.md)).
+  `POST` and `GET /v1/reconciliation/sources/{id}/custody-balances` store the
+  balance a custodian reports for a ledger account at a cut-off next to the
+  mirror's balance (Σ debits − Σ credits of mirrored postings up to `as_of`);
+  snapshots are append-only and a difference opens a `critical`
+  `balance_mismatch` discrepancy. `POST` and `GET
+  /v1/reconciliation/sources/{id}/settlement-batches` declare a PSP settlement
+  (`batch_ref`, clearing `account_id`, `metadata_key`, `gross`, `fees`; `net` is
+  derived, 409 on a repeated `batch_ref`) and list them with a `status` filter.
+  A batch is evaluated on creation and on every run of its source: `open` until
+  the payout row (`external_ref = batch_ref`) appears, then `settled` (payout =
+  net and captured debits = gross) or `mismatched` with a `high`
+  `settlement_mismatch` discrepancy; both are final, refunds are not netted. The
+  mirror balance is only as complete as the mirror. The new kinds are not
+  published as `recon.discrepancy.detected` yet. Migration recon `0006` adds
+  `custody_balances` and `settlement_batches`, adds `discrepancies.source_id`
+  (backfilled from each row's run) and makes `discrepancies.run_id` nullable.
+
+- **Reconciliation: provider callback inbox with deduplication**
+  (reconciliation, [ADR-012](docs/adr/ADR-012-provider-callback-inbox.md)).
+  `POST /v1/reconciliation/sources/{id}/callbacks` stores a provider event
+  `{event_id, event_type, occurred_at, data}` once per `(source, event_id)`:
+  `201` for a new event, `200` for a redelivery with the same canonical payload
+  (key order, whitespace and time zone do not matter; the stored callback comes
+  back with `duplicates` incremented and nothing is reprocessed) and `409` when
+  the same `event_id` arrives with a different payload. A `transaction` event
+  (`external_ref`, `amount` in minor units, `asset`, optional `direction`) becomes
+  a statement row that the next run matches like a CSV row; any other type is
+  stored as `ignored`. `GET` on the same path lists a source's callbacks
+  (paginated, `status` filter `processed|ignored`). The tenant's integration
+  verifies the provider's signature and relays the event; reconciliation holds
+  no provider secrets. The trigger `provider_callbacks_guard` lets only the
+  duplicate counter change. Migration recon `0007` adds `provider_callbacks`.
+
+### Changed
+
+- **A reversal also emits `ledger.transaction.posted`** for its compensating
+  transaction (ledger-core), before `ledger.transaction.reversed`, so posting
+  mirrors such as reconciliation see the compensating legs (ADR-009 follow-up
+  #2). Webhook subscribers of `.posted` receive one more event per reversal.
+- **Discrepancies carry `source_id`; `run_id` can be null** (reconciliation API).
+  Additive except that `run_id` is now `uuid | null`: it is null for custody and
+  settlement exceptions raised outside a run.
+
 ### Security
 
 - **`golang.org/x/net` v0.59.0 → v0.60.0** in every Go module. govulncheck

@@ -129,6 +129,7 @@ Option **(c)**. We do not split the table.
    Reconciliation listens only to `.posted`, so it never sees the
    compensating postings. Either emit `.posted` for the mirror or teach
    reconciliation `.reversed`.
+   Done in ADR-011: the compensating transaction emits `.posted` too.
 3. **Fix docs that contradict the code.**
    - `docs/architecture.md:125` says a draft "can be assembled over several
      requests". Postings are append-only, so it cannot.

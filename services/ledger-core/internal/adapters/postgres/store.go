@@ -1385,6 +1385,12 @@ func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, 
 		if err := storeIdempotentResponse(ctx, tx, rev.TenantID, rev.IdempotencyKey, 201, rev, fingerprint); err != nil {
 			return err
 		}
+		// The reversal is a posted transaction of its own: emit .posted for
+		// it like any other, so consumers that mirror postings (reconciliation)
+		// see the compensating legs (ADR-009 follow-up #2).
+		if err := insertOutbox(ctx, tx, events.TopicTransactionPosted, rev.TenantID, app.NewTransactionPostedEvent(rev, now)); err != nil {
+			return err
+		}
 		payload := app.TransactionReversedEvent{
 			TransactionID:         original.ID,
 			ReversalTransactionID: rev.ID,
