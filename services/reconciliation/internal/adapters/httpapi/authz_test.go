@@ -59,6 +59,16 @@ func (fakeTxStore) ListMirrorEntries(context.Context, *uuid.UUID) ([]domain.Mirr
 	return nil, nil
 }
 func (fakeTxStore) InsertMatch(context.Context, domain.MatchRecord) error { return nil }
+func (fakeTxStore) GetCallback(context.Context, uuid.UUID, string) (domain.Callback, error) {
+	return domain.Callback{}, domain.ErrNotFound
+}
+func (fakeTxStore) InsertCallback(context.Context, domain.Callback) error { return nil }
+func (fakeTxStore) MarkCallbackDuplicate(context.Context, uuid.UUID) (domain.Callback, error) {
+	return domain.Callback{}, nil
+}
+func (fakeTxStore) ListCallbacks(context.Context, uuid.UUID, domain.CallbackStatus, int, httpx.Cursor) ([]domain.Callback, error) {
+	return nil, nil
+}
 func (fakeTxStore) MirrorBalance(context.Context, uuid.UUID, string, time.Time) (int64, error) {
 	return 0, nil
 }

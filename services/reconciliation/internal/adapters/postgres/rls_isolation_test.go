@@ -16,6 +16,7 @@ package postgres
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,6 +92,11 @@ func TestReconRLSCrossTenantIsolation(t *testing.T) {
 			AccountID: uuid.New(), Asset: "USD", AsOf: time.Now().UTC(), CreatedAt: time.Now().UTC()}); err != nil {
 			return err
 		}
+		if err := tx.InsertCallback(ctx, domain.Callback{ID: uuid.New(), TenantID: tenantA, SourceID: src.ID, EventID: "e",
+			EventType: "x", OccurredAt: time.Now().UTC(), Data: []byte(`{}`), PayloadHash: strings.Repeat("0", 64),
+			Status: domain.CallbackIgnored, ReceivedAt: time.Now().UTC()}); err != nil {
+			return err
+		}
 		return tx.InsertSettlementBatch(ctx, domain.SettlementBatch{ID: uuid.New(), TenantID: tenantA, SourceID: src.ID,
 			BatchRef: "b", AccountID: uuid.New(), MetadataKey: "k", Asset: "USD", Status: domain.BatchOpen, CreatedAt: time.Now().UTC()})
 	}); err != nil {
@@ -119,6 +125,9 @@ func TestReconRLSCrossTenantIsolation(t *testing.T) {
 			}
 			if got, err := tx.ListCustodyBalances(ctx, src.ID, 50, httpx.Cursor{}); err != nil || len(got) != 0 {
 				t.Errorf("ListCustodyBalances: want 0 rows, got %d err=%v", len(got), err)
+			}
+			if got, err := tx.ListCallbacks(ctx, src.ID, "", 50, httpx.Cursor{}); err != nil || len(got) != 0 {
+				t.Errorf("ListCallbacks: want 0 rows, got %d err=%v", len(got), err)
 			}
 			if got, err := tx.OpenSettlementBatches(ctx, src.ID); err != nil || len(got) != 0 {
 				t.Errorf("OpenSettlementBatches: want 0 rows, got %d err=%v", len(got), err)

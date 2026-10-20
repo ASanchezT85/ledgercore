@@ -61,6 +61,22 @@ breaking change; each one is listed here explicitly.
   `custody_balances` and `settlement_batches`, adds `discrepancies.source_id`
   (backfilled from each row's run) and makes `discrepancies.run_id` nullable.
 
+- **Reconciliation: provider callback inbox with deduplication**
+  (reconciliation, [ADR-012](docs/adr/ADR-012-provider-callback-inbox.md)).
+  `POST /v1/reconciliation/sources/{id}/callbacks` stores a provider event
+  `{event_id, event_type, occurred_at, data}` once per `(source, event_id)`:
+  `201` for a new event, `200` for a redelivery with the same canonical payload
+  (key order, whitespace and time zone do not matter; the stored callback comes
+  back with `duplicates` incremented and nothing is reprocessed) and `409` when
+  the same `event_id` arrives with a different payload. A `transaction` event
+  (`external_ref`, `amount` in minor units, `asset`, optional `direction`) becomes
+  a statement row that the next run matches like a CSV row; any other type is
+  stored as `ignored`. `GET` on the same path lists a source's callbacks
+  (paginated, `status` filter `processed|ignored`). The tenant's integration
+  verifies the provider's signature and relays the event; reconciliation holds
+  no provider secrets. The trigger `provider_callbacks_guard` lets only the
+  duplicate counter change. Migration recon `0007` adds `provider_callbacks`.
+
 ### Changed
 
 - **A reversal also emits `ledger.transaction.posted`** for its compensating
