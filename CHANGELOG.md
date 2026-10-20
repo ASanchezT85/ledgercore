@@ -121,6 +121,11 @@ breaking change; each one is listed here explicitly.
 
 ### Fixed
 
+- **OpenTelemetry spans are named `METHOD /route` again** (all services): spans
+  arrived as bare `GET`/`POST` because `httpx.RequestID` clones the request
+  before the mux sets `r.Pattern`. `obs.Route` now wraps each service's
+  innermost mux and `obs.HTTP` renames the span and sets `http.route`.
+
 - **A mirror entry could be paired again by a later run** (reconciliation): two
   statement rows could end up matched to one ledger posting. Entries that belong
   to a match are no longer candidates, and pairing is enforced in the database
