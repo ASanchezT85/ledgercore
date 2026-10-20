@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/ASanchezT85/ledgercore/libs/go/httpx"
 	"github.com/ASanchezT85/ledgercore/libs/go/ident"
+	"github.com/ASanchezT85/ledgercore/libs/go/obs"
 
 	"github.com/ASanchezT85/ledgercore/services/reconciliation/internal/app"
 )
@@ -65,7 +66,7 @@ func NewHandler(svc *app.Service, pool *pgxpool.Pool, jwksURL string, authDisabl
 	root := http.NewServeMux()
 	root.HandleFunc("GET /healthz", s.healthz)
 	root.HandleFunc("GET /readyz", s.readyz)
-	root.Handle("/v1/", auth(api))
+	root.Handle("/v1/", auth(obs.Route(api)))
 
 	return httpx.RequestID(httpx.Recover(httpx.Logger(httpx.CORSDev(root))))
 }

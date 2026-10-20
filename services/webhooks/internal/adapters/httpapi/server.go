@@ -15,6 +15,7 @@ import (
 
 	"github.com/ASanchezT85/ledgercore/libs/go/httpx"
 	"github.com/ASanchezT85/ledgercore/libs/go/ident"
+	"github.com/ASanchezT85/ledgercore/libs/go/obs"
 	"github.com/ASanchezT85/ledgercore/services/webhooks/internal/app"
 	"github.com/ASanchezT85/ledgercore/services/webhooks/internal/config"
 )
@@ -59,7 +60,7 @@ func NewHandler(svc *app.Service, pool *pgxpool.Pool, cfg config.Config) http.Ha
 	root := http.NewServeMux()
 	root.HandleFunc("GET /healthz", s.healthz)
 	root.HandleFunc("GET /readyz", s.readyz)
-	root.Handle("/v1/", auth(api))
+	root.Handle("/v1/", auth(obs.Route(api)))
 
 	var h http.Handler = root
 	h = httpx.Logger(h)

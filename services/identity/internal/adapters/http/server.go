@@ -17,6 +17,7 @@ import (
 
 	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/httpx"
+	"github.com/ASanchezT85/ledgercore/libs/go/obs"
 	"github.com/ASanchezT85/ledgercore/services/identity/internal/app"
 	"github.com/ASanchezT85/ledgercore/services/identity/internal/domain"
 )
@@ -87,7 +88,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /v1/api-keys", s.admin(s.handleCreateAPIKey))
 	mux.Handle("DELETE /v1/api-keys/{id}", s.admin(s.handleRevokeAPIKey))
 
-	var h http.Handler = mux
+	var h http.Handler = obs.Route(mux)
 	// Browser clients (the console) call token issuance cross-origin; the
 	// shared dev CORS middleware answers preflights and mirrors the origin,
 	// matching ledger-core and reconciliation.
