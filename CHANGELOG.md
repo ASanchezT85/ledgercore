@@ -179,6 +179,12 @@ breaking change; each one is listed here explicitly.
   (cron 05:40 UTC) runs `examples/golden-scenarios.sh` with `SIGNUP=1` against the
   public URL and logs one line per run to `/var/log/ledgercore-golden.log`, with
   the full output when a scenario fails. Install steps in `docs/host-hardening.md`.
+- **`make verify` runs the Go gates in a container on Windows**
+  (`scripts/ci-local.sh`): Smart App Control blocked freshly built test
+  binaries at random and turned the gate red for no code reason. On
+  Git Bash/MSYS the build/vet/test/govulncheck and Postgres integration gates
+  now run in `golang:1.27-alpine` (sharing the throwaway Postgres' network);
+  `LEDGERCORE_CI_GO=host` keeps the local toolchain.
 
 ### Fixed
 

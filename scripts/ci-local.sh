@@ -79,7 +79,30 @@ fi
 # A make from a different msys2 runtime (e.g. devkitPro's) hands its children a
 # stripped environment (no USERPROFILE/LOCALAPPDATA/TEMP): Go and docker compose
 # then fail with misleading errors. Say so instead.
-if [ -z "$(go env GOMODCACHE 2>/dev/null)" ] || [ "$(go env GOCACHE 2>/dev/null)" = off ] || [ -z "$(go env GOCACHE 2>/dev/null)" ]; then
+# Windows Smart App Control blocks freshly built Go test .exe files at random,
+# which turns the gate red for no code reason: on Windows the Go gates run in a
+# Linux container instead (LEDGERCORE_CI_GO=host forces the local toolchain).
+GO_MODE="${LEDGERCORE_CI_GO:-auto}"
+if [ "$GO_MODE" = auto ]; then
+  case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) GO_MODE=docker ;; *) GO_MODE=host ;; esac
+fi
+WORK_HOST="$WORK"; command -v cygpath >/dev/null 2>&1 && WORK_HOST="$(cygpath -m "$WORK")"
+gosh() { # gosh DIR 'shell commands' [VAR=value...] — Go on the host or in golang:1.27-alpine
+  local dir="$1" cmd="$2"; shift 2
+  if [ "$GO_MODE" = docker ]; then
+    local envs=() kv
+    for kv in "$@"; do envs+=(-e "$kv"); done
+    local net=(--add-host=host.docker.internal:host-gateway)
+    [ -n "${GOSH_NET:-}" ] && net=(--network "$GOSH_NET")
+    docker run --rm "${net[@]}" -v "$WORK_HOST:/src" \
+      -v lc-verify-gomod:/go/pkg/mod -v lc-verify-gocache:/root/.cache/go-build \
+      "${envs[@]}" -w "/src/$dir" golang:1.27-alpine sh -c "$cmd"
+  else
+    ( cd "$dir" && env "$@" sh -c "$cmd" )
+  fi
+}
+echo "go gates: $GO_MODE" | tee -a "$LOG"
+if [ "$GO_MODE" = host ] && { [ -z "$(go env GOMODCACHE 2>/dev/null)" ] || [ "$(go env GOCACHE 2>/dev/null)" = off ] || [ -z "$(go env GOCACHE 2>/dev/null)" ]; }; then
   echo "::error::stripped environment (Go has no module/build cache). Run 'bash scripts/ci-local.sh'" | tee -a "$LOG"
   echo "from Git Bash, or use a make built for Git Bash (e.g. winget install ezwinports.make)." | tee -a "$LOG"
   exit 1
@@ -92,9 +115,8 @@ start_pg "$RS_CT" || fail=1
 # LEDGERCORE_TEST_DATABASE_URL is unset (the DB-backed gates run below).
 for mod in libs/go services/ledger-core services/identity services/reconciliation services/webhooks; do
   say "go build/vet/test/govulncheck — $mod"
-  ( cd "$mod" && unset LEDGERCORE_TEST_DATABASE_URL && \
-    go build ./... && go vet ./... && go test ./... -count=1 && \
-    go run golang.org/x/vuln/cmd/govulncheck@latest ./... ) 2>&1 | tee -a "$LOG"
+  gosh "$mod" 'unset LEDGERCORE_TEST_DATABASE_URL; go build ./... && go vet ./... &&
+    go test ./... -count=1 && go run golang.org/x/vuln/cmd/govulncheck@latest ./...' 2>&1 | tee -a "$LOG"
   [ "${PIPESTATUS[0]}" -eq 0 ] || fail=1
 done
 
@@ -149,8 +171,18 @@ if [ -z "$PG_ADMIN" ]; then
 fi
 for svc in ledger-core identity reconciliation webhooks; do
   say "provision + migrate + grants + integration/RLS/purge — $svc"
-  ( cd "services/$svc" && LEDGERCORE_TEST_ADMIN_URL="$PG_ADMIN" \
-      go test ./internal/adapters/postgres/... -count=1 ) 2>&1 | tee -a "$LOG"
+  # In a container, share the throwaway Postgres' network (127.0.0.1:5432 is
+  # then the database); an external LEDGERCORE_CI_PG_ADMIN_URL goes via the host.
+  admin="$PG_ADMIN" pg_net=""
+  if [ "$GO_MODE" = docker ]; then
+    if [ -z "${LEDGERCORE_CI_PG_ADMIN_URL:-}" ]; then
+      admin="postgres://postgres:postgres@127.0.0.1:5432/ledgercore" pg_net="container:$PG_CT"
+    else
+      admin="${admin//127.0.0.1/host.docker.internal}"; admin="${admin//localhost/host.docker.internal}"
+    fi
+  fi
+  GOSH_NET="$pg_net" gosh "services/$svc" 'go test ./internal/adapters/postgres/... -count=1' \
+    "LEDGERCORE_TEST_ADMIN_URL=$admin" 2>&1 | tee -a "$LOG"
   [ "${PIPESTATUS[0]}" -eq 0 ] || fail=1
 done
 
