@@ -74,6 +74,18 @@ type AdjustmentRequest struct {
 	UpdatedAt       time.Time
 }
 
+// CheckNotDraftAdjustment enforces ADR-009 for maker-checker: an adjustment
+// (adjusts_period_id) is written posted, in one step, by executing its
+// approved request. It is never a draft, which could be posted later or
+// discarded outside the approval.
+func (t Transaction) CheckNotDraftAdjustment() error {
+	if t.AdjustsPeriodID != nil && t.Status != TransactionPosted {
+		return fmt.Errorf("%w: an adjustment is written posted by executing its request, never as %s",
+			ErrInvalidAdjustment, t.Status)
+	}
+	return nil
+}
+
 // Maker-checker rule violations.
 var (
 	// ErrApprovalRequired: an adjustment was written without an executed

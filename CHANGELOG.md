@@ -159,6 +159,14 @@ breaking change; each one is listed here explicitly.
 
 ### Fixed
 
+- **An adjustment is never a draft** (ledger-core, ADR-009 follow-up #4).
+  `POST /v1/transactions` with `adjusts_period_id` and `status: draft` is now
+  400 `validation_failed` (it was 422 `approval_required`): not even an
+  approved request writes a draft. Executing a request always writes a posted
+  entry. Migration `0024` adds the `transactions_adjustment_not_draft` CHECK
+  (`NOT VALID`, so rows from before `0018` are not re-checked), which also
+  stops a writer that marks a request executed by hand. Golden scenario O.
+
 - **Settling a hold with `hold_id` is audited** (ledger-core). A payment
   that captures a hold through `hold_id` on `POST /v1/transactions` now writes
   the same `hold.capture` audit row as `POST /v1/holds/{id}/capture`, in the

@@ -555,6 +555,34 @@ post "/v1/holds/$EXPHOLD/release" '{}' "$TMP/e.json" >/dev/null
 expect_code "release of an expired hold -> hold_expired" hold_expired "$TMP/e.json"
 
 # ---------------------------------------------------------------------------
+head1 "O · Adjustments are never drafts — maker-checker writes posted entries"
+
+post /v1/ledgers "{\"name\":\"golden-adj-$RUN\"}" "$TMP/l3.json" >/dev/null
+ADJL="$(jget "$TMP/l3.json" id)"
+adjacct() {
+  post /v1/accounts "{\"ledger_id\":\"$ADJL\",\"name\":\"$1\",\"type\":\"$2\",\"normal_balance\":\"$3\"}" "$TMP/a.json" >/dev/null
+  jget "$TMP/a.json" id
+}
+ACASH="$(adjacct assets:cash asset DEBIT)"
+AEQ="$(adjacct equity:retained equity CREDIT)"
+ts() { python3 -c 'import datetime as d,sys; print((d.datetime.now(d.timezone.utc)+d.timedelta(minutes=int(sys.argv[1]))).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1"; }
+post /v1/periods "{\"ledger_id\":\"$ADJL\",\"name\":\"last-hour\",\"starts_at\":\"$(ts -120)\",\"ends_at\":\"$(ts -60)\"}" "$TMP/p.json" >/dev/null
+PERIOD="$(jget "$TMP/p.json" id)"
+code="$(patch "/v1/periods/$PERIOD" '{"status":"soft_closed"}' "$TMP/p.json" | tr -d "[:space:]")"
+[ -n "$ACASH" ] && [ -n "$AEQ" ] && [ "$code" = "200" ] \
+  && ok "ledger with a soft-closed period" || bad "adjustment setup" "HTTP $code: $(head -c 200 "$TMP/p.json")"
+adjust() { # adjust KEY STATUS
+  post /v1/transactions "{\"ledger_id\":\"$ADJL\",\"idempotency_key\":\"$1\",\"status\":\"$2\",
+    \"effective_at\":\"$(ts -90)\",\"adjusts_period_id\":\"$PERIOD\",\"postings\":[
+    {\"account_id\":\"$ACASH\",\"direction\":\"DEBIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"100\"}},
+    {\"account_id\":\"$AEQ\",\"direction\":\"CREDIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"100\"}}]}" "$TMP/adj.json" >/dev/null
+}
+adjust "adj-draft-$RUN" draft
+expect_code "a draft adjustment -> validation_failed (never a draft, ADR-009)" validation_failed "$TMP/adj.json"
+adjust "adj-direct-$RUN" posted
+expect_code "a posted adjustment without a request -> approval_required" approval_required "$TMP/adj.json"
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1m%s\033[0m\n' "Result"
 printf '  passed: %d\n  failed: %d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

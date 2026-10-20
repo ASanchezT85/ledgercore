@@ -80,3 +80,25 @@ func TestCloseAndExecuteOnlyMoveForward(t *testing.T) {
 		t.Errorf("executing a pending request: err = %v, want ErrAdjustmentState", err)
 	}
 }
+
+func TestAdjustmentIsNeverADraft(t *testing.T) {
+	period := uuid.New()
+	r := pendingRequest()
+	r.Status, r.AdjustsPeriodID = AdjustmentApproved, &period
+	executed, err := r.Transaction(uuid.NewV7, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("transaction: %v", err)
+	}
+	if executed.Status != TransactionPosted || executed.CheckNotDraftAdjustment() != nil {
+		t.Fatalf("executed request = %s (%v), want a posted adjustment", executed.Status, executed.CheckNotDraftAdjustment())
+	}
+	draft := executed
+	draft.Status = TransactionDraft
+	if err := draft.CheckNotDraftAdjustment(); !errors.Is(err, ErrInvalidAdjustment) {
+		t.Errorf("draft adjustment = %v, want ErrInvalidAdjustment", err)
+	}
+	draft.AdjustsPeriodID = nil
+	if err := draft.CheckNotDraftAdjustment(); err != nil {
+		t.Errorf("plain draft = %v, want nil", err)
+	}
+}

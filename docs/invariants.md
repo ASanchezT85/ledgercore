@@ -553,7 +553,9 @@ changes. Two distinct actors, neither of them the maker, approve that exact
 hash; the second approval makes it `approved`. One execution writes the
 transaction through the normal path (periods, metadata allowlist, journal
 chain) and links it to the request; any further execution returns that same
-transaction. Status only moves forward. Every step is audited.
+transaction. Status only moves forward. Every step is audited. An adjustment
+is never a draft (ADR-009): the execution writes it `posted` in one step, and
+a draft with `adjusts_period_id` is refused (400 `validation_failed`).
 
 **Enforced by:** DB + App. `domain.AdjustmentRequest.Approve/Close/Transaction`
 answer with typed errors. Migration `0018`: `adjustment_requests_hash` sets the
@@ -562,7 +564,10 @@ freezes the content and allows only forward transitions (`approved` needs two
 approvals); `adjustment_approvals` has `PRIMARY KEY (request_id, approver)`,
 `CHECK (approver <> maker)` and a foreign key to the request's
 `(id, request_hash, maker)`; `transactions_require_approval` refuses any
-adjustment row without an executed request linked to it. Approval and
+adjustment row without an executed request linked to it. Migration `0024`:
+`transactions_adjustment_not_draft` (`CHECK`, `NOT VALID` so that rows from
+before `0018` are not re-checked) refuses a draft adjustment from any writer,
+including one that forges the execution in SQL. Approval and
 execution lock the request `FOR UPDATE`, so they are judged one at a time.
 The database cannot authenticate actors: identities come from the API
 (`audit.ActorFromContext`).
@@ -570,7 +575,9 @@ The database cannot authenticate actors: identities come from the API
 **Tests:** `TestApproveNeedsTwoDistinctCheckersOnTheSameHash`,
 `TestCloseAndExecuteOnlyMoveForward`, `TestAdjustmentRequestMakerChecker`,
 `TestAdjustmentRequestConcurrentExecutionWritesOnce`,
-`TestAdjustmentRequestLifecycleAndDatabaseGuards`.
+`TestAdjustmentRequestLifecycleAndDatabaseGuards`,
+`TestAdjustmentIsNeverADraft`, `TestAdjustmentsAreNeverDrafts`, and scenario O
+of [`examples/golden-scenarios.sh`](../examples/golden-scenarios.sh).
 
 ## I-11 · Webhook delivery is at-least-once, and signatures are verifiable
 

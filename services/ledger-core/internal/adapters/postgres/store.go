@@ -74,6 +74,7 @@ var checkSentinels = map[string]error{
 	"accounting_periods_contiguous":     domain.ErrPeriodNotContiguous,
 	"accounting_periods_forward_only":   domain.ErrPeriodBackward,
 	"transaction_requires_approval":     domain.ErrApprovalRequired,
+	"transactions_adjustment_not_draft": domain.ErrInvalidAdjustment,
 	"adjustment_approvals_not_maker":    domain.ErrSelfApproval,
 	"adjustment_approvals_pending_only": domain.ErrAdjustmentState,
 	"adjustment_requests_forward_only":  domain.ErrAdjustmentState,
@@ -1062,6 +1063,9 @@ func createTransactionTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, f
 		return domain.Transaction{}, false, err
 	}
 	if err := checkPostable(accounts, t.Postings); err != nil {
+		return domain.Transaction{}, false, err
+	}
+	if err := t.CheckNotDraftAdjustment(); err != nil {
 		return domain.Transaction{}, false, err
 	}
 	if err := checkPeriodTx(ctx, tx, t); err != nil {
