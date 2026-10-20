@@ -96,6 +96,10 @@ func (fakeStore) ReleaseHold(context.Context, uuid.UUID, uuid.UUID, time.Time) (
 func (fakeStore) GetHold(context.Context, uuid.UUID, uuid.UUID) (domain.Hold, error) {
 	return domain.Hold{}, nil
 }
+func (fakeStore) DueHolds(context.Context, time.Time, int) ([]app.HoldRef, error) { return nil, nil }
+func (fakeStore) ExpireHold(context.Context, uuid.UUID, uuid.UUID, time.Time) (bool, error) {
+	return false, nil
+}
 func (fakeStore) TrialBalance(context.Context, uuid.UUID, uuid.UUID, *time.Time) (domain.TrialBalance, error) {
 	return domain.TrialBalance{}, nil
 }

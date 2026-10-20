@@ -91,6 +91,7 @@ the verification transcript:
 | `approval_required` | 422 | Adjustment (`adjusts_period_id`) sent to `POST /v1/transactions` instead of an approved adjustment request |
 | `self_approval` | 403 | The maker of an adjustment request tried to approve it |
 | `request_hash_mismatch` | 409 | An approval names a `request_hash` other than the request's |
+| `hold_expired` | 409 | Capture or release (or `hold_id` on a transaction) of a hold past its `expires_at` |
 | `conflict` | 409 | Already reversed, already captured, already released, a period transition backwards, or an adjustment request step out of order |
 | `metadata_not_scalar` | 422 | A metadata value is an object, an array or null |
 | `metadata_too_large` | 422 | Over 50 metadata keys, a key of 0 or over 64 bytes, or a value over 500 bytes |

@@ -115,8 +115,19 @@ type HoldReleasedEvent struct {
 	LedgerID   uuid.UUID  `json:"ledger_id"`
 	AccountID  uuid.UUID  `json:"account_id"`
 	Amount     EventMoney `json:"amount"`
-	Reason     string     `json:"reason"` // "released" | "expired"
+	Reason     string     `json:"reason"` // always "released"; expiry emits HoldExpiredEvent
 	ReleasedAt time.Time  `json:"released_at"`
+}
+
+// HoldExpiredEvent is the payload of ledger.hold.expired: the sweeper freed
+// the funds of a hold that reached expires_at.
+type HoldExpiredEvent struct {
+	HoldID    uuid.UUID  `json:"hold_id"`
+	LedgerID  uuid.UUID  `json:"ledger_id"`
+	AccountID uuid.UUID  `json:"account_id"`
+	Amount    EventMoney `json:"amount"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	ExpiredAt time.Time  `json:"expired_at"`
 }
 
 // AccountUpdatedEvent is the payload of ledger.account.updated: an account's

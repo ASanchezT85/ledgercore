@@ -416,3 +416,29 @@ func TestProviderOf(t *testing.T) {
 		})
 	}
 }
+
+func TestHoldExpiry(t *testing.T) {
+	at := time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC)
+	h := Hold{Status: HoldActive, ExpiresAt: at}
+	cases := []struct {
+		status  HoldStatus
+		now     time.Time
+		due     bool
+		expired bool
+	}{
+		{HoldActive, at.Add(-time.Nanosecond), false, false},
+		{HoldActive, at, true, true}, // expires_at is the first expired instant
+		{HoldExpired, at.Add(-time.Hour), false, true},
+		{HoldCaptured, at.Add(time.Hour), false, false}, // terminal: not the expiry's call
+		{HoldReleased, at.Add(time.Hour), false, false},
+	}
+	for _, c := range cases {
+		h.Status = c.status
+		if got := h.Due(c.now); got != c.due {
+			t.Errorf("%s at %s: Due = %v, want %v", c.status, c.now, got, c.due)
+		}
+		if got := errors.Is(h.CheckNotExpired(c.now), ErrHoldExpired); got != c.expired {
+			t.Errorf("%s at %s: expired = %v, want %v", c.status, c.now, got, c.expired)
+		}
+	}
+}

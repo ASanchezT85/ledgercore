@@ -9,6 +9,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sort"
 	"time"
 
@@ -655,6 +656,58 @@ func (s *Service) ReleaseHold(ctx context.Context, tenantID, id uuid.UUID) (doma
 // GetHold fetches one hold by id.
 func (s *Service) GetHold(ctx context.Context, tenantID, id uuid.UUID) (domain.Hold, error) {
 	return s.store.GetHold(ctx, tenantID, id)
+}
+
+// HoldSweepBatch caps the holds one sweep pass expires.
+// ponytail: one batch per tick; a backlog drains over several ticks.
+const HoldSweepBatch = 500
+
+// SweepExpiredHolds runs one pass of the hold sweeper (ADR-016): every active
+// hold past expires_at moves to expired, each in its own tenant transaction.
+// A hold that fails is logged and retried on the next pass; the others still
+// expire. Returns how many holds this pass expired.
+func (s *Service) SweepExpiredHolds(ctx context.Context) (int, error) {
+	now := s.now()
+	due, err := s.store.DueHolds(ctx, now, HoldSweepBatch)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, ref := range due {
+		ok, err := s.store.ExpireHold(ctx, ref.TenantID, ref.ID, now)
+		if err != nil {
+			if ctx.Err() != nil {
+				return n, ctx.Err()
+			}
+			slog.Error("hold expiry failed", "tenant_id", ref.TenantID, "hold_id", ref.ID, "error", err)
+			continue
+		}
+		if ok {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// RunHoldSweeper sweeps immediately and then on every tick until ctx is done.
+func (s *Service) RunHoldSweeper(ctx context.Context, interval time.Duration) {
+	slog.Info("hold expiry sweeper started", "interval", interval.String())
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		n, err := s.SweepExpiredHolds(ctx)
+		if err != nil && ctx.Err() == nil {
+			slog.Error("hold sweep failed", "error", err)
+		} else if n > 0 {
+			slog.Info("holds expired", "count", n)
+		}
+		select {
+		case <-ctx.Done():
+			slog.Info("hold expiry sweeper stopped")
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 // ---- Reports ------------------------------------------------------------------

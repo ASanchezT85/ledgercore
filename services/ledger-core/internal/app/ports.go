@@ -23,6 +23,12 @@ type Page struct {
 	Limit  int
 }
 
+// HoldRef names a hold across tenants (the hold sweeper's work list).
+type HoldRef struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
 // AccountFilter narrows account listings.
 type AccountFilter struct {
 	LedgerID *uuid.UUID
@@ -80,6 +86,10 @@ type Store interface {
 	CaptureHold(ctx context.Context, tenantID, id uuid.UUID, amount *money.Amount, transactionID *uuid.UUID, now time.Time) (domain.Hold, error)
 	ReleaseHold(ctx context.Context, tenantID, id uuid.UUID, now time.Time) (domain.Hold, error)
 	GetHold(ctx context.Context, tenantID, id uuid.UUID) (domain.Hold, error)
+	// DueHolds lists active holds past expires_at at now, across tenants.
+	DueHolds(ctx context.Context, now time.Time, limit int) ([]HoldRef, error)
+	// ExpireHold moves one due hold to expired; false when it is no longer due.
+	ExpireHold(ctx context.Context, tenantID, id uuid.UUID, now time.Time) (bool, error)
 
 	// TrialBalance reports the current state (from account_balances) when
 	// asOf is nil, or reconstructs the historical state by aggregating

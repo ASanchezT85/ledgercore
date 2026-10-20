@@ -162,6 +162,7 @@ const (
 	CodeConflict              = "conflict"                    // 409: uniqueness or lifecycle-state conflict
 	CodeIdempotencyConflict   = "idempotency_conflict"        // 409: idempotency key reused with a different payload
 	CodeRequestHashMismatch   = "request_hash_mismatch"       // 409: an approval names a hash other than the request's
+	CodeHoldExpired           = "hold_expired"                // 409: the hold reached expires_at and can no longer be captured or released
 	CodeUnbalancedTransaction = "unbalanced_transaction"      // 422: postings do not balance per asset
 	CodeInsufficientFunds     = "insufficient_funds"          // 422: available balance cannot cover the operation
 	CodeAccountInactive       = "account_inactive"            // 422: a frozen or closed account cannot be moved
