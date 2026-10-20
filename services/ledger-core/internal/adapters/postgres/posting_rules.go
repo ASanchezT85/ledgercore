@@ -1,0 +1,273 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package postgres
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ASanchezT85/ledgercore/libs/go/pgxutil"
+
+	"github.com/ASanchezT85/ledgercore/services/ledger-core/internal/app"
+	"github.com/ASanchezT85/ledgercore/services/ledger-core/internal/domain"
+)
+
+// ---- posting rules (ADR-014) ---------------------------------------------------
+
+const postingRuleColumns = `id, tenant_id, ledger_id, event_type, version, description, lines, rule_hash, created_at`
+
+func scanPostingRule(row pgx.Row) (domain.PostingRule, error) {
+	var r domain.PostingRule
+	err := row.Scan(&r.ID, &r.TenantID, &r.LedgerID, &r.EventType, &r.Version, &r.Description, &r.Lines, &r.RuleHash, &r.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.PostingRule{}, fmt.Errorf("posting rule: %w", app.ErrNotFound)
+	}
+	return r, err
+}
+
+// CreatePostingRule publishes version n+1 of the rule for its ledger and
+// event type. A per-(ledger, event type) advisory lock serialises publishers,
+// so versions are gap-free; the unique constraint is the backstop.
+func (s *Store) CreatePostingRule(ctx context.Context, r domain.PostingRule) (domain.PostingRule, error) {
+	err := pgxutil.WithTenantTx(ctx, s.pool, r.TenantID, func(tx pgx.Tx) error {
+		if err := lockLedger(ctx, tx, r.LedgerID, "KEY SHARE"); err != nil {
+			return err
+		}
+		var fixed []uuid.UUID
+		for _, l := range r.Lines {
+			if l.AccountID != nil {
+				fixed = append(fixed, *l.AccountID)
+			}
+		}
+		if len(fixed) > 0 {
+			accounts, err := lockPostingAccounts(ctx, tx, r.LedgerID, linesAsPostings(fixed))
+			if err != nil {
+				return err
+			}
+			for _, a := range accounts {
+				if err := a.CheckPostable(); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('ledgercore.rule:' || $1::text || ':' || $2, 0))`,
+			r.LedgerID, r.EventType); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(max(version), 0) + 1 FROM posting_rules WHERE ledger_id = $1 AND event_type = $2`,
+			r.LedgerID, r.EventType).Scan(&r.Version); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO posting_rules (id, tenant_id, ledger_id, event_type, version, description, lines, rule_hash, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+			r.ID, r.TenantID, r.LedgerID, r.EventType, r.Version, r.Description, r.Lines, r.RuleHash, r.CreatedAt)
+		return err
+	})
+	return r, mapErr(err)
+}
+
+// linesAsPostings lets lockPostingAccounts check a rule's fixed accounts.
+func linesAsPostings(ids []uuid.UUID) []domain.Posting {
+	out := make([]domain.Posting, len(ids))
+	for i, id := range ids {
+		out[i].AccountID = id
+	}
+	return out
+}
+
+// GetPostingRule fetches one rule version.
+func (s *Store) GetPostingRule(ctx context.Context, tenantID, id uuid.UUID) (domain.PostingRule, error) {
+	var out domain.PostingRule
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		var err error
+		out, err = scanPostingRule(tx.QueryRow(ctx, `SELECT `+postingRuleColumns+` FROM posting_rules WHERE id = $1`, id))
+		return err
+	})
+	return out, err
+}
+
+// ListPostingRules pages through a ledger's rules, newest first.
+func (s *Store) ListPostingRules(ctx context.Context, tenantID, ledgerID uuid.UUID, eventType string, page app.Page) ([]domain.PostingRule, error) {
+	cAt, cID := cursorArgs(page.Cursor)
+	var out []domain.PostingRule
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT `+postingRuleColumns+`
+			FROM posting_rules
+			WHERE ledger_id = $1
+			  AND ($2 = '' OR event_type = $2)
+			  AND ($3::timestamptz IS NULL OR (created_at, id) < ($3, $4::uuid))
+			ORDER BY created_at DESC, id DESC
+			LIMIT $5`, ledgerID, eventType, cAt, cID, normalizeLimit(page.Limit))
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			r, err := scanPostingRule(rows)
+			if err != nil {
+				return err
+			}
+			out = append(out, r)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// ---- posting events (ADR-014) --------------------------------------------------
+
+// eventFingerprint is the SHA-256 of the semantic event request (R-008). The
+// rule version is hashed as requested (0 = latest), so a retry still replays
+// after a newer version was published.
+func eventFingerprint(ev domain.PostingEvent, requestedVersion int, t domain.Transaction) []byte {
+	var effectiveAt *string
+	if t.EffectiveAtProvided {
+		s := t.EffectiveAt.UTC().Format(time.RFC3339Nano)
+		effectiveAt = &s
+	}
+	body, _ := json.Marshal(struct {
+		LedgerID    string             `json:"ledger_id"`
+		EventType   string             `json:"event_type"`
+		RuleVersion int                `json:"rule_version"`
+		Reference   string             `json:"reference"`
+		Description string             `json:"description"`
+		EffectiveAt *string            `json:"effective_at"`
+		Metadata    map[string]string  `json:"metadata"`
+		Params      domain.EventParams `json:"params"`
+	}{ev.LedgerID.String(), ev.EventType, requestedVersion, t.Reference, t.Description, effectiveAt, meta(t.Metadata), ev.Params})
+	sum := sha256.Sum256(body)
+	return sum[:]
+}
+
+const postingEventColumns = `id, tenant_id, ledger_id, event_type, idempotency_key, request_hash, rule_id,
+	(SELECT version FROM posting_rules r WHERE r.id = e.rule_id), params, transaction_id, created_at`
+
+func loadPostingEventTx(ctx context.Context, tx pgx.Tx, cond string, arg any) (domain.PostingEvent, []byte, domain.Transaction, bool, error) {
+	var ev domain.PostingEvent
+	var hash []byte
+	err := tx.QueryRow(ctx, `SELECT `+postingEventColumns+` FROM posting_events e WHERE `+cond, arg).Scan(
+		&ev.ID, &ev.TenantID, &ev.LedgerID, &ev.EventType, &ev.IdempotencyKey, &hash, &ev.RuleID,
+		&ev.RuleVersion, &ev.Params, &ev.TransactionID, &ev.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ev, nil, domain.Transaction{}, false, nil
+	}
+	if err != nil {
+		return ev, nil, domain.Transaction{}, false, err
+	}
+	t, err := loadTransactionTx(ctx, tx, ev.TransactionID, false)
+	return ev, hash, t, err == nil, err
+}
+
+// BookPostingEvent applies the rule and writes transaction and event in one
+// database transaction. The transaction goes through createTransactionTx,
+// the path of every posted entry, under the event's idempotency key.
+func (s *Store) BookPostingEvent(ctx context.Context, ev domain.PostingEvent, requestedVersion int, tmpl domain.Transaction) (domain.PostingEvent, domain.Transaction, bool, error) {
+	fingerprint := eventFingerprint(ev, requestedVersion, tmpl)
+	var outEv domain.PostingEvent
+	var outTx domain.Transaction
+	replayed := false
+	replay := func(tx pgx.Tx) (bool, error) {
+		stored, hash, t, ok, err := loadPostingEventTx(ctx, tx, `idempotency_key = $1`, ev.IdempotencyKey)
+		if err != nil || !ok {
+			return false, err
+		}
+		if !bytes.Equal(hash, fingerprint) {
+			return false, fmt.Errorf("%w: idempotency key reused with a different payload", app.ErrIdempotencyConflict)
+		}
+		outEv, outTx = stored, t
+		return true, nil
+	}
+	err := pgxutil.WithTenantTx(ctx, s.pool, ev.TenantID, func(tx pgx.Tx) error {
+		ok, err := replay(tx)
+		if err != nil || ok {
+			replayed = ok
+			return err
+		}
+		q := `SELECT ` + postingRuleColumns + ` FROM posting_rules WHERE ledger_id = $1 AND event_type = $2 AND ($3 = 0 OR version = $3)
+			ORDER BY version DESC LIMIT 1`
+		rule, err := scanPostingRule(tx.QueryRow(ctx, q, ev.LedgerID, ev.EventType, requestedVersion))
+		if errors.Is(err, app.ErrNotFound) {
+			return fmt.Errorf("posting rule %s v%d of ledger %s: %w", ev.EventType, requestedVersion, ev.LedgerID, app.ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		postings, err := rule.Apply(ev.Params)
+		if err != nil {
+			return err
+		}
+		for i := range postings {
+			if postings[i].ID, err = uuid.NewV7(); err != nil {
+				return err
+			}
+		}
+		if err := domain.ValidateBalanced(postings); err != nil {
+			return err
+		}
+		t := tmpl
+		t.Postings, t.PostingRuleID = postings, &rule.ID
+		_, dup, err := createTransactionTx(ctx, tx, t, transactionFingerprint(t))
+		if err != nil {
+			return err
+		}
+		if dup {
+			return fmt.Errorf("%w: idempotency key %q is already used by another transaction", app.ErrIdempotencyConflict, t.IdempotencyKey)
+		}
+		ev.RuleID, ev.RuleVersion, ev.TransactionID = rule.ID, rule.Version, t.ID
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO posting_events (id, tenant_id, ledger_id, event_type, idempotency_key, request_hash, rule_id,
+				params, transaction_id, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			ev.ID, ev.TenantID, ev.LedgerID, ev.EventType, ev.IdempotencyKey, fingerprint, ev.RuleID,
+			ev.Params, ev.TransactionID, ev.CreatedAt); err != nil {
+			return err
+		}
+		outEv, outTx = ev, t
+		return nil
+	})
+	if err != nil && isUniqueViolation(err) {
+		// A concurrent request with the same key won: serve its event.
+		lerr := pgxutil.WithTenantTx(ctx, s.pool, ev.TenantID, func(tx pgx.Tx) error {
+			var innerErr error
+			replayed, innerErr = replay(tx)
+			return innerErr
+		})
+		if lerr != nil {
+			return domain.PostingEvent{}, domain.Transaction{}, false, lerr
+		}
+		if replayed {
+			return outEv, outTx, true, nil
+		}
+	}
+	if err != nil {
+		return domain.PostingEvent{}, domain.Transaction{}, false, mapErr(err)
+	}
+	return outEv, outTx, replayed, nil
+}
+
+// GetPostingEvent fetches one event with its transaction.
+func (s *Store) GetPostingEvent(ctx context.Context, tenantID, id uuid.UUID) (domain.PostingEvent, domain.Transaction, error) {
+	var ev domain.PostingEvent
+	var t domain.Transaction
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		var ok bool
+		var err error
+		ev, _, t, ok, err = loadPostingEventTx(ctx, tx, `id = $1`, id)
+		if err == nil && !ok {
+			err = fmt.Errorf("posting event %s: %w", id, app.ErrNotFound)
+		}
+		return err
+	})
+	return ev, t, err
+}

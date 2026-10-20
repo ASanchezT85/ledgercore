@@ -215,10 +215,12 @@ type Transaction struct {
 	// the ledger it corrects (see CheckPeriod).
 	AdjustsPeriodID *uuid.UUID `json:"adjusts_period_id,omitempty"`
 	// PostingGroupID marks a member of a posting group (ADR-013).
-	PostingGroupID *uuid.UUID        `json:"posting_group_id,omitempty"`
-	Metadata       map[string]string `json:"metadata,omitempty"`
-	Postings       []Posting         `json:"postings"`
-	CreatedAt      time.Time         `json:"created_at"`
+	PostingGroupID *uuid.UUID `json:"posting_group_id,omitempty"`
+	// PostingRuleID marks an entry booked from a posting rule (ADR-014).
+	PostingRuleID *uuid.UUID        `json:"posting_rule_id,omitempty"`
+	Metadata      map[string]string `json:"metadata,omitempty"`
+	Postings      []Posting         `json:"postings"`
+	CreatedAt     time.Time         `json:"created_at"`
 }
 
 // Entry is a posting as seen from an account's statement: the leg plus its

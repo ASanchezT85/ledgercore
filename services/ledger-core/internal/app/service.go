@@ -870,3 +870,117 @@ func (s *Service) CreatePostingGroup(ctx context.Context, tenantID uuid.UUID, in
 func (s *Service) GetPostingGroup(ctx context.Context, tenantID, id uuid.UUID) (domain.PostingGroup, error) {
 	return s.store.GetPostingGroup(ctx, tenantID, id)
 }
+
+// ---- Posting rules and canonical events (ADR-014) ------------------------------
+
+// CreatePostingRuleInput carries a new rule version.
+type CreatePostingRuleInput struct {
+	LedgerID    uuid.UUID
+	EventType   string
+	Description string
+	Lines       []domain.RuleLine
+}
+
+// CreatePostingRule publishes the next version of the rule for an event type.
+func (s *Service) CreatePostingRule(ctx context.Context, tenantID uuid.UUID, in CreatePostingRuleInput) (domain.PostingRule, error) {
+	if in.LedgerID == uuid.Nil {
+		return domain.PostingRule{}, fmt.Errorf("%w: ledger_id is required", ErrValidation)
+	}
+	if len(in.Description) > 1024 {
+		return domain.PostingRule{}, fmt.Errorf("%w: description must be at most 1024 characters", ErrValidation)
+	}
+	id, err := newID()
+	if err != nil {
+		return domain.PostingRule{}, err
+	}
+	r := domain.PostingRule{
+		ID: id, TenantID: tenantID, LedgerID: in.LedgerID, EventType: in.EventType,
+		Description: in.Description, Lines: in.Lines, CreatedAt: s.now(),
+	}
+	if err := r.Validate(); err != nil {
+		return domain.PostingRule{}, err
+	}
+	r.RuleHash = domain.RuleHash(r.EventType, r.Lines)
+	return s.store.CreatePostingRule(ctx, r)
+}
+
+// GetPostingRule fetches one rule version.
+func (s *Service) GetPostingRule(ctx context.Context, tenantID, id uuid.UUID) (domain.PostingRule, error) {
+	return s.store.GetPostingRule(ctx, tenantID, id)
+}
+
+// ListPostingRules pages through a ledger's rules, newest first.
+func (s *Service) ListPostingRules(ctx context.Context, tenantID, ledgerID uuid.UUID, eventType string, page Page) ([]domain.PostingRule, error) {
+	return s.store.ListPostingRules(ctx, tenantID, ledgerID, eventType, page)
+}
+
+// CreatePostingEventInput carries a canonical event.
+type CreatePostingEventInput struct {
+	LedgerID       uuid.UUID
+	EventType      string
+	IdempotencyKey string
+	RuleVersion    int // 0 = latest
+	Reference      string
+	Description    string
+	EffectiveAt    *time.Time
+	Metadata       map[string]string
+	Params         domain.EventParams
+}
+
+// CreatePostingEvent books a canonical event through its posting rule: one
+// posted transaction, linked to the rule version and stored with the event.
+// The bool result reports an idempotent replay.
+func (s *Service) CreatePostingEvent(ctx context.Context, tenantID uuid.UUID, in CreatePostingEventInput) (domain.PostingEvent, domain.Transaction, bool, error) {
+	fail := func(err error) (domain.PostingEvent, domain.Transaction, bool, error) {
+		return domain.PostingEvent{}, domain.Transaction{}, false, err
+	}
+	if in.IdempotencyKey == "" || len(in.IdempotencyKey) > 255 {
+		return fail(fmt.Errorf("%w: idempotency_key must be 1-255 characters", ErrValidation))
+	}
+	if in.LedgerID == uuid.Nil {
+		return fail(fmt.Errorf("%w: ledger_id is required", ErrValidation))
+	}
+	if !domain.ValidEventType(in.EventType) {
+		return fail(fmt.Errorf("%w: event_type is malformed", domain.ErrInvalidEvent))
+	}
+	if in.RuleVersion < 0 {
+		return fail(fmt.Errorf("%w: rule_version must be positive (or omitted for the latest)", ErrValidation))
+	}
+	if err := domain.ValidateMetadata(in.Metadata); err != nil {
+		return fail(err)
+	}
+	now := s.now()
+	evID, err := newID()
+	if err != nil {
+		return fail(err)
+	}
+	txID, err := newID()
+	if err != nil {
+		return fail(err)
+	}
+	postedAt := now
+	t := domain.Transaction{
+		ID: txID, TenantID: tenantID, LedgerID: in.LedgerID, Reference: in.Reference, Description: in.Description,
+		IdempotencyKey: in.IdempotencyKey, Status: domain.TransactionPosted, EffectiveAt: now,
+		PostedAt: &postedAt, Metadata: in.Metadata, CreatedAt: now,
+	}
+	if in.EffectiveAt != nil {
+		t.EffectiveAt, t.EffectiveAtProvided = in.EffectiveAt.UTC(), true
+	}
+	if in.Params.Amounts == nil {
+		in.Params.Amounts = map[string]int64{}
+	}
+	if in.Params.Accounts == nil {
+		in.Params.Accounts = map[string]uuid.UUID{}
+	}
+	ev := domain.PostingEvent{
+		ID: evID, TenantID: tenantID, LedgerID: in.LedgerID, EventType: in.EventType,
+		IdempotencyKey: in.IdempotencyKey, Params: in.Params, CreatedAt: now,
+	}
+	return s.store.BookPostingEvent(ctx, ev, in.RuleVersion, t)
+}
+
+// GetPostingEvent fetches one event with its transaction.
+func (s *Service) GetPostingEvent(ctx context.Context, tenantID, id uuid.UUID) (domain.PostingEvent, domain.Transaction, error) {
+	return s.store.GetPostingEvent(ctx, tenantID, id)
+}

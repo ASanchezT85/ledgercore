@@ -73,6 +73,13 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("POST /v1/posting-groups", write(http.HandlerFunc(h.createPostingGroup)))
 	api.Handle("GET /v1/posting-groups/{id}", read(http.HandlerFunc(h.getPostingGroup)))
 
+	// Posting rules and the canonical events booked through them (ADR-014).
+	api.Handle("POST /v1/posting-rules", write(http.HandlerFunc(h.createPostingRule)))
+	api.Handle("GET /v1/posting-rules", read(http.HandlerFunc(h.listPostingRules)))
+	api.Handle("GET /v1/posting-rules/{id}", read(http.HandlerFunc(h.getPostingRule)))
+	api.Handle("POST /v1/posting-events", write(http.HandlerFunc(h.createPostingEvent)))
+	api.Handle("GET /v1/posting-events/{id}", read(http.HandlerFunc(h.getPostingEvent)))
+
 	// Holds.
 	api.Handle("POST /v1/holds", write(http.HandlerFunc(h.createHold)))
 	api.Handle("GET /v1/holds/{id}", read(http.HandlerFunc(h.getHold)))

@@ -96,6 +96,35 @@ group takes every member's locks up front, in the posting path's order) and
 scenario K of
 [`examples/golden-scenarios.sh`](../examples/golden-scenarios.sh).
 
+## I-1c · An entry booked from an event names an immutable rule version
+
+A posting rule ([ADR-014](adr/ADR-014-versioned-posting-rules.md)) never changes
+once published: a change is version n+1 of the same ledger and event type,
+versions are 1, 2, 3… without gaps, and each carries its `rule_hash`. An entry
+booked through `POST /v1/posting-events` records the rule version it used
+(`posting_rule_id`, immutable and in the hash chain) and the event it came
+from, stored immutable with its parameters. Applying the stored rule to the
+stored event gives the stored postings. The booked entry goes through the
+normal posting path, so I-1, I-1a, I-4 and I-10a–I-10d hold for it as for any
+other.
+
+**Enforced by:** DB + App. `domain.PostingRule.Validate` and `Apply` answer
+first (400 `validation_failed`; amounts that do not balance are I-1's 422).
+Migration `0021`: `immutable_row_guard` on `posting_rules` and
+`posting_events`, `UNIQUE (ledger_id, event_type, version)`, a per-(ledger,
+event type) advisory lock when publishing, `transactions_guard` keeping
+`posting_rule_id` immutable, and composite foreign keys that keep the rule in
+the entry's ledger.
+
+**Tests:** `TestPostingRuleValidate`, `TestPostingRuleApply`, `TestRuleHash`,
+`TestPostingRulesAreVersionedAndReplayable` (explicit and latest versions,
+replay after a newer version, conflict, deterministic re-application,
+canonical v4, chain verifies), `TestPostingEventsRejectWithoutWriting`
+(foreign account, unbalanced, missing amount, unknown version, key held by a
+transaction, and rule/event/link edits refused),
+`TestConcurrentRulePublishesGetDistinctVersions` and scenario L of
+[`examples/golden-scenarios.sh`](../examples/golden-scenarios.sh).
+
 ## I-2 · Posted history is append-only
 
 A row in `postings` can never be updated or deleted. A `transactions` row moves

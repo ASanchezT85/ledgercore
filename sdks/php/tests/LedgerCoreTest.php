@@ -503,6 +503,69 @@ final class LedgerCoreTest extends TestCase
         self::assertSame(self::BASE . '/v1/posting-groups/g1', $this->transport->calls[1]['url']);
     }
 
+    public function testPostingRulesCreateListAndGet(): void
+    {
+        $rule = ['id' => 'r1', 'event_type' => 'card.settled', 'version' => 1, 'rule_hash' => 'ab'];
+        $this->transport->queueToken();
+        $this->transport->queue(201, $rule);
+        $this->transport->queue(200, ['data' => [$rule], 'next_cursor' => null]);
+        $this->transport->queue(200, $rule);
+
+        $lc = $this->client();
+        $params = ['ledger_id' => 'l1', 'event_type' => 'card.settled', 'lines' => [
+            ['account' => 'clearing', 'direction' => 'DEBIT', 'amount' => 'gross'],
+            ['account' => 'wallet', 'direction' => 'CREDIT', 'amount' => 'gross'],
+        ]];
+        $created = $lc->postingRules->create($params);
+        $page = $lc->postingRules->list('l1', 'card.settled', 10);
+        $lc->postingRules->get('r1');
+
+        self::assertSame(1, $created['version']);
+        self::assertCount(1, $page['data']);
+        self::assertSame('POST', $this->transport->calls[1]['method']);
+        self::assertSame(self::BASE . '/v1/posting-rules', $this->transport->calls[1]['url']);
+        self::assertSame($params, $this->transport->calls[1]['body']);
+        self::assertSame(self::BASE . '/v1/posting-rules?ledger_id=l1&event_type=card.settled&limit=10', $this->transport->calls[2]['url']);
+        self::assertSame(self::BASE . '/v1/posting-rules/r1', $this->transport->calls[3]['url']);
+    }
+
+    public function testPostingEventCreateGeneratesIdempotencyKeyAndKeepsGivenOne(): void
+    {
+        $event = ['id' => 'e1', 'rule_version' => 1, 'transaction' => ['id' => 't1', 'posting_rule_id' => 'r1']];
+        $this->transport->queueToken();
+        $this->transport->queue(201, $event);
+        $this->transport->queue(200, $event);
+
+        $lc = $this->client();
+        $params = [
+            'ledger_id' => 'l1',
+            'event_type' => 'card.settled',
+            'asset' => 'USD',
+            'amounts' => ['gross' => '10000'],
+            'accounts' => ['clearing' => 'a1', 'wallet' => 'a2'],
+        ];
+        $created = $lc->postingEvents->create($params);
+        $lc->postingEvents->create($params + ['idempotency_key' => 'settle-1']);
+
+        self::assertSame('r1', $created['transaction']['posting_rule_id']);
+        self::assertSame('POST', $this->transport->calls[1]['method']);
+        self::assertSame(self::BASE . '/v1/posting-events', $this->transport->calls[1]['url']);
+        self::assertMatchesRegularExpression(self::UUID_V4, $this->transport->calls[1]['body']['idempotency_key']);
+        self::assertSame($params['amounts'], $this->transport->calls[1]['body']['amounts']);
+        self::assertSame($params['accounts'], $this->transport->calls[1]['body']['accounts']);
+        self::assertSame('settle-1', $this->transport->calls[2]['body']['idempotency_key']);
+    }
+
+    public function testPostingEventGet(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(200, ['id' => 'e1']);
+
+        $this->client()->postingEvents->get('e1');
+
+        self::assertSame(self::BASE . '/v1/posting-events/e1', $this->transport->calls[1]['url']);
+    }
+
     public function testBuildsQueryStringsFromParams(): void
     {
         $this->transport->queueToken();

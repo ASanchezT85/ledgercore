@@ -453,6 +453,43 @@ expect_code "a member mixing USD and EUR -> validation_failed" validation_failed
 [ "$(balance "$KW" posted)" = "10000" ] && ok "rejected groups moved nothing" || bad "after rejects" "usd=$(balance "$KW" posted)"
 
 # ---------------------------------------------------------------------------
+head1 "L · Posting rules — a canonical event booked by a versioned rule"
+
+LW="$(mkacct "liabilities:rules:$RUN" liability CREDIT)"
+ET="deposit.settled.$RUN"
+rule() { # rule LINES_JSON
+  post /v1/posting-rules "{\"ledger_id\":\"$LEDGER\",\"event_type\":\"$ET\",\"lines\":$1}" "$TMP/r.json"
+}
+code="$(rule "[{\"account_id\":\"$CASH\",\"direction\":\"DEBIT\",\"amount\":\"gross\"},
+  {\"account\":\"wallet\",\"direction\":\"CREDIT\",\"amount\":\"net\"},
+  {\"account_id\":\"$FEES\",\"direction\":\"CREDIT\",\"amount\":\"fee\"}]" | tr -d "[:space:]")"
+RULE1="$(jget "$TMP/r.json" id)"
+[ "$code" = "201" ] && [ "$(jget "$TMP/r.json" version)" = "1" ] \
+  && ok "rule v1 published (201)" || bad "rule v1" "HTTP $code: $(head -c 200 "$TMP/r.json")"
+
+event() { # event KEY GROSS NET FEE [RULE_VERSION]
+  post /v1/posting-events "{\"ledger_id\":\"$LEDGER\",\"event_type\":\"$ET\",\"idempotency_key\":\"$1\",
+    \"rule_version\":${5:-0},\"asset\":\"USD\",\"amounts\":{\"gross\":\"$2\",\"net\":\"$3\",\"fee\":\"$4\"},
+    \"accounts\":{\"wallet\":\"$LW\"}}" "$TMP/ev.json"
+}
+code="$(event "ev-$RUN" 10000 9700 300 | tr -d "[:space:]")"
+[ "$code" = "201" ] && [ "$(jget "$TMP/ev.json" transaction.posting_rule_id)" = "$RULE1" ] \
+  && [ "$(balance "$LW" posted)" = "9700" ] \
+  && ok "event booked by rule v1: wallet 9700, entry names the rule (201)" || bad "posting event" "HTTP $code: $(head -c 300 "$TMP/ev.json")"
+code="$(event "ev-$RUN" 10000 9700 300 | tr -d "[:space:]")"
+[ "$code" = "200" ] && [ "$(balance "$LW" posted)" = "9700" ] \
+  && ok "same event replays (200), nothing booked twice" || bad "event replay" "HTTP $code: $(head -c 200 "$TMP/ev.json")"
+
+rule "[{\"account_id\":\"$CASH\",\"direction\":\"DEBIT\",\"amount\":\"gross\"},
+  {\"account\":\"wallet\",\"direction\":\"CREDIT\",\"amount\":\"gross\"}]" >/dev/null
+[ "$(jget "$TMP/r.json" version)" = "2" ] && ok "rule v2 published; v1 is kept" || bad "rule v2" "$(head -c 200 "$TMP/r.json")"
+event "ev-v1-$RUN" 1000 900 100 1 >/dev/null
+[ "$(jget "$TMP/ev.json" rule_version)" = "1" ] && [ "$(balance "$LW" posted)" = "10600" ] \
+  && ok "an event can still ask for v1" || bad "event v1" "$(head -c 200 "$TMP/ev.json")"
+event "ev-bad-$RUN" 1000 900 50 1 >/dev/null
+expect_code "event amounts that do not balance -> unbalanced_transaction" unbalanced_transaction "$TMP/ev.json"
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1m%s\033[0m\n' "Result"
 printf '  passed: %d\n  failed: %d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

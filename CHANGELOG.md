@@ -9,6 +9,20 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Versioned posting rules** (ledger-core,
+  [ADR-014](docs/adr/ADR-014-versioned-posting-rules.md)).
+  `POST`/`GET /v1/posting-rules` publish and read immutable rules per ledger
+  and `event_type`: each publish is version n+1, with a `rule_hash`. A rule is
+  a list of lines (fixed `account_id` or an `account` role, `direction`, the
+  name of an event `amount`, optional `asset`). `POST`/`GET /v1/posting-events`
+  book a canonical event (`event_type`, `amounts`, `accounts`, `asset`,
+  optional `rule_version`, idempotency key) as one posted transaction through
+  the normal path. Zero amounts skip their lines, and unknown or missing
+  names are `validation_failed`. Transactions expose `posting_rule_id`.
+  Migration `0021`: `posting_rules`, `posting_events` (immutable, RLS by
+  tenant), `transactions.posting_rule_id` (immutable, hash canonical form v4).
+  Raw postings are unchanged. Golden scenario L.
+
 - **Posting groups and immutable FX quotes** (ledger-core,
   [ADR-013](docs/adr/ADR-013-posting-groups-and-fx-quotes.md)).
   `POST`/`GET /v1/fx-quotes` store an immutable rate (`base_asset`,
