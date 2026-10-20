@@ -725,6 +725,16 @@ func captureHoldForTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, acco
 	if err := insertOutbox(ctx, tx, events.TopicHoldCaptured, h.TenantID, payload); err != nil {
 		return domain.Hold{}, err
 	}
+	// Same row as POST /v1/holds/{id}/capture: capturing is privileged
+	// whichever endpoint does it.
+	if err := audit.Record(ctx, tx, audit.Event{
+		TenantID: h.TenantID, Action: "hold.capture", ResourceType: "hold", ResourceID: h.ID.String(),
+		Before: map[string]any{"status": h.Status},
+		After: map[string]any{"status": domain.HoldCaptured,
+			"captured_amount": payload.CapturedAmount, "transaction_id": t.ID},
+	}); err != nil {
+		return domain.Hold{}, err
+	}
 	return h, nil
 }
 
