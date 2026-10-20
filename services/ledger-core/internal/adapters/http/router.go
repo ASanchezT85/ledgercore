@@ -81,6 +81,10 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("POST /v1/posting-events", write(http.HandlerFunc(h.createPostingEvent)))
 	api.Handle("GET /v1/posting-events/{id}", read(http.HandlerFunc(h.getPostingEvent)))
 
+	// Transfers between ledgers (ADR-015): one transaction per ledger, correlated.
+	api.Handle("POST /v1/ledger-transfers", write(http.HandlerFunc(h.createLedgerTransfer)))
+	api.Handle("GET /v1/ledger-transfers/{id}", read(http.HandlerFunc(h.getLedgerTransfer)))
+
 	// Holds.
 	api.Handle("POST /v1/holds", write(http.HandlerFunc(h.createHold)))
 	api.Handle("GET /v1/holds/{id}", read(http.HandlerFunc(h.getHold)))

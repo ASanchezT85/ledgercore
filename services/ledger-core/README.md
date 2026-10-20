@@ -79,6 +79,7 @@ header `X-Tenant-Id` si `LEDGERCORE_AUTH_DISABLED=true`):
 | `POST /v1/posting-groups` · `GET /v1/posting-groups/{id}` | Grupo de ≥ 2 transacciones de un solo activo escritas atómicamente, opcionalmente con la cotización y la cuenta de conversión (`fx`) — idempotente por grupo |
 | `POST /v1/posting-rules` · `GET /v1/posting-rules?ledger_id=...[&event_type=...]` · `GET /v1/posting-rules/{id}` | Reglas de posteo versionadas e inmutables: mapean un `event_type` canónico a las líneas de una transacción ([ADR-014](../../docs/adr/ADR-014-versioned-posting-rules.md)) |
 | `POST /v1/posting-events` · `GET /v1/posting-events/{id}` | Registra un evento canónico a través de su regla en una transacción posteada (`posting_rule_id`) — idempotente por `idempotency_key` |
+| `POST /v1/ledger-transfers` · `GET /v1/ledger-transfers/{id}` | Transferencia entre dos ledgers del tenant: una transacción posteada por ledger, atómicas, cuyas cuentas *due* se eliminan (`transfer_id`, `transfer_unbalanced`) — idempotente por `idempotency_key` ([ADR-015](../../docs/adr/ADR-015-transfers-between-ledgers.md)) |
 | `GET /v1/trial-balance?ledger_id=...` | Balanza de comprobación con totales por activo |
 | `GET /v1/statements` · `GET /v1/provider-positions` | **501** — hitos futuros |
 

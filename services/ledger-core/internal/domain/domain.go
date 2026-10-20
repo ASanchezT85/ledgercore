@@ -217,10 +217,12 @@ type Transaction struct {
 	// PostingGroupID marks a member of a posting group (ADR-013).
 	PostingGroupID *uuid.UUID `json:"posting_group_id,omitempty"`
 	// PostingRuleID marks an entry booked from a posting rule (ADR-014).
-	PostingRuleID *uuid.UUID        `json:"posting_rule_id,omitempty"`
-	Metadata      map[string]string `json:"metadata,omitempty"`
-	Postings      []Posting         `json:"postings"`
-	CreatedAt     time.Time         `json:"created_at"`
+	PostingRuleID *uuid.UUID `json:"posting_rule_id,omitempty"`
+	// TransferID marks a side of a transfer between ledgers (ADR-015).
+	TransferID *uuid.UUID        `json:"transfer_id,omitempty"`
+	Metadata   map[string]string `json:"metadata,omitempty"`
+	Postings   []Posting         `json:"postings"`
+	CreatedAt  time.Time         `json:"created_at"`
 }
 
 // Entry is a posting as seen from an account's statement: the leg plus its

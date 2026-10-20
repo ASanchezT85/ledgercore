@@ -566,6 +566,45 @@ final class LedgerCoreTest extends TestCase
         self::assertSame(self::BASE . '/v1/posting-events/e1', $this->transport->calls[1]['url']);
     }
 
+    public function testLedgerTransferCreateGeneratesIdempotencyKeyAndKeepsGivenOne(): void
+    {
+        $transfer = ['id' => 'x1', 'source' => ['transaction' => ['id' => 't1', 'transfer_id' => 'x1']]];
+        $this->transport->queueToken();
+        $this->transport->queue(201, $transfer);
+        $this->transport->queue(200, $transfer);
+
+        $lc = $this->client();
+        $side = static fn (string $ledger, string $due): array => [
+            'ledger_id' => $ledger,
+            'due_account_id' => $due,
+            'postings' => [
+                ['account_id' => 'a1', 'direction' => 'DEBIT', 'amount' => ['asset' => 'USD', 'amount' => '100']],
+                ['account_id' => $due, 'direction' => 'CREDIT', 'amount' => ['asset' => 'USD', 'amount' => '100']],
+            ],
+        ];
+        $params = ['source' => $side('l1', 'd1'), 'target' => $side('l2', 'd2')];
+        $created = $lc->ledgerTransfers->create($params);
+        $lc->ledgerTransfers->create($params + ['idempotency_key' => 'xfer-1']);
+
+        self::assertSame('x1', $created['source']['transaction']['transfer_id']);
+        self::assertSame('POST', $this->transport->calls[1]['method']);
+        self::assertSame(self::BASE . '/v1/ledger-transfers', $this->transport->calls[1]['url']);
+        self::assertMatchesRegularExpression(self::UUID_V4, $this->transport->calls[1]['body']['idempotency_key']);
+        self::assertSame($params['source'], $this->transport->calls[1]['body']['source']);
+        self::assertSame($params['target'], $this->transport->calls[1]['body']['target']);
+        self::assertSame('xfer-1', $this->transport->calls[2]['body']['idempotency_key']);
+    }
+
+    public function testLedgerTransferGet(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(200, ['id' => 'x1']);
+
+        $this->client()->ledgerTransfers->get('x1');
+
+        self::assertSame(self::BASE . '/v1/ledger-transfers/x1', $this->transport->calls[1]['url']);
+    }
+
     public function testBuildsQueryStringsFromParams(): void
     {
         $this->transport->queueToken();

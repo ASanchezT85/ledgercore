@@ -126,6 +126,22 @@ v4 exactly when the entry has `posting_rule_id`. The rule's content is not in
 the entry hash; the rule row is immutable and carries its own `rule_hash`
 (SHA-256 of its event type and lines).
 
+## Canonical form, version 5 (sides of a transfer between ledgers)
+
+Each side of a transfer between ledgers (a transaction with `transfer_id`,
+migration `0022_ledger_transfers.sql`,
+[ADR-015](adr/ADR-015-transfers-between-ledgers.md)) serializes as v5: the v4
+rules (the `adjusts_period=`, `posting_group=` and `posting_rule=` lines only
+when the entry has them) with `ledgercore.entry.v5` as the version line and
+one extra line right after:
+
+```text
+transfer=<uuid of the ledger transfer>
+```
+
+The two sides live in two ledgers, so they sit in two chains; both hash the
+same transfer id, which is what correlates them.
+
 What the chain covers: the fields above. What it does not: lifecycle columns
 (`status`, `posted_at`, `reversed_by_id`), the idempotency key, and the derived
 `account_balances` (checked by `rebuild-balances`, invariant I-6).

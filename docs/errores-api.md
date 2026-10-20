@@ -43,6 +43,7 @@ al cliente sólo le llega `internal`.
 | `period_closed` | 422 | La `effective_at` de la transacción (al crearla o al postear un draft) cae en un periodo contable cerrado: `hard_closed` no acepta nada; `soft_closed` solo ajustes de ese mismo periodo (`adjusts_period_id`). Corrige con un ajuste fechado en un periodo abierto. |
 | `fx_quote_expired` | 422 | `POST /v1/posting-groups`: la cotización FX (`fx.quote_id`) ya venció (`expires_at`). Crea una cotización nueva con `POST /v1/fx-quotes` y reintenta ([ADR-013](adr/ADR-013-posting-groups-and-fx-quotes.md)). |
 | `fx_rate_mismatch` | 422 | `POST /v1/posting-groups`: los movimientos de la cuenta de conversión (`fx.account_id`) no cuadran con la tasa de la cotización, ni siquiera redondeando a una unidad menor; o no tienen signo opuesto en los dos activos. |
+| `transfer_unbalanced` | 422 | `POST /v1/ledger-transfers`: las cuentas *due* de las dos partes no se eliminan; por activo, el neto de la cuenta due origen más el de la destino debe ser 0, y la origen debe moverse ([ADR-015](adr/ADR-015-transfers-between-ledgers.md)). |
 | `approval_required` | 422 | Un ajuste (`adjusts_period_id`) enviado a `POST /v1/transactions`: los ajustes solo se escriben ejecutando una solicitud aprobada (`POST /v1/adjustment-requests`, [maker-checker.md](maker-checker.md)). |
 | `self_approval` | 403 | Quien creó la solicitud de ajuste intentó aprobarla. |
 | `request_hash_mismatch` | 409 | La aprobación nombra un `request_hash` distinto al de la solicitud. |

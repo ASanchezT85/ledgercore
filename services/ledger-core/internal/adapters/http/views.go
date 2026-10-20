@@ -225,6 +225,7 @@ type transactionView struct {
 	AdjustsPeriod  *uuid.UUID        `json:"adjusts_period_id"`
 	PostingGroup   *uuid.UUID        `json:"posting_group_id"`
 	PostingRule    *uuid.UUID        `json:"posting_rule_id"`
+	Transfer       *uuid.UUID        `json:"transfer_id"`
 	EffectiveAt    time.Time         `json:"effective_at"`
 	CreatedAt      time.Time         `json:"created_at"`
 	PostedAt       *time.Time        `json:"posted_at"`
@@ -254,6 +255,7 @@ func newTransactionView(t domain.Transaction) transactionView {
 		AdjustsPeriod:  t.AdjustsPeriodID,
 		PostingGroup:   t.PostingGroupID,
 		PostingRule:    t.PostingRuleID,
+		Transfer:       t.TransferID,
 		EffectiveAt:    t.EffectiveAt,
 		CreatedAt:      t.CreatedAt,
 		PostedAt:       t.PostedAt,
@@ -675,5 +677,31 @@ func newPostingEventView(ev domain.PostingEvent, t domain.Transaction) postingEv
 		ID: ev.ID, LedgerID: ev.LedgerID, EventType: ev.EventType, IdempotencyKey: ev.IdempotencyKey,
 		RuleID: ev.RuleID, RuleVersion: ev.RuleVersion, Asset: ev.Params.Asset, Amounts: amounts,
 		Accounts: accounts, Transaction: newTransactionView(t), CreatedAt: ev.CreatedAt,
+	}
+}
+
+type transferSideView struct {
+	LedgerID     uuid.UUID       `json:"ledger_id"`
+	DueAccountID uuid.UUID       `json:"due_account_id"`
+	Transaction  transactionView `json:"transaction"`
+}
+
+type ledgerTransferView struct {
+	ID             uuid.UUID        `json:"id"`
+	IdempotencyKey string           `json:"idempotency_key"`
+	Reference      string           `json:"reference,omitempty"`
+	Description    string           `json:"description,omitempty"`
+	Source         transferSideView `json:"source"`
+	Target         transferSideView `json:"target"`
+	CreatedAt      time.Time        `json:"created_at"`
+}
+
+func newLedgerTransferView(t domain.LedgerTransfer) ledgerTransferView {
+	side := func(s domain.TransferSide) transferSideView {
+		return transferSideView{LedgerID: s.LedgerID, DueAccountID: s.DueAccountID, Transaction: newTransactionView(s.Transaction)}
+	}
+	return ledgerTransferView{
+		ID: t.ID, IdempotencyKey: t.IdempotencyKey, Reference: t.Reference, Description: t.Description,
+		Source: side(t.Source), Target: side(t.Target), CreatedAt: t.CreatedAt,
 	}
 }

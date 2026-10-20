@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/google/uuid"
@@ -220,27 +221,45 @@ func (s *Store) CreatePostingGroup(ctx context.Context, g domain.PostingGroup) (
 	return out, replayed, nil
 }
 
-// lockGroupRows takes, for the whole group up front, the locks each member
-// would take on its own, in the posting path's order: ledger FOR KEY SHARE,
-// accounts FOR SHARE by id, then balance rows FOR UPDATE in BalanceDeltas
-// order (a missing row is created empty first, so it can be locked). Members
-// then re-lock rows they already hold. Without this, two groups touching the
-// same rows in a different member order could deadlock.
+// lockGroupRows takes the locks of every member up front (lockMovementRows).
+// Without this, two groups touching the same rows in a different member
+// order could deadlock.
 func lockGroupRows(ctx context.Context, tx pgx.Tx, g domain.PostingGroup) error {
 	var all []domain.Posting
 	for _, t := range g.Transactions {
 		all = append(all, t.Postings...)
 	}
-	if err := lockLedger(ctx, tx, g.LedgerID, "KEY SHARE"); err != nil {
-		return err
+	return lockMovementRows(ctx, tx, g.TenantID, map[uuid.UUID][]domain.Posting{g.LedgerID: all})
+}
+
+// lockMovementRows takes, for several transactions written together, the
+// locks each would take on its own, in the posting path's order: ledgers FOR
+// KEY SHARE (by id), accounts FOR SHARE (by id, per ledger), then balance rows
+// FOR UPDATE in BalanceDeltas order over all postings (a missing row is
+// created empty first, so it can be locked). Each transaction then re-locks
+// rows it already holds.
+func lockMovementRows(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, byLedger map[uuid.UUID][]domain.Posting) error {
+	ledgers := make([]uuid.UUID, 0, len(byLedger))
+	for id := range byLedger {
+		ledgers = append(ledgers, id)
 	}
-	if _, err := lockPostingAccounts(ctx, tx, g.LedgerID, all); err != nil {
-		return err
+	sort.Slice(ledgers, func(i, j int) bool { return ledgers[i].String() < ledgers[j].String() })
+	var all []domain.Posting
+	for _, id := range ledgers {
+		if err := lockLedger(ctx, tx, id, "KEY SHARE"); err != nil {
+			return err
+		}
+	}
+	for _, id := range ledgers {
+		if _, err := lockPostingAccounts(ctx, tx, id, byLedger[id]); err != nil {
+			return err
+		}
+		all = append(all, byLedger[id]...)
 	}
 	batch := &pgx.Batch{}
 	for _, d := range domain.BalanceDeltas(all) {
 		batch.Queue(`INSERT INTO account_balances (account_id, tenant_id, asset) VALUES ($1, $2, $3)
-			ON CONFLICT (account_id, asset) DO NOTHING`, d.AccountID, g.TenantID, d.Asset)
+			ON CONFLICT (account_id, asset) DO NOTHING`, d.AccountID, tenantID, d.Asset)
 		batch.Queue(`SELECT 1 FROM account_balances WHERE account_id = $1 AND asset = $2 FOR UPDATE`, d.AccountID, d.Asset)
 	}
 	return tx.SendBatch(ctx, batch).Close()

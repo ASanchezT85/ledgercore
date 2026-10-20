@@ -159,6 +159,8 @@ export interface Transaction {
   posting_group_id?: string | null;
   /** The posting rule version this transaction was booked through; null when it was not booked from an event. */
   posting_rule_id?: string | null;
+  /** The ledger transfer this transaction is one side of; null for a standalone transaction. */
+  transfer_id?: string | null;
   effective_at: string;
   created_at: string;
   posted_at: string | null;
@@ -442,6 +444,48 @@ export interface PostingEventCreateParams {
   amounts: Record<string, string>;
   /** Account role to account id; exactly the roles the rule uses. */
   accounts?: Record<string, string>;
+}
+
+// ---- Transfers between ledgers --------------------------------------------
+
+/** One side of a transfer: a posted transaction in its own ledger. */
+export interface TransferSide {
+  ledger_id: string;
+  due_account_id: string;
+  transaction: Transaction;
+}
+
+export interface LedgerTransfer {
+  id: string;
+  idempotency_key: string;
+  reference?: string;
+  description?: string;
+  source: TransferSide;
+  target: TransferSide;
+  created_at: string;
+}
+
+export interface TransferSideParams {
+  /** The two sides must name different ledgers. */
+  ledger_id: string;
+  /** The inter-ledger due-to / due-from account of `ledger_id`. */
+  due_account_id: string;
+  reference?: string;
+  description?: string;
+  metadata?: MetadataInput;
+  /** Every posting must be on an account of `ledger_id`; must balance per asset. */
+  postings: Array<{ account_id: string; direction: Direction; amount: MoneyValue }>;
+}
+
+export interface LedgerTransferCreateParams {
+  /** Covers the whole transfer; generated (UUID v4) by the SDK when omitted. Max 240 chars. */
+  idempotencyKey?: string;
+  reference?: string;
+  description?: string;
+  /** Shared by both transactions; the server defaults to now. */
+  effective_at?: string;
+  source: TransferSideParams;
+  target: TransferSideParams;
 }
 
 // ---- Reports --------------------------------------------------------------
