@@ -30,6 +30,7 @@ type CreateLedgerTransferInput struct {
 	Description    string
 	EffectiveAt    *time.Time // shared by both sides
 	Source, Target TransferSideInput
+	FX             *domain.GroupFX // quote and conversion account (ADR-018), or nil
 }
 
 // CreateLedgerTransfer writes one posted transaction in each ledger, keyed
@@ -74,7 +75,10 @@ func (s *Service) CreateLedgerTransfer(ctx context.Context, tenantID uuid.UUID, 
 	}
 	t := domain.LedgerTransfer{
 		ID: id, TenantID: tenantID, IdempotencyKey: in.IdempotencyKey, Reference: in.Reference,
-		Description: in.Description, EffectiveAtProvided: in.EffectiveAt != nil, CreatedAt: now,
+		Description: in.Description, EffectiveAtProvided: in.EffectiveAt != nil, FX: in.FX, CreatedAt: now,
+	}
+	if in.FX != nil && (in.FX.QuoteID == uuid.Nil || in.FX.AccountID == uuid.Nil) {
+		return domain.LedgerTransfer{}, false, fmt.Errorf("%w: fx.quote_id and fx.account_id are required", ErrValidation)
 	}
 	if t.Source, err = side("source", in.Source); err != nil {
 		return domain.LedgerTransfer{}, false, err

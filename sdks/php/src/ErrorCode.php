@@ -28,6 +28,7 @@ final class ErrorCode
     public const PERIOD_CLOSED = 'period_closed';
     public const FX_QUOTE_EXPIRED = 'fx_quote_expired';
     public const FX_RATE_MISMATCH = 'fx_rate_mismatch';
+    public const FX_QUOTE_REQUIRED = 'fx_quote_required';
     public const TRANSFER_UNBALANCED = 'transfer_unbalanced';
     public const APPROVAL_REQUIRED = 'approval_required';
     public const SELF_APPROVAL = 'self_approval';

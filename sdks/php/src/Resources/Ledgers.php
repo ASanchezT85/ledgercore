@@ -54,6 +54,18 @@ final class Ledgers
     }
 
     /**
+     * Turns require_fx_quote on or off: while on, a transaction in more than
+     * one asset is refused (fx_quote_required); convert with a posting group,
+     * or a ledger transfer with `fx`. Audited; repeating the value is a no-op.
+     *
+     * @return array<string, mixed> The ledger with its new policy.
+     */
+    public function setFxPolicy(string $id, bool $requireFxQuote): array
+    {
+        return $this->client->request('PUT', '/v1/ledgers/' . rawurlencode($id) . '/fx-policy', [], ['require_fx_quote' => $requireFxQuote]);
+    }
+
+    /**
      * Customer-class assets vs. customer-class liabilities, per asset.
      *
      * @return array<string, mixed> ['ledger_id' => string, 'covered' => bool, 'data' => CoverageRow[]]

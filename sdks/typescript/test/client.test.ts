@@ -288,6 +288,16 @@ describe("ledgers", () => {
     expect(coverage.data[0]!.shortfall).toBe("4700");
     expect(calls[2]!.url).toBe("http://api.test/v1/ledgers/l1/coverage");
   });
+
+  it("setFxPolicy PUTs require_fx_quote", async () => {
+    const { fetchMock, calls } = makeFetch([() => tokenResponse(), () => json(200, { id: "l1", require_fx_quote: true })]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const ledger = await lc.ledgers.setFxPolicy("l1", true);
+    expect(ledger.require_fx_quote).toBe(true);
+    expect(calls[1]!.method).toBe("PUT");
+    expect(calls[1]!.url).toBe("http://api.test/v1/ledgers/l1/fx-policy");
+    expect(calls[1]!.body).toEqual({ require_fx_quote: true });
+  });
 });
 
 describe("transactions", () => {
@@ -660,6 +670,14 @@ describe("ledgerTransfers", () => {
     expect((calls[1]!.body as { idempotency_key: string }).idempotency_key).toMatch(UUID_V4);
     expect(calls[1]!.body).toMatchObject(params);
     expect((calls[2]!.body as { idempotency_key: string }).idempotency_key).toBe("xfer-1");
+  });
+
+  it("create forwards fx to price a conversion", async () => {
+    const { fetchMock, calls } = makeFetch([() => tokenResponse(), () => json(201, { id: "x1" })]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const side = { ledger_id: "l1", due_account_id: "d1", postings: [] };
+    await lc.ledgerTransfers.create({ source: side, target: { ...side, ledger_id: "l2" }, fx: { quote_id: "q1", account_id: "c1" } });
+    expect((calls[1]!.body as { fx: unknown }).fx).toEqual({ quote_id: "q1", account_id: "c1" });
   });
 
   it("get hits the right path", async () => {

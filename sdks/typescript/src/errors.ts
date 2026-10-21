@@ -23,6 +23,7 @@ export const ERROR_CODES = [
   "period_closed",
   "fx_quote_expired",
   "fx_rate_mismatch",
+  "fx_quote_required",
   "transfer_unbalanced",
   "approval_required",
   "self_approval",

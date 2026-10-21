@@ -124,6 +124,9 @@ func (fakeStore) TransitionPeriod(context.Context, uuid.UUID, uuid.UUID, domain.
 func (fakeStore) SetMetadataPolicy(context.Context, uuid.UUID, uuid.UUID, domain.MetadataPolicy) (domain.Ledger, error) {
 	return domain.Ledger{}, nil
 }
+func (fakeStore) SetFXPolicy(context.Context, uuid.UUID, uuid.UUID, bool) (domain.Ledger, error) {
+	return domain.Ledger{}, nil
+}
 func (fakeStore) Coverage(context.Context, uuid.UUID, uuid.UUID) ([]domain.CoverageRow, error) {
 	return nil, nil
 }
@@ -249,6 +252,13 @@ func TestLedgerAuthorization(t *testing.T) {
 			t.Fatalf("PATCH /v1/periods with read-only scope = %d, want 403", code)
 		}
 		if code := call(http.MethodPatch, "/v1/accounts/"+uuid.NewString(), tok); code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", code)
+		}
+	})
+
+	t.Run("fx policy with read-only token is 403", func(t *testing.T) {
+		tok := mint([]string{ident.ScopeLedgerRead}, goodAud)
+		if code := call(http.MethodPut, "/v1/ledgers/"+uuid.NewString()+"/fx-policy", tok); code != http.StatusForbidden {
 			t.Fatalf("status = %d, want 403", code)
 		}
 	})

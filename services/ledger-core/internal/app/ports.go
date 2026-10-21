@@ -55,6 +55,8 @@ type Store interface {
 	// the ledger's FOR KEY SHARE lock, so each is judged by the policy
 	// committed before it.
 	SetMetadataPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, p domain.MetadataPolicy) (domain.Ledger, error)
+	// SetFXPolicy sets require_fx_quote the same way (ADR-018).
+	SetFXPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, require bool) (domain.Ledger, error)
 
 	// CreateAccount inserts an account and returns it with its derived fields
 	// (Postable) filled in.

@@ -117,6 +117,8 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeFXQuoteExpired, err.Error())
 	case errors.Is(err, domain.ErrRateMismatch):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeFXRateMismatch, err.Error())
+	case errors.Is(err, domain.ErrFXQuoteRequired):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeFXQuoteRequired, err.Error())
 	case errors.Is(err, domain.ErrTransferUnbalanced):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeTransferUnbalanced, err.Error())
 	case errors.Is(err, domain.ErrPeriodClosed):
@@ -260,6 +262,37 @@ func (h *handler) setMetadataPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	l, err := h.svc.SetMetadataPolicy(r.Context(), tenantID, id, req)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newLedgerView(l))
+}
+
+type setFXPolicyRequest struct {
+	RequireFXQuote *bool `json:"require_fx_quote"`
+}
+
+// setFXPolicy turns the ledger's require_fx_quote on or off (ADR-018).
+func (h *handler) setFXPolicy(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req setFXPolicyRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	if req.RequireFXQuote == nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "require_fx_quote is required")
+		return
+	}
+	l, err := h.svc.SetFXPolicy(r.Context(), tenantID, id, *req.RequireFXQuote)
 	if err != nil {
 		writeErr(w, r, err)
 		return
@@ -1497,6 +1530,7 @@ type createLedgerTransferRequest struct {
 	EffectiveAt    *time.Time          `json:"effective_at"`
 	Source         transferSideRequest `json:"source"`
 	Target         transferSideRequest `json:"target"`
+	FX             *domain.GroupFX     `json:"fx"`
 }
 
 func (s transferSideRequest) toInput(name string) (app.TransferSideInput, error) {
@@ -1546,7 +1580,7 @@ func (h *handler) createLedgerTransfer(w http.ResponseWriter, r *http.Request) {
 	}
 	tr, replayed, err := h.svc.CreateLedgerTransfer(r.Context(), tenantID, app.CreateLedgerTransferInput{
 		IdempotencyKey: req.IdempotencyKey, Reference: req.Reference, Description: req.Description,
-		EffectiveAt: req.EffectiveAt, Source: source, Target: target,
+		EffectiveAt: req.EffectiveAt, Source: source, Target: target, FX: req.FX,
 	})
 	if err != nil {
 		writeErr(w, r, err)

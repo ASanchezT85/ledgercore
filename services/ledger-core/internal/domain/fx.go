@@ -63,6 +63,7 @@ var (
 	ErrInvalidQuote    = errors.New("domain: invalid fx quote")
 	ErrQuoteExpired    = errors.New("domain: fx quote has expired")
 	ErrRateMismatch    = errors.New("domain: conversion legs do not match the fx quote")
+	ErrFXQuoteRequired = errors.New("domain: the ledger requires an fx quote for a movement in more than one asset")
 	ErrInvalidGroup    = errors.New("domain: invalid posting group")
 	ErrMixedAssetEntry = errors.New("domain: a posting group member holds one asset only")
 )
@@ -177,6 +178,23 @@ func CheckConversion(q FXQuote, account uuid.UUID, members []Transaction, now ti
 			b, q.BaseAsset, q.Rate, floor, ceil, q.QuoteAsset, got)
 	}
 	return nil
+}
+
+// MovesSeveralAssets reports whether the postings of all the transactions
+// hold more than one asset: the movements ledgers with require_fx_quote
+// (ADR-018) refuse unless a quote prices them.
+func MovesSeveralAssets(txs ...Transaction) bool {
+	first := ""
+	for _, t := range txs {
+		for _, p := range t.Postings {
+			if first == "" {
+				first = p.Amount.Asset
+			} else if p.Amount.Asset != first {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func abs(n int64) int64 {

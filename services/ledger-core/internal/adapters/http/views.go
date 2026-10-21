@@ -102,6 +102,7 @@ type ledgerView struct {
 	Metadata    map[string]string `json:"metadata"`
 	// MetadataPolicy lists are null when no allowlist is configured.
 	MetadataPolicy domain.MetadataPolicy `json:"metadata_policy"`
+	RequireFXQuote bool                  `json:"require_fx_quote"`
 	CreatedAt      time.Time             `json:"created_at"`
 }
 
@@ -113,6 +114,7 @@ func newLedgerView(l domain.Ledger) ledgerView {
 		Environment:    l.Environment,
 		Metadata:       orEmpty(l.Metadata),
 		MetadataPolicy: l.MetadataPolicy,
+		RequireFXQuote: l.RequireFXQuote,
 		CreatedAt:      l.CreatedAt,
 	}
 }
@@ -695,6 +697,7 @@ type ledgerTransferView struct {
 	Description    string           `json:"description,omitempty"`
 	Source         transferSideView `json:"source"`
 	Target         transferSideView `json:"target"`
+	FX             *domain.GroupFX  `json:"fx"`
 	CreatedAt      time.Time        `json:"created_at"`
 }
 
@@ -704,6 +707,6 @@ func newLedgerTransferView(t domain.LedgerTransfer) ledgerTransferView {
 	}
 	return ledgerTransferView{
 		ID: t.ID, IdempotencyKey: t.IdempotencyKey, Reference: t.Reference, Description: t.Description,
-		Source: side(t.Source), Target: side(t.Target), CreatedAt: t.CreatedAt,
+		Source: side(t.Source), Target: side(t.Target), FX: t.FX, CreatedAt: t.CreatedAt,
 	}
 }

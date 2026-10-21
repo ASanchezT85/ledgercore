@@ -332,7 +332,7 @@ func (s *Store) ExecuteAdjustmentRequest(ctx context.Context, tenantID, id uuid.
 			id, t.ID, now); err != nil {
 			return err
 		}
-		created, dup, err := createTransactionTx(ctx, tx, t, transactionFingerprint(t))
+		created, dup, err := createTransactionTx(ctx, tx, t, transactionFingerprint(t), false)
 		if err != nil {
 			return err
 		}
