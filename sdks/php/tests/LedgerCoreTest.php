@@ -262,6 +262,19 @@ final class LedgerCoreTest extends TestCase
         self::assertSame(self::BASE . '/v1/ledgers/l1/coverage', $this->transport->calls[2]['url']);
     }
 
+    public function testLedgerSetFxPolicy(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(200, ['id' => 'l1', 'require_fx_quote' => true]);
+
+        $ledger = $this->client()->ledgers->setFxPolicy('l1', true);
+
+        self::assertTrue($ledger['require_fx_quote']);
+        self::assertSame('PUT', $this->transport->calls[1]['method']);
+        self::assertSame(self::BASE . '/v1/ledgers/l1/fx-policy', $this->transport->calls[1]['url']);
+        self::assertSame(['require_fx_quote' => true], $this->transport->calls[1]['body']);
+    }
+
     public function testTransactionDiscardPostsToDiscard(): void
     {
         $this->transport->queueToken();
@@ -593,6 +606,18 @@ final class LedgerCoreTest extends TestCase
         self::assertSame($params['source'], $this->transport->calls[1]['body']['source']);
         self::assertSame($params['target'], $this->transport->calls[1]['body']['target']);
         self::assertSame('xfer-1', $this->transport->calls[2]['body']['idempotency_key']);
+    }
+
+    public function testLedgerTransferForwardsFx(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(201, ['id' => 'x1']);
+        $side = ['ledger_id' => 'l1', 'due_account_id' => 'd1', 'postings' => []];
+        $fx = ['quote_id' => 'q1', 'account_id' => 'c1'];
+
+        $this->client()->ledgerTransfers->create(['source' => $side, 'target' => $side, 'fx' => $fx]);
+
+        self::assertSame($fx, $this->transport->calls[1]['body']['fx']);
     }
 
     public function testLedgerTransferGet(): void

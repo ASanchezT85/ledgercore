@@ -33,7 +33,10 @@ type LedgerTransfer struct {
 	EffectiveAtProvided bool         `json:"-"`
 	Source              TransferSide `json:"source"`
 	Target              TransferSide `json:"target"`
-	CreatedAt           time.Time    `json:"created_at"`
+	// FX is the quote that prices the conversion and the account whose legs
+	// it judges (ADR-018); nil for a transfer that converts nothing.
+	FX        *GroupFX  `json:"fx,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // Transfer violations.

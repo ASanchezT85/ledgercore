@@ -46,7 +46,10 @@ func transferFingerprint(t domain.LedgerTransfer) []byte {
 		EffectiveAt *string `json:"effective_at"`
 		Source      side    `json:"source"`
 		Target      side    `json:"target"`
-	}{t.Reference, t.Description, effectiveAt, mk(t.Source), mk(t.Target)})
+		// omitempty keeps the fingerprint of a transfer without fx what it was
+		// before fx existed, so replays of older transfers still match.
+		FX *domain.GroupFX `json:"fx,omitempty"`
+	}{t.Reference, t.Description, effectiveAt, mk(t.Source), mk(t.Target), t.FX})
 	sum := sha256.Sum256(body)
 	return sum[:]
 }
@@ -55,17 +58,23 @@ func transferFingerprint(t domain.LedgerTransfer) []byte {
 // WHERE clause on one parameter) with both sides. ok is false when none
 // matches.
 func loadTransferTx(ctx context.Context, tx pgx.Tx, cond string, arg any) (t domain.LedgerTransfer, hash []byte, ok bool, err error) {
+	var quoteID, accountID *uuid.UUID
 	err = tx.QueryRow(ctx, `
 		SELECT id, tenant_id, idempotency_key, request_hash, reference, description,
-			source_ledger_id, source_due_account_id, target_ledger_id, target_due_account_id, created_at
+			source_ledger_id, source_due_account_id, target_ledger_id, target_due_account_id,
+			fx_quote_id, fx_account_id, created_at
 		FROM ledger_transfers WHERE `+cond, arg).Scan(
 		&t.ID, &t.TenantID, &t.IdempotencyKey, &hash, &t.Reference, &t.Description,
-		&t.Source.LedgerID, &t.Source.DueAccountID, &t.Target.LedgerID, &t.Target.DueAccountID, &t.CreatedAt)
+		&t.Source.LedgerID, &t.Source.DueAccountID, &t.Target.LedgerID, &t.Target.DueAccountID,
+		&quoteID, &accountID, &t.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, nil, false, nil
 	}
 	if err != nil {
 		return t, nil, false, err
+	}
+	if quoteID != nil {
+		t.FX = &domain.GroupFX{QuoteID: *quoteID, AccountID: *accountID}
 	}
 	var sourceID, targetID uuid.UUID
 	if err := tx.QueryRow(ctx, `
@@ -114,16 +123,42 @@ func (s *Store) CreateLedgerTransfer(ctx context.Context, t domain.LedgerTransfe
 		}); err != nil {
 			return err
 		}
+		// The ledgers are locked, so require_fx_quote is read as the writes it
+		// races with will see it (ADR-018).
+		sides := []domain.Transaction{t.Source.Transaction, t.Target.Transaction}
+		var quoteID, accountID *uuid.UUID
+		if t.FX != nil {
+			q, err := scanFXQuote(tx.QueryRow(ctx, `SELECT `+fxQuoteColumns+` FROM fx_quotes WHERE id = $1`, t.FX.QuoteID))
+			if err != nil {
+				return err
+			}
+			if err := domain.CheckConversion(q, t.FX.AccountID, sides, t.CreatedAt); err != nil {
+				return err
+			}
+			quoteID, accountID = &t.FX.QuoteID, &t.FX.AccountID
+		} else if domain.MovesSeveralAssets(sides...) {
+			for _, id := range []uuid.UUID{t.Source.LedgerID, t.Target.LedgerID} {
+				require, err := requiresFXQuote(ctx, tx, id)
+				if err != nil {
+					return err
+				}
+				if require {
+					return fmt.Errorf("%w: ledger %s requires fx on a transfer in more than one asset", domain.ErrFXQuoteRequired, id)
+				}
+			}
+		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO ledger_transfers (id, tenant_id, idempotency_key, request_hash, reference, description,
-				source_ledger_id, source_due_account_id, target_ledger_id, target_due_account_id, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+				source_ledger_id, source_due_account_id, target_ledger_id, target_due_account_id,
+				fx_quote_id, fx_account_id, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
 			t.ID, t.TenantID, t.IdempotencyKey, fingerprint, t.Reference, t.Description,
-			t.Source.LedgerID, t.Source.DueAccountID, t.Target.LedgerID, t.Target.DueAccountID, t.CreatedAt); err != nil {
+			t.Source.LedgerID, t.Source.DueAccountID, t.Target.LedgerID, t.Target.DueAccountID,
+			quoteID, accountID, t.CreatedAt); err != nil {
 			return err
 		}
-		for _, side := range []domain.Transaction{t.Source.Transaction, t.Target.Transaction} {
-			_, dup, err := createTransactionTx(ctx, tx, side, transactionFingerprint(side))
+		for _, side := range sides {
+			_, dup, err := createTransactionTx(ctx, tx, side, transactionFingerprint(side), false)
 			if err != nil {
 				return err
 			}

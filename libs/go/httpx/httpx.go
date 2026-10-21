@@ -172,6 +172,7 @@ const (
 	CodeApprovalRequired      = "approval_required"           // 422: an adjustment must go through an approved adjustment request
 	CodeFXQuoteExpired        = "fx_quote_expired"            // 422: a posting group cites an fx quote past its expires_at
 	CodeFXRateMismatch        = "fx_rate_mismatch"            // 422: a posting group's conversion legs disagree with its fx quote
+	CodeFXQuoteRequired       = "fx_quote_required"           // 422: the ledger requires an fx quote for a movement in more than one asset
 	CodeTransferUnbalanced    = "transfer_unbalanced"         // 422: the due accounts of a ledger transfer do not eliminate
 	CodeMetadataNotScalar     = "metadata_not_scalar"         // 422: a metadata value is an object, array or null
 	CodeMetadataTooLarge      = "metadata_too_large"          // 422: too many metadata keys, or a key/value too long

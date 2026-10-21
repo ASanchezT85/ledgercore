@@ -47,6 +47,8 @@ export interface Ledger {
   environment: Environment;
   metadata: Metadata;
   metadata_policy?: MetadataPolicy;
+  /** Whether a transaction (or ledger transfer) in more than one asset needs an FX quote. */
+  require_fx_quote?: boolean;
   created_at: string;
 }
 
@@ -465,6 +467,8 @@ export interface LedgerTransfer {
   description?: string;
   source: TransferSide;
   target: TransferSide;
+  /** The quote and conversion account the transfer cites, if any. */
+  fx: GroupFX | null;
   created_at: string;
 }
 
@@ -489,6 +493,12 @@ export interface LedgerTransferCreateParams {
   effective_at?: string;
   source: TransferSideParams;
   target: TransferSideParams;
+  /**
+   * Prices a conversion between the sides: the quote and the conversion
+   * account (of either side) whose legs are checked against it. Required when
+   * a ledger has require_fx_quote on and the transfer moves more than one asset.
+   */
+  fx?: GroupFX;
 }
 
 // ---- Reports --------------------------------------------------------------

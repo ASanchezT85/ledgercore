@@ -50,6 +50,21 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **A ledger can require an FX quote for every conversion** (ADR-018). The quote
+  check of ADR-013 only ran in posting groups; a plain transaction in several
+  assets, and a side of a transfer between ledgers, could convert at any rate (a
+  simulation booked 0.01 MXN → 500 USD in a ledger transfer). New
+  `PUT /v1/ledgers/{id}/fx-policy` (`{"require_fx_quote": true}`, off by
+  default, audited as `ledger.fx_policy.update`, returned as `require_fx_quote`
+  on the ledger). While it is on, a transaction in more than one asset is
+  `422 fx_quote_required` (new code; convert with a posting group), and so is a
+  transfer between ledgers in more than one asset when either ledger has it,
+  unless it cites `fx`. `POST /v1/ledger-transfers` now takes
+  `fx: {quote_id, account_id}` like a posting group: the conversion account's
+  legs are judged by the same `CheckConversion` (`fx_rate_mismatch`,
+  `fx_quote_expired`), and the quote is stored on the transfer. Reversals and
+  replays are never refused by the policy. Migration `0025`. Both SDKs:
+  `ledgers.setFxPolicy` / `setFxPolicy`, `fx` on transfers, the new error code.
 - **Recipe for a payout in flight** (`docs/payouts-en-vuelo.md`, golden scenario
   `Q`). A withdrawal already sent to a bank is not booked with a hold: once the
   hold expires the funds are free, the customer can spend them and the bank's

@@ -190,7 +190,7 @@ func (s *Store) CreatePostingGroup(ctx context.Context, g domain.PostingGroup) (
 			return err
 		}
 		for _, t := range g.Transactions {
-			_, dup, err := createTransactionTx(ctx, tx, t, transactionFingerprint(t))
+			_, dup, err := createTransactionTx(ctx, tx, t, transactionFingerprint(t), false)
 			if err != nil {
 				return err
 			}
