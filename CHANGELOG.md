@@ -9,6 +9,11 @@ breaking change; each one is listed here explicitly.
 
 ### Fixed
 
+- **The sandbox sign-up page has the site header** (console). It had no way
+  back to the home page: only links to log in, the dashboard and the
+  quickstart. It now uses the shared `PublicHeader`, like the login page, with
+  Home, Docs, Quickstart and Log in, and without its own "Try the sandbox"
+  link. The duplicate language toggle is gone.
 - **A UUID in metadata no longer reads as a card number.** The PII detector
   joined the digit groups of a UUID across its dashes, and some of those runs
   pass Luhn (`…ef47-4898-8818-8331…` read as `47489888188331`). Transactions,
