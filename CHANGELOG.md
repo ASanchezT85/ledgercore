@@ -7,6 +7,30 @@ breaking change; each one is listed here explicitly.
 
 ## [Unreleased]
 
+### Changed — BREAKING
+
+- **Unknown query parameters are rejected** (all four services). Request bodies
+  were already strict, query strings were not: a parameter the endpoint does
+  not declare was ignored and the response looked valid. A simulation asked
+  `GET /v1/trial-balance?...&from=...&as_of=...` and got a "October result"
+  that included a September 28 salary; `GET /v1/accounts/{id}/entries?metadata.order_id=x`
+  silently returned every entry. Now any undeclared parameter is
+  `400 validation_failed` and the message names it
+  (`unknown query parameter "from" (accepted: ...)`). One shared check,
+  `httpx.StrictQuery`, with a map of accepted parameters per route next to each
+  service's routes; a route not in the map accepts none. **Breaking** for
+  clients that sent parameters the API never read. The console, both SDKs,
+  `examples/` and `scripts/` only send declared ones.
+
+### Added
+
+- **`GET /v1/trial-balance?from=`: results of a period.** With `from` and
+  `as_of`, each row sums only the movements with `effective_at` in
+  `[from, as_of]` (a statement of results for the period). `from` without
+  `as_of` ends now; `from` after `as_of` is `400`. Without `from` nothing
+  changes. The response carries `from` when it was sent. Both SDKs take it
+  (`from` / `$from`).
+
 ### Fixed
 
 - **The sandbox sign-up page has the site header** (console). It had no way

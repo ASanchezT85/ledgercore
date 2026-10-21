@@ -50,6 +50,13 @@ func NewHandler(svc *app.Service, pool *pgxpool.Pool, cfg config.Config) http.Ha
 	api.Handle("GET /v1/webhook-deliveries", read(http.HandlerFunc(s.listDeliveries)))
 	api.Handle("POST /v1/webhook-deliveries/{id}/retry", write(http.HandlerFunc(s.retryDelivery)))
 
+	// Query parameters are as strict as bodies: anything a route does not list
+	// here is a 400 validation_failed (a route absent from the map takes none).
+	strict := httpx.StrictQuery(api, map[string][]string{
+		"GET /v1/webhook-subscriptions": httpx.WithPage(),
+		"GET /v1/webhook-deliveries":    httpx.WithPage("status", "subscription_id"),
+	})
+
 	auth := ident.RequireAuthConfig(ident.AuthConfig{
 		JWKSURL:          cfg.JWKSURL,
 		AuthDisabled:     cfg.AuthDisabled,
@@ -60,7 +67,7 @@ func NewHandler(svc *app.Service, pool *pgxpool.Pool, cfg config.Config) http.Ha
 	root := http.NewServeMux()
 	root.HandleFunc("GET /healthz", s.healthz)
 	root.HandleFunc("GET /readyz", s.readyz)
-	root.Handle("/v1/", auth(obs.Route(api)))
+	root.Handle("/v1/", auth(obs.Route(strict)))
 
 	var h http.Handler = root
 	h = httpx.Logger(h)

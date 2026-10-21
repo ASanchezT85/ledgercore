@@ -715,12 +715,25 @@ func (s *Service) RunHoldSweeper(ctx context.Context, interval time.Duration) {
 // TrialBalance aggregates account_balances per account/asset for a ledger and
 // verifies that total debits equal total credits per asset. With asOf set, the
 // report is reconstructed from postings with effective_at <= asOf instead.
-func (s *Service) TrialBalance(ctx context.Context, tenantID, ledgerID uuid.UUID, asOf *time.Time) (domain.TrialBalance, error) {
+// With from set too, only postings with effective_at in [from, asOf] count (a
+// period result); asOf defaults to now and from must not be after it.
+func (s *Service) TrialBalance(ctx context.Context, tenantID, ledgerID uuid.UUID, from, asOf *time.Time) (domain.TrialBalance, error) {
+	if from != nil {
+		f := from.UTC()
+		from = &f
+		if asOf == nil {
+			now := time.Now().UTC()
+			asOf = &now
+		}
+	}
 	if asOf != nil {
 		t := asOf.UTC()
 		asOf = &t
 	}
-	return s.store.TrialBalance(ctx, tenantID, ledgerID, asOf)
+	if from != nil && from.After(*asOf) {
+		return domain.TrialBalance{}, fmt.Errorf("%w: from must not be after as_of", ErrValidation)
+	}
+	return s.store.TrialBalance(ctx, tenantID, ledgerID, from, asOf)
 }
 
 // VerifyBalances recomputes the per-account/asset balances of a ledger from

@@ -329,6 +329,7 @@ type trialBalanceTotalView struct {
 
 type trialBalanceView struct {
 	LedgerID uuid.UUID               `json:"ledger_id"`
+	From     *time.Time              `json:"from,omitempty"`
 	AsOf     time.Time               `json:"as_of"`
 	Rows     []trialBalanceRowView   `json:"rows"`
 	Totals   []trialBalanceTotalView `json:"totals"`
@@ -337,6 +338,7 @@ type trialBalanceView struct {
 func newTrialBalanceView(tb domain.TrialBalance) trialBalanceView {
 	out := trialBalanceView{
 		LedgerID: tb.LedgerID,
+		From:     tb.From,
 		AsOf:     tb.AsOf,
 		Rows:     make([]trialBalanceRowView, len(tb.Rows)),
 		Totals:   make([]trialBalanceTotalView, len(tb.Totals)),

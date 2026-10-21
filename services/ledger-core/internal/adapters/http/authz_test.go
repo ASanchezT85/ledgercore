@@ -100,7 +100,7 @@ func (fakeStore) DueHolds(context.Context, time.Time, int) ([]app.HoldRef, error
 func (fakeStore) ExpireHold(context.Context, uuid.UUID, uuid.UUID, time.Time) (bool, error) {
 	return false, nil
 }
-func (fakeStore) TrialBalance(context.Context, uuid.UUID, uuid.UUID, *time.Time) (domain.TrialBalance, error) {
+func (fakeStore) TrialBalance(context.Context, uuid.UUID, uuid.UUID, *time.Time, *time.Time) (domain.TrialBalance, error) {
 	return domain.TrialBalance{}, nil
 }
 func (fakeStore) Statement(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time, app.Page) (domain.Statement, error) {

@@ -28,7 +28,7 @@ al cliente sólo le llega `internal`.
 
 | Código | HTTP | Significado |
 |---|---|---|
-| `validation_failed` | 400 | Entrada malformada o semánticamente inválida (JSON inválido, campo desconocido, UUID mal formado, límite no numérico…). |
+| `validation_failed` | 400 | Entrada malformada o semánticamente inválida (JSON inválido, campo desconocido, **parámetro de consulta desconocido** —el mensaje lo nombra—, UUID mal formado, límite no numérico, `from` posterior a `as_of`…). |
 | `invalid_cursor` | 400 | El `?cursor=` de paginación no es un cursor emitido por la API. Usa siempre el `next_cursor` literal de la página anterior. |
 | `unauthorized` | 401 | Credenciales ausentes o inválidas (token faltante/expirado, API key desconocida o revocada, tenant sin contexto, token de admin incorrecto). |
 | `forbidden` | 403 | Autenticado pero sin permiso para la operación (reservado; hoy los scopes se validan de forma binaria en el gateway). |

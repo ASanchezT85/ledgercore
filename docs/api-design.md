@@ -131,6 +131,17 @@ A typo in a field name is a rejection, not a silently ignored value. For an API
 where an ignored field can mean money going somewhere unintended, failing loudly
 is the correct trade against convenience.
 
+Query strings are held to the same standard. Each endpoint declares the
+parameters it accepts (`httpx.StrictQuery`, one map per service next to its
+routes); any other is a `400 validation_failed` that names it:
+
+```json
+{"error":{"code":"validation_failed","message":"unknown query parameter \"metadata.order_id\" (accepted: asset, cursor, limit)"}}
+```
+
+An ignored filter is worse than a rejected one: the response looks valid and
+the report is wrong. A route absent from the map accepts no parameters.
+
 ## Pagination
 
 Keyset with an opaque cursor. Responses are `{"data": [...], "next_cursor": "..."}`;

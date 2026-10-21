@@ -96,6 +96,20 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("GET /v1/statements", read(http.HandlerFunc(h.statement)))
 	api.Handle("GET /v1/provider-positions", read(http.HandlerFunc(h.providerPositions)))
 
+	// Query parameters are as strict as bodies: anything a route does not list
+	// here is a 400 validation_failed (a route absent from the map takes none).
+	strict := httpx.StrictQuery(api, map[string][]string{
+		"GET /v1/ledgers":               httpx.WithPage(),
+		"GET /v1/accounts":              httpx.WithPage("ledger_id", "type"),
+		"GET /v1/accounts/{id}/entries": httpx.WithPage("asset"),
+		"GET /v1/transactions":          httpx.WithPage("ledger_id", "status"),
+		"GET /v1/periods":               httpx.WithPage("ledger_id"),
+		"GET /v1/adjustment-requests":   httpx.WithPage("ledger_id", "status"),
+		"GET /v1/posting-rules":         httpx.WithPage("ledger_id", "event_type"),
+		"GET /v1/trial-balance":         {"ledger_id", "from", "as_of"},
+		"GET /v1/statements":            httpx.WithPage("account_id", "from", "to"),
+	})
+
 	auth := ident.RequireAuthConfig(ident.AuthConfig{
 		JWKSURL:          jwksURL,
 		AuthDisabled:     authDisabled,
@@ -116,7 +130,7 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	root.Handle("/v1/", auth(obs.Route(api)))
+	root.Handle("/v1/", auth(obs.Route(strict)))
 
 	var handler http.Handler = root
 	// CORS must wrap the auth middleware: browser preflights (OPTIONS) carry

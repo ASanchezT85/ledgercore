@@ -539,9 +539,10 @@ export class LedgerCore {
   };
 
   readonly trialBalance = {
-    get: (params: { ledgerId: string; asOf?: string }): Promise<TrialBalance> =>
+    /** With `from`, each row sums only the movements in [from, asOf] (asOf defaults to now). */
+    get: (params: { ledgerId: string; asOf?: string; from?: string }): Promise<TrialBalance> =>
       this.request("/v1/trial-balance", {
-        query: { ledger_id: params.ledgerId, as_of: params.asOf },
+        query: { ledger_id: params.ledgerId, from: params.from, as_of: params.asOf },
       }),
   };
 

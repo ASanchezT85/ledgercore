@@ -12,10 +12,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/ASanchezT85/ledgercore/libs/go/httpx"
 	"github.com/ASanchezT85/ledgercore/libs/go/ident"
 	"github.com/ASanchezT85/ledgercore/libs/go/obs"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ASanchezT85/ledgercore/services/reconciliation/internal/app"
 )
@@ -58,6 +58,16 @@ func NewHandler(svc *app.Service, pool *pgxpool.Pool, jwksURL string, authDisabl
 	api.Handle("GET /v1/reconciliation/discrepancies", read(http.HandlerFunc(s.listDiscrepancies)))
 	api.Handle("PATCH /v1/reconciliation/discrepancies/{id}", write(http.HandlerFunc(s.patchDiscrepancy)))
 
+	// Query parameters are as strict as bodies: anything a route does not list
+	// here is a 400 validation_failed (a route absent from the map takes none).
+	strict := httpx.StrictQuery(api, map[string][]string{
+		"GET /v1/reconciliation/sources":                         httpx.WithPage(),
+		"GET /v1/reconciliation/sources/{id}/custody-balances":   httpx.WithPage(),
+		"GET /v1/reconciliation/sources/{id}/settlement-batches": httpx.WithPage("status"),
+		"GET /v1/reconciliation/sources/{id}/callbacks":          httpx.WithPage("status"),
+		"GET /v1/reconciliation/discrepancies":                   httpx.WithPage("status", "severity", "owner", "overdue"),
+	})
+
 	auth := ident.RequireAuthConfig(ident.AuthConfig{
 		JWKSURL:          jwksURL,
 		AuthDisabled:     authDisabled,
@@ -68,7 +78,7 @@ func NewHandler(svc *app.Service, pool *pgxpool.Pool, jwksURL string, authDisabl
 	root := http.NewServeMux()
 	root.HandleFunc("GET /healthz", s.healthz)
 	root.HandleFunc("GET /readyz", s.readyz)
-	root.Handle("/v1/", auth(obs.Route(api)))
+	root.Handle("/v1/", auth(obs.Route(strict)))
 	// Provider-facing inbox (ADR-017): authenticated by the source's signing
 	// secret, not a JWT, so it sits outside auth. Only this exact route is
 	// public; anything else under /v1/reconciliation/public/ falls to "/v1/".

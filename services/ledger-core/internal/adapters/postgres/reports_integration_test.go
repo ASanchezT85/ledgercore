@@ -135,7 +135,7 @@ func TestTrialBalanceAsOfReconstructsHistory(t *testing.T) {
 
 	// as_of between the two: only the first transaction counts.
 	asOf := base.Add(24 * time.Hour)
-	tb, err := s.TrialBalance(ctx, f.tenantID, f.ledger.ID, &asOf)
+	tb, err := s.TrialBalance(ctx, f.tenantID, f.ledger.ID, nil, &asOf)
 	if err != nil {
 		t.Fatalf("trial balance as_of: %v", err)
 	}
@@ -157,7 +157,7 @@ func TestTrialBalanceAsOfReconstructsHistory(t *testing.T) {
 	}
 
 	// Without as_of the report reflects both transactions.
-	now, err := s.TrialBalance(ctx, f.tenantID, f.ledger.ID, nil)
+	now, err := s.TrialBalance(ctx, f.tenantID, f.ledger.ID, nil, nil)
 	if err != nil {
 		t.Fatalf("trial balance now: %v", err)
 	}
@@ -170,12 +170,66 @@ func TestTrialBalanceAsOfReconstructsHistory(t *testing.T) {
 	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, mustTxID(t, s, f, "asof-1"), "", "undo", time.Now().UTC()); err != nil {
 		t.Fatalf("reverse tx1: %v", err)
 	}
-	histor, err := s.TrialBalance(ctx, f.tenantID, f.ledger.ID, &asOf)
+	histor, err := s.TrialBalance(ctx, f.tenantID, f.ledger.ID, nil, &asOf)
 	if err != nil {
 		t.Fatalf("trial balance as_of post-reversal: %v", err)
 	}
 	if len(histor.Totals) != 1 || histor.Totals[0].Debits != 10000 || !histor.Totals[0].Balanced {
 		t.Errorf("historical totals after reversal = %+v, want balanced USD 10000", histor.Totals)
+	}
+}
+
+// A period result (from + as_of) sums only the movements inside [from, as_of]:
+// the September transaction must not leak into October.
+func TestTrialBalanceFromAsOfIsolatesAPeriod(t *testing.T) {
+	s, _ := newTestStore(t)
+	f := newFixture(t, s)
+	ctx := context.Background()
+
+	sept := time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)
+	oct := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
+	if _, _, err := s.CreateTransaction(ctx, txAt(f, "period-sep", 10000, sept)); err != nil {
+		t.Fatalf("create september tx: %v", err)
+	}
+	if _, _, err := s.CreateTransaction(ctx, txAt(f, "period-oct", 4000, oct)); err != nil {
+		t.Fatalf("create october tx: %v", err)
+	}
+
+	from := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	asOf := time.Date(2026, 10, 31, 23, 59, 59, 0, time.UTC)
+	tb, err := s.TrialBalance(ctx, f.tenantID, f.ledger.ID, &from, &asOf)
+	if err != nil {
+		t.Fatalf("trial balance october: %v", err)
+	}
+	if tb.From == nil || !tb.From.Equal(from) || !tb.AsOf.Equal(asOf) {
+		t.Errorf("window = %v..%v, want %v..%v", tb.From, tb.AsOf, from, asOf)
+	}
+	if len(tb.Totals) != 1 || tb.Totals[0].Debits != 4000 || !tb.Totals[0].Balanced {
+		t.Errorf("october totals = %+v, want balanced USD 4000 (september excluded)", tb.Totals)
+	}
+	for _, r := range tb.Rows {
+		if r.AccountID == f.cash.ID && (r.Debits != 4000 || r.Credits != 0) {
+			t.Errorf("cash october = %+v, want debits 4000", r)
+		}
+	}
+
+	// The window is closed on both ends: a movement exactly at from counts.
+	at := oct
+	tb, err = s.TrialBalance(ctx, f.tenantID, f.ledger.ID, &at, &asOf)
+	if err != nil {
+		t.Fatalf("trial balance from == effective_at: %v", err)
+	}
+	if len(tb.Totals) != 1 || tb.Totals[0].Debits != 4000 {
+		t.Errorf("from == effective_at totals = %+v, want USD 4000", tb.Totals)
+	}
+
+	// Without from, as_of still reconstructs everything up to it.
+	all, err := s.TrialBalance(ctx, f.tenantID, f.ledger.ID, nil, &asOf)
+	if err != nil {
+		t.Fatalf("trial balance as_of only: %v", err)
+	}
+	if len(all.Totals) != 1 || all.Totals[0].Debits != 14000 {
+		t.Errorf("as_of-only totals = %+v, want USD 14000", all.Totals)
 	}
 }
 
