@@ -100,10 +100,10 @@ func TestPrivilegedActionsLeaveAuditRows(t *testing.T) {
 	}
 
 	op := audit.WithActor(context.Background(), audit.ActorOperator)
-	if _, err := s.RebuildBalances(op, f.tenantID, f.ledger.ID, nil, false); err != nil {
+	if _, err := s.RebuildBalances(op, f.tenantID, f.ledger.ID, nil, false, nil); err != nil {
 		t.Fatalf("dry-run rebuild: %v", err)
 	}
-	if _, err := s.RebuildBalances(op, f.tenantID, f.ledger.ID, nil, true); err != nil {
+	if _, err := s.RebuildBalances(op, f.tenantID, f.ledger.ID, nil, true, nil); err != nil {
 		t.Fatalf("rebuild -apply: %v", err)
 	}
 
