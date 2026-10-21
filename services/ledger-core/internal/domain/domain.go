@@ -484,10 +484,19 @@ type ChainBreak struct {
 // customers). Both are signed by the account type, not by normal_balance: an
 // asset is worth debits - credits, a liability credits - debits, whatever
 // contra setup an account has. Drafts and holds do not count.
+//
+// Liabilities adds only the liability accounts with a positive balance: one in
+// the red (allow_negative) is a debt of that customer to the operator, not
+// money that backs what the others are owed, so it is reported apart —
+// Receivables is the sum of those negative balances (as a positive number) and
+// NegativeAccounts how many there are. Assets are signed as they are: a
+// customer-class asset in the red still lowers the backing.
 type CoverageRow struct {
-	Asset       string
-	Assets      int64
-	Liabilities int64
+	Asset            string
+	Assets           int64
+	Liabilities      int64
+	Receivables      int64
+	NegativeAccounts int64
 }
 
 // Covered reports whether the customer assets reach the customer liabilities.
