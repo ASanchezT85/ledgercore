@@ -20,9 +20,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/httpx"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
-	"github.com/ASanchezT85/ledgercore/libs/go/httpx"
 )
 
 // Environment values carried in tokens.
@@ -44,12 +44,16 @@ const (
 	// it is never issued by the identity service.
 	ScopeWildcard = "*"
 
-	ScopeLedgerRead    = "ledger:read"
-	ScopeLedgerWrite   = "ledger:write"
-	ScopeReconRead     = "reconciliation:read"
-	ScopeReconWrite    = "reconciliation:write"
-	ScopeWebhooksRead  = "webhooks:read"
-	ScopeWebhooksWrite = "webhooks:write"
+	ScopeLedgerRead  = "ledger:read"
+	ScopeLedgerWrite = "ledger:write"
+	// ScopeLedgerFrozenOverride lets a request record a movement on a frozen
+	// account (frozen_override). Never part of DefaultScopes: a key gets it
+	// only when it is asked for by name.
+	ScopeLedgerFrozenOverride = "ledger:frozen_override"
+	ScopeReconRead            = "reconciliation:read"
+	ScopeReconWrite           = "reconciliation:write"
+	ScopeWebhooksRead         = "webhooks:read"
+	ScopeWebhooksWrite        = "webhooks:write"
 )
 
 // Service audiences. A token issued by identity carries every service

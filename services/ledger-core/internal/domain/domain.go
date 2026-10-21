@@ -223,6 +223,10 @@ type Transaction struct {
 	Metadata   map[string]string `json:"metadata,omitempty"`
 	Postings   []Posting         `json:"postings"`
 	CreatedAt  time.Time         `json:"created_at"`
+	// FrozenOverrideReason, when set on creation, lets the transaction touch
+	// frozen accounts (never closed ones); the store audits each use. Part of
+	// the request fingerprint, not persisted on the row.
+	FrozenOverrideReason string `json:"-"`
 }
 
 // Entry is a posting as seen from an account's statement: the leg plus its
@@ -599,10 +603,17 @@ func AggregateBalances(rows []Balance) []Balance {
 
 // CheckActive rejects any movement on a frozen or closed account.
 func (a Account) CheckActive() error {
-	if a.Status != AccountActive {
-		return fmt.Errorf("%w: account %s is %s", ErrAccountInactive, a.ID, a.Status)
+	return a.CheckMovable(false)
+}
+
+// CheckMovable is CheckActive with the frozen-account override: when
+// frozenOverride is set a frozen account accepts the movement, a closed one
+// never does.
+func (a Account) CheckMovable(frozenOverride bool) error {
+	if a.Status == AccountActive || (frozenOverride && a.Status == AccountFrozen) {
+		return nil
 	}
-	return nil
+	return fmt.Errorf("%w: account %s is %s", ErrAccountInactive, a.ID, a.Status)
 }
 
 // AccountUpdate is a partial change to an account's controls. A nil field is

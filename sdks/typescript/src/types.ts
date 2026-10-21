@@ -187,6 +187,13 @@ export interface TransactionCreateParams {
    * valid one is 422 `approval_required`.
    */
   adjusts_period_id?: string;
+  /**
+   * Records the transaction on frozen accounts (never closed ones): a payout
+   * the bank already paid, a chargeback, a seizure. Needs the
+   * `ledger:frozen_override` scope (403 without it) and a reason of 1 to 1024
+   * characters. Only with `status: "posted"`. Audited.
+   */
+  frozen_override?: { reason: string };
 }
 
 // ---- Account entries ------------------------------------------------------

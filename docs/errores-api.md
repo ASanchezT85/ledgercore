@@ -37,7 +37,7 @@ al cliente sólo le llega `internal`.
 | `idempotency_conflict` | 409 | Reservado: misma idempotency key con un payload distinto. Hoy la reutilización de una key devuelve la respuesta original con la cabecera `X-Idempotent-Replay: true`. |
 | `unbalanced_transaction` | 422 | Los apuntes no cuadran por activo (débitos ≠ créditos) o hay overflow monetario. |
 | `insufficient_funds` | 422 | El saldo disponible no cubre la operación: un hold, o un asiento (al postearse, incluida una reversa) que dejaría en negativo una cuenta con `allow_negative: false`. |
-| `account_inactive` | 422 | La transacción o el hold toca una cuenta `frozen` o `closed`. |
+| `account_inactive` | 422 | La transacción o el hold toca una cuenta `frozen` o `closed`. Una transacción o reversa con `frozen_override` (scope `ledger:frozen_override`) pasa por las `frozen`, nunca por las `closed`. |
 | `account_not_postable` | 422 | La transacción o el hold toca una cuenta padre (hay cuentas bajo su nombre, separadas por `:`). Postea a una hoja; el saldo del padre es el agregado de su subárbol. |
 | `parent_account_has_activity` | 422 | `POST /v1/accounts`: el nombre pone la cuenta bajo otra que ya tiene apuntes (incluidos drafts) o holds activos. |
 | `period_closed` | 422 | La `effective_at` de la transacción (al crearla o al postear un draft) cae en un periodo contable cerrado: `hard_closed` no acepta nada; `soft_closed` solo ajustes de ese mismo periodo (`adjusts_period_id`). Corrige con un ajuste fechado en un periodo abierto. |

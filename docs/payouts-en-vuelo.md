@@ -47,7 +47,10 @@ Con `payouts_in_flight`:
   Al confirmar, bajan los dos lados.
 - **La confirmación no toca la wallet.** Se registra aunque la wallet esté
   congelada (`frozen`). Enviar un retiro desde una wallet congelada sí se rechaza
-  (`account_inactive`), que es lo correcto.
+  (`account_inactive`), que es lo correcto. Si el banco ya pagó un retiro de una
+  wallet que se congeló después, se registra con `frozen_override` (scope
+  `ledger:frozen_override`, motivo obligatorio, con fila de auditoría); ver
+  [invariants.md](invariants.md#i-10b--only-active-accounts-move).
 
 ## Qué sigue siendo trabajo del llamador
 

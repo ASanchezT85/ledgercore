@@ -11,8 +11,9 @@ confirman las dos o ninguna.
 "Privilegiada" = cambia credenciales o controles, o actúa fuera del flujo normal
 de asientos (operador, sistema, borrado). Las transacciones y asientos no entran:
 ya son append-only y su historia es el propio libro. Las únicas excepciones son
-las que salen del flujo normal (ver `transaction.discard`); crear, postear y
-revertir una transacción siguen sin auditarse.
+las que salen del flujo normal (ver `transaction.discard` y
+`transaction.frozen_override`); crear, postear y revertir una transacción
+siguen sin auditarse.
 
 | Servicio | Acción (`action`) | Disparo | Actor | Antes → después |
 |---|---|---|---|---|
@@ -29,6 +30,7 @@ revertir una transacción siguen sin auditarse.
 | ledger-core | `account.update` | `PATCH /v1/accounts/{id}` (freeze, close, sobregiro, clase de fondos) | `api_key:<id>` | status, allow_negative, fund_class; un PATCH que no cambia nada no deja fila |
 | ledger-core | `ledger.metadata_policy.update` | `PUT /v1/ledgers/{id}/metadata-policy` | `api_key:<id>` | transaction_keys, account_keys; repetir la política vigente no deja fila |
 | ledger-core | `transaction.discard` | `POST /v1/transactions/{id}/discard` | `api_key:<id>` | `draft` → `discarded`; descartar una ya descartada no deja fila |
+| ledger-core | `transaction.frozen_override` | `POST /v1/transactions` o `POST …/{id}/reverse` con `frozen_override` (scope `ledger:frozen_override`, motivo obligatorio) | `api_key:<id>` | — → `frozen_accounts` (las congeladas que tocó), `reason`, y `reverses` si fue una reversa; el recurso es la transacción registrada. Solo deja fila si relajó al menos una cuenta congelada; un replay idempotente no deja fila |
 | ledger-core | `hold.create` | `POST /v1/holds` | `api_key:<id>` | — → status, cuenta, monto, vencimiento; un replay idempotente no deja fila |
 | ledger-core | `hold.capture` | `POST /v1/holds/{id}/capture`, o un pago que lo liquida con `hold_id` en `POST /v1/transactions` (misma transacción de base) | `api_key:<id>` | `active` → `captured`, monto capturado, transacción; el replay idempotente del pago no deja fila |
 | ledger-core | `hold.release` | `POST /v1/holds/{id}/release` | `api_key:<id>` | `active` → `released` |

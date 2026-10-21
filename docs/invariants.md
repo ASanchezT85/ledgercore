@@ -467,10 +467,27 @@ Every change emits `ledger.account.updated`.
 **Tests:** `TestCheckActive`, `TestApplyAccountUpdate`,
 `TestInactiveAccountsRejectMovements`, `TestUpdateAccountFreezeAndPolicy`,
 `TestCloseAccountRequiresAnEmptyAccount`,
-`TestFreezeAndPostingsSerializeOnTheAccountRow`.
+`TestFreezeAndPostingsSerializeOnTheAccountRow`, `TestCheckMovableFrozenOverride`,
+`TestFrozenOverrideRecordsPaymentOnFrozenAccount`,
+`TestFrozenOverrideNeverReachesClosedAccounts`,
+`TestFrozenOverrideReversesOntoFrozenAccount`, `TestFrozenOverrideScopeAndReason`.
 
 > Capture and release of an existing hold stay allowed on a frozen account,
 > since neither moves money.
+
+**Frozen override.** Some facts must be recorded on a frozen account whatever
+the customer does: a payout the bank already paid, a chargeback the PSP already
+deducted, a seizure order. `POST /v1/transactions` and
+`POST /v1/transactions/{id}/reverse` accept `frozen_override: {"reason": "..."}`
+(1 to 1024 characters; 400 without it), which needs the
+`ledger:frozen_override` scope (403 without it; no default key has it). It
+relaxes `frozen`, never `closed`, on the accounts the request touches; balance,
+overdraft, periods, metadata and the hash chain apply unchanged. Only posted
+transactions and reversals take it: posting groups, posting events, ledger
+transfers, drafts and holds do not. Each use that relaxed at least one frozen
+account writes a `transaction.frozen_override` audit row
+([audit-log.md](audit-log.md)); the reason is part of the idempotency
+fingerprint.
 
 ## I-10c · Only leaf accounts move; a parent is the sum of its children
 

@@ -36,12 +36,13 @@ var DefaultScopes = []string{
 // AllowedScopes is the closed set an API key may be minted with. The wildcard
 // is deliberately excluded — it exists only for dev auth-disabled mode.
 var AllowedScopes = map[string]bool{
-	ident.ScopeLedgerRead:    true,
-	ident.ScopeLedgerWrite:   true,
-	ident.ScopeReconRead:     true,
-	ident.ScopeReconWrite:    true,
-	ident.ScopeWebhooksRead:  true,
-	ident.ScopeWebhooksWrite: true,
+	ident.ScopeLedgerRead:           true,
+	ident.ScopeLedgerWrite:          true,
+	ident.ScopeLedgerFrozenOverride: true,
+	ident.ScopeReconRead:            true,
+	ident.ScopeReconWrite:           true,
+	ident.ScopeWebhooksRead:         true,
+	ident.ScopeWebhooksWrite:        true,
 }
 
 // normalizeScopes validates a requested scope list against AllowedScopes and
@@ -57,7 +58,7 @@ func normalizeScopes(requested []string) ([]string, error) {
 	for _, s := range requested {
 		s = strings.TrimSpace(s)
 		if !AllowedScopes[s] {
-			return nil, ValidationError{Msg: fmt.Sprintf("unknown or forbidden scope %q; allowed: ledger:read, ledger:write, reconciliation:read, reconciliation:write, webhooks:read, webhooks:write", s)}
+			return nil, ValidationError{Msg: fmt.Sprintf("unknown or forbidden scope %q; allowed: ledger:read, ledger:write, ledger:frozen_override, reconciliation:read, reconciliation:write, webhooks:read, webhooks:write", s)}
 		}
 		if !seen[s] {
 			seen[s] = true

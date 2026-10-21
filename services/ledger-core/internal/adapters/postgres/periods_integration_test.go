@@ -218,7 +218,7 @@ func TestHardClosedPeriodRejectsEntries(t *testing.T) {
 	}
 
 	// The way forward: reverse it, or adjust it, from the open period.
-	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, posted.ID, "", "closed period", time.Now().UTC()); err != nil {
+	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, posted.ID, "", "closed period", "", time.Now().UTC()); err != nil {
 		t.Fatalf("reversal dated in the open period: %v", err)
 	}
 	adj := executeAdjustment(t, s, f, "hard-adjust", time.Now().UTC(), &last.ID)

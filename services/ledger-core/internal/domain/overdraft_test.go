@@ -35,6 +35,15 @@ func TestCheckActive(t *testing.T) {
 	}
 }
 
+func TestCheckMovableFrozenOverride(t *testing.T) {
+	for status, wantErr := range map[string]bool{AccountActive: false, AccountFrozen: false, AccountClosed: true} {
+		err := Account{ID: uuid.New(), Status: status}.CheckMovable(true)
+		if got := errors.Is(err, ErrAccountInactive); got != wantErr {
+			t.Errorf("status %s with override: CheckMovable() = %v, want inactive=%v", status, err, wantErr)
+		}
+	}
+}
+
 func TestBalanceDeltasAggregatesAndSorts(t *testing.T) {
 	a, b := uuid.MustParse("00000000-0000-0000-0000-00000000000a"), uuid.MustParse("00000000-0000-0000-0000-00000000000b")
 	usd := func(units int64) money.Amount { return money.Amount{Asset: "USD", Units: units} }
