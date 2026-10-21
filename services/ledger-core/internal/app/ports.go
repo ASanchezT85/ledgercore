@@ -121,7 +121,15 @@ type Store interface {
 	TransitionPeriod(ctx context.Context, tenantID, id uuid.UUID, to domain.PeriodStatus, now time.Time) (domain.AccountingPeriod, error)
 	// Coverage sums, per asset, the posted balances of the ledger's
 	// customer-class asset and liability accounts, read from account_balances.
-	Coverage(ctx context.Context, tenantID, ledgerID uuid.UUID) ([]domain.CoverageRow, error)
+	// With asOf it rebuilds the report at that instant from postings with
+	// effective_at <= asOf and the fund_class each account had then.
+	Coverage(ctx context.Context, tenantID, ledgerID uuid.UUID, asOf *time.Time) ([]domain.CoverageRow, error)
+	// CreateCoverageSnapshot stores the coverage at asOf as an immutable,
+	// hashed snapshot; Get and List read them back.
+	CreateCoverageSnapshot(ctx context.Context, tenantID, ledgerID uuid.UUID, asOf, now time.Time) (domain.CoverageSnapshot, error)
+	GetCoverageSnapshot(ctx context.Context, tenantID, id uuid.UUID) (domain.CoverageSnapshot, error)
+	// ListCoverageSnapshots pages through a ledger's snapshots, newest first.
+	ListCoverageSnapshots(ctx context.Context, tenantID, ledgerID uuid.UUID, page Page) ([]domain.CoverageSnapshot, error)
 
 	// CreateAdjustmentRequest validates the proposed transaction against the
 	// ledger (accounts, allowlist, periods) and stores the request, whose

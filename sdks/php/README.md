@@ -72,7 +72,7 @@ Toda respuesta no-2xx lanza `LedgerCore\Exception\LedgerCoreException` con `stat
 
 ### Superficie completa
 
-`ledgers` create/list/listAll/get/setMetadataPolicy/coverage · `accounts` create/list/listAll/get/update/balances/entries/entriesAll · `transactions` create/list/listAll/get/post/discard/reverse · `holds` create/get/capture/release · `periods` create/list/listAll/transition · `adjustmentRequests` create/list/listAll/get/approve/reject/cancel/execute · `fxQuotes` create/get · `postingGroups` create/get · `postingRules` create/list/get · `postingEvents` create/get · `ledgerTransfers` create/get · `statements->get` · `trialBalance->get($ledgerId, $asOf = null)` · `providerPositions->get` · `webhooks->*`
+`ledgers` create/list/listAll/get/setMetadataPolicy/coverage($id, $asOf = null)/createCoverageSnapshot/listCoverageSnapshots/getCoverageSnapshot · `accounts` create/list/listAll/get/update/balances/entries/entriesAll · `transactions` create/list/listAll/get/post/discard/reverse · `holds` create/get/capture/release · `periods` create/list/listAll/transition · `adjustmentRequests` create/list/listAll/get/approve/reject/cancel/execute · `fxQuotes` create/get · `postingGroups` create/get · `postingRules` create/list/get · `postingEvents` create/get · `ledgerTransfers` create/get · `statements->get` · `trialBalance->get($ledgerId, $asOf = null)` · `providerPositions->get` · `webhooks->*`
 
 ## Desarrollo
 

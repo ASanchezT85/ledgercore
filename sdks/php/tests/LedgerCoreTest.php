@@ -262,6 +262,32 @@ final class LedgerCoreTest extends TestCase
         self::assertSame(self::BASE . '/v1/ledgers/l1/coverage', $this->transport->calls[2]['url']);
     }
 
+    public function testLedgerCoverageAsOfAndSnapshots(): void
+    {
+        $snap = ['id' => 's1', 'ledger_id' => 'l1', 'as_of' => '2026-09-30T23:59:59Z', 'snapshot_hash' => 'ab', 'covered' => true, 'data' => []];
+        $this->transport->queueToken();
+        $this->transport->queue(200, ['ledger_id' => 'l1', 'as_of' => '2026-09-30T23:59:59Z', 'covered' => true, 'data' => []]);
+        $this->transport->queue(201, $snap);
+        $this->transport->queue(200, ['data' => [$snap], 'next_cursor' => null]);
+        $this->transport->queue(200, $snap);
+
+        $lc = $this->client();
+        $report = $lc->ledgers->coverage('l1', '2026-09-30T23:59:59Z');
+        $created = $lc->ledgers->createCoverageSnapshot('l1', '2026-09-30T23:59:59Z');
+        $page = $lc->ledgers->listCoverageSnapshots('l1');
+        $got = $lc->ledgers->getCoverageSnapshot('s1');
+
+        self::assertSame('2026-09-30T23:59:59Z', $report['as_of']);
+        self::assertSame(self::BASE . '/v1/ledgers/l1/coverage?as_of=2026-09-30T23%3A59%3A59Z', $this->transport->calls[1]['url']);
+        self::assertSame('POST', $this->transport->calls[2]['method']);
+        self::assertSame(self::BASE . '/v1/ledgers/l1/coverage-snapshots', $this->transport->calls[2]['url']);
+        self::assertSame(['as_of' => '2026-09-30T23:59:59Z'], $this->transport->calls[2]['body']);
+        self::assertSame('ab', $created['snapshot_hash']);
+        self::assertSame('s1', $page['data'][0]['id']);
+        self::assertSame(self::BASE . '/v1/coverage-snapshots/s1', $this->transport->calls[4]['url']);
+        self::assertSame('s1', $got['id']);
+    }
+
     public function testLedgerSetFxPolicy(): void
     {
         $this->transport->queueToken();

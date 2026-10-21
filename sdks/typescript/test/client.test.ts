@@ -289,6 +289,30 @@ describe("ledgers", () => {
     expect(calls[2]!.url).toBe("http://api.test/v1/ledgers/l1/coverage");
   });
 
+  it("coverage takes asOf and snapshots POST/GET the frozen report", async () => {
+    const snap = { id: "s1", ledger_id: "l1", as_of: "2026-09-30T23:59:59Z", snapshot_hash: "ab", covered: true, data: [] };
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(200, { ledger_id: "l1", as_of: "2026-09-30T23:59:59Z", covered: true, data: [] }),
+      () => json(201, snap),
+      () => json(200, { data: [snap], next_cursor: null }),
+      () => json(200, snap),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const report = await lc.ledgers.coverage("l1", { asOf: "2026-09-30T23:59:59Z" });
+    expect(report.as_of).toBe("2026-09-30T23:59:59Z");
+    expect(calls[1]!.url).toBe("http://api.test/v1/ledgers/l1/coverage?as_of=2026-09-30T23%3A59%3A59Z");
+    const created = await lc.ledgers.createCoverageSnapshot("l1", "2026-09-30T23:59:59Z");
+    expect(created.snapshot_hash).toBe("ab");
+    expect(calls[2]!.method).toBe("POST");
+    expect(calls[2]!.url).toBe("http://api.test/v1/ledgers/l1/coverage-snapshots");
+    expect(calls[2]!.body).toEqual({ as_of: "2026-09-30T23:59:59Z" });
+    expect((await lc.ledgers.listCoverageSnapshots("l1")).data[0]!.id).toBe("s1");
+    expect(calls[3]!.url).toBe("http://api.test/v1/ledgers/l1/coverage-snapshots");
+    expect((await lc.ledgers.getCoverageSnapshot("s1")).id).toBe("s1");
+    expect(calls[4]!.url).toBe("http://api.test/v1/coverage-snapshots/s1");
+  });
+
   it("setFxPolicy PUTs require_fx_quote", async () => {
     const { fetchMock, calls } = makeFetch([() => tokenResponse(), () => json(200, { id: "l1", require_fx_quote: true })]);
     const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });

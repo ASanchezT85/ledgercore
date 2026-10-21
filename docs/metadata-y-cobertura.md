@@ -159,3 +159,68 @@ firman: uno en rojo (un proveedor al que se le debe) resta respaldo.
 Recién desplegada la 0017, la demo muestra cada activo **descubierto** por el
 total de sus wallets: es lo correcto hasta marcar `customer` las cuentas de
 activo que respaldan esos fondos.
+
+### `GET /v1/ledgers/{id}/coverage?as_of=<RFC 3339>`
+
+Sin `as_of` el reporte sale de los saldos corrientes (`account_balances`) y del
+`fund_class` de hoy. Con `as_of` se reconstruye a esa fecha, igual que
+`trial-balance?as_of=`: suma los postings de transacciones `posted` o luego
+`reversed` con `effective_at <= as_of`, con la misma regla de arriba (solo los
+pasivos `customer` positivos suman; los negativos van aparte). La respuesta
+añade `as_of`. Cualquier otro parámetro es 400.
+
+**El `fund_class` es el vigente a `as_of`, no el de hoy.** Reclasificar una cuenta
+(`PATCH /v1/accounts/{id}`) no reescribe los reportes de fechas anteriores: en la
+simulación del regulador, el mismo reporte de fin de mes pasaba de faltante 0 a
+430 después de reclasificar a un proveedor.
+
+*De dónde sale la historia.* No hay tabla de vigencias: cada cambio de
+`fund_class` ya deja una fila `account.update` en `audit_log` con el valor
+anterior y el nuevo ([audit-log.md](audit-log.md)), en la misma transacción que
+el cambio. La clase de una cuenta en el instante T es el `before.fund_class` del
+**primer** cambio posterior a T, o la clase actual si no hubo ninguno (así
+tampoco hace falta registrar la clase inicial). Una fila de antes de la 0017, sin
+`fund_class`, se salta. Es la opción más simple que es correcta porque `audit_log`
+es de solo agregar y se escribe junto al cambio; la migración 0026 solo añade un
+índice `(tenant_id, resource_type, resource_id, occurred_at)` para la búsqueda.
+
+Límites a conocer:
+
+- Un cambio hecho directo en la base (sin pasar por la API) no deja fila y no se ve.
+- El instante de un cambio es el `occurred_at` de su fila (reloj de la base), no
+  un `effective_at` de negocio: un `as_of` anterior al cambio ve la clase vieja.
+- Un posting con `effective_at` retroactivo, entrado después de pedir el reporte,
+  sí lo cambia. Para fijar una fecha usa una foto.
+
+### Fotos de cobertura (`coverage-snapshots`)
+
+Un regulador pide el reporte de fin de mes y que ese reporte no cambie. Una foto
+lo guarda:
+
+- `POST /v1/ledgers/{id}/coverage-snapshots` (scope `ledger:write`), cuerpo
+  `{ "as_of": "2026-09-30T23:59:59Z" }`. `as_of` es obligatorio y no puede estar
+  en el futuro (400). Calcula el reporte como arriba y lo guarda.
+- `GET /v1/ledgers/{id}/coverage-snapshots` (paginado, la más reciente primero) y
+  `GET /v1/coverage-snapshots/{id}` (scope `ledger:read`).
+
+Respuesta: `id`, `ledger_id`, `as_of`, `taken_at`, `taken_by`, `snapshot_hash`,
+`covered` y `data` (las mismas filas que `/coverage`).
+
+**Inmutable.** La tabla `coverage_snapshots` rechaza `UPDATE` y `DELETE` con un
+trigger (`immutable_row_guard()`, el de `fx_quotes`; solo la purga de un tenant
+sandbox borra filas). Tomar la misma fecha otra vez agrega otra foto, con el
+mismo hash si la historia no cambió.
+
+**Hash.** `snapshot_hash` es el SHA-256 (hex) del reporte canónico, que se guarda
+tal cual en `report`: JSON `ledgercore.coverage.v1` con
+`{format, ledger_id, as_of (UTC, RFC 3339 con nanosegundos), data}`; `data` va
+ordenado por activo y cada fila trae `asset`, `customer_assets`,
+`customer_liabilities`, `customer_receivables` (strings) y `negative_accounts`.
+No entran el `exponent` ni `covered`/`shortfall` (se derivan), ni quién ni cuándo
+se tomó. Para verificarlo: `sha256(report)` debe dar `snapshot_hash`.
+
+**Ancla diaria.** `anchor-heads` también publica, por cada libro con fotos, una
+línea `ledgercore.anchor.coverage.v1` con el `snapshot_id` y el `snapshot_hash`
+de la última foto tomada, y `verify-chain -anchor` comprueba que la foto siga
+existiendo con ese hash ([ledger-hash-chain.md](ledger-hash-chain.md)). Así una
+foto reescrita (o borrada) se detecta contra un ancla publicada fuera de la base.

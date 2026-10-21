@@ -466,7 +466,7 @@ func countTenantRows(t *testing.T, pool *pgxpool.Pool, tenantID uuid.UUID) int64
 		for _, table := range []string{
 			"ledgers", "accounts", "transactions", "postings",
 			"account_balances", "holds", "idempotency_keys", "outbox", "accounting_periods",
-			"adjustment_requests", "adjustment_approvals", "posting_groups", "fx_quotes", "posting_rules", "posting_events", "ledger_transfers",
+			"adjustment_requests", "adjustment_approvals", "posting_groups", "fx_quotes", "posting_rules", "posting_events", "ledger_transfers", "coverage_snapshots",
 		} {
 			var n int64
 			if err := tx.QueryRow(context.Background(),

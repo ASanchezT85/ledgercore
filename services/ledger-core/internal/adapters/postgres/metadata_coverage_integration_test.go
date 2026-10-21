@@ -132,7 +132,7 @@ func TestCoverageDoesNotNetNegativeWallets(t *testing.T) {
 	world := coverageSetup(t, s, f)
 
 	// No negative wallet yet: 100 owed, 60 backing.
-	rows, err := s.Coverage(context.Background(), f.tenantID, f.ledger.ID)
+	rows, err := s.Coverage(context.Background(), f.tenantID, f.ledger.ID, nil)
 	want := domain.CoverageRow{Asset: "USD", Assets: 60, Liabilities: 100}
 	if err != nil || len(rows) != 1 || rows[0] != want || rows[0].Shortfall() != 40 {
 		t.Fatalf("without negatives = %+v (%v), want %+v", rows, err, want)
@@ -143,7 +143,7 @@ func TestCoverageDoesNotNetNegativeWallets(t *testing.T) {
 	if _, _, err := s.CreateTransaction(context.Background(), move(f, domain.TransactionPosted, world, f.fees, 40)); err != nil {
 		t.Fatalf("overdraw: %v", err)
 	}
-	rows, err = s.Coverage(context.Background(), f.tenantID, f.ledger.ID)
+	rows, err = s.Coverage(context.Background(), f.tenantID, f.ledger.ID, nil)
 	want = domain.CoverageRow{Asset: "USD", Assets: 60, Liabilities: 100, Receivables: 40, NegativeAccounts: 1}
 	if err != nil || len(rows) != 1 || rows[0] != want || rows[0].Covered() || rows[0].Shortfall() != 40 {
 		t.Fatalf("with a negative wallet = %+v (%v), want %+v", rows, err, want)
@@ -170,7 +170,7 @@ func TestFundClassAndCoverage(t *testing.T) {
 	if _, _, err := s.CreateTransaction(ctx, postedTx(f, "cov-fund", 10_000)); err != nil {
 		t.Fatalf("fund: %v", err)
 	}
-	rows, err := s.Coverage(ctx, f.tenantID, f.ledger.ID)
+	rows, err := s.Coverage(ctx, f.tenantID, f.ledger.ID, nil)
 	if err != nil {
 		t.Fatalf("coverage: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestFundClassAndCoverage(t *testing.T) {
 		domain.AccountUpdate{FundClass: &customer}, time.Now().UTC()); err != nil {
 		t.Fatalf("set fund class: %v", err)
 	}
-	rows, err = s.Coverage(ctx, f.tenantID, f.ledger.ID)
+	rows, err = s.Coverage(ctx, f.tenantID, f.ledger.ID, nil)
 	if err != nil {
 		t.Fatalf("coverage: %v", err)
 	}
@@ -202,7 +202,7 @@ func TestFundClassAndCoverage(t *testing.T) {
 	if _, _, err := s.CreateTransaction(ctx, eur); err != nil {
 		t.Fatalf("eur: %v", err)
 	}
-	if rows, err = s.Coverage(ctx, f.tenantID, f.ledger.ID); err != nil || len(rows) != 2 || rows[0].Asset != "EUR" || !rows[0].Covered() {
+	if rows, err = s.Coverage(ctx, f.tenantID, f.ledger.ID, nil); err != nil || len(rows) != 2 || rows[0].Asset != "EUR" || !rows[0].Covered() {
 		t.Fatalf("coverage with EUR = %+v (%v)", rows, err)
 	}
 
@@ -215,7 +215,7 @@ func TestFundClassAndCoverage(t *testing.T) {
 		t.Fatalf("event = %+v", ev)
 	}
 
-	if _, err := s.Coverage(ctx, f.tenantID, uuid.New()); err == nil {
+	if _, err := s.Coverage(ctx, f.tenantID, uuid.New(), nil); err == nil {
 		t.Fatal("coverage of an unknown ledger must fail")
 	}
 }
