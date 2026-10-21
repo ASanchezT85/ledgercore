@@ -7,6 +7,14 @@ breaking change; each one is listed here explicitly.
 
 ## [Unreleased]
 
+### Security
+
+- **Go toolchain 1.27.3** in `go.work` and every module (`toolchain go1.27.3`),
+  for GO-2026-6809 (crypto/x509 now distrusts compromised intermediate
+  certificates). `govulncheck` reached it through `uuid.NewV7`, so `make verify`
+  was red on `main`. Rebuild the images so they pick up the patched
+  `golang:1.27-alpine`.
+
 ### Operations
 
 - **Daily journal anchor on the hosted demo**: `infra/host/ledgercore-anchor`

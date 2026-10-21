@@ -2,7 +2,7 @@ module github.com/ASanchezT85/ledgercore/services/ledger-core
 
 go 1.26.0
 
-toolchain go1.27.2
+toolchain go1.27.3
 
 require (
 	github.com/ASanchezT85/ledgercore/libs/go v0.0.0
