@@ -113,7 +113,7 @@ func (s *Service) SetFXPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID,
 // then, so reclassifying an account later never rewrites a past report.
 func (s *Service) Coverage(ctx context.Context, tenantID, ledgerID uuid.UUID, asOf *time.Time) ([]domain.CoverageRow, error) {
 	if asOf != nil {
-		t := asOf.UTC()
+		t := asOf.UTC().Truncate(time.Microsecond)
 		asOf = &t
 	}
 	return s.store.Coverage(ctx, tenantID, ledgerID, asOf)

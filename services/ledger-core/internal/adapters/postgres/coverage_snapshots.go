@@ -33,6 +33,8 @@ func scanCoverageSnapshot(row pgx.Row) (domain.CoverageSnapshot, error) {
 // edited afterwards (trigger coverage_snapshots_immutable).
 func (s *Store) CreateCoverageSnapshot(ctx context.Context, tenantID, ledgerID uuid.UUID, asOf, now time.Time) (domain.CoverageSnapshot, error) {
 	var out domain.CoverageSnapshot
+	// timestamptz keeps microseconds: hash the instant the database will store.
+	asOf, now = asOf.Truncate(time.Microsecond), now.Truncate(time.Microsecond)
 	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
 		rows, err := coverageTx(ctx, tx, ledgerID, &asOf)
 		if err != nil {
