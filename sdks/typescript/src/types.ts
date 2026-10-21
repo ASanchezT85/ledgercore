@@ -71,6 +71,9 @@ export interface CoverageRow {
   exponent: number;
   customer_assets: string;
   customer_liabilities: string;
+  /** Negative balances of customer liability accounts, as a positive number; never netted into liabilities. */
+  customer_receivables: string;
+  negative_accounts: number;
   covered: boolean;
   shortfall: string;
 }

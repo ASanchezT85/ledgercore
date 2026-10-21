@@ -2314,7 +2314,9 @@ func (s *Store) ProviderAccountBalances(ctx context.Context, tenantID uuid.UUID)
 
 // Coverage sums the posted balances of the ledger's customer-class asset and
 // liability accounts per asset, from account_balances. Each account counts
-// with its own rows, so a parent never adds its children twice. The ::bigint
+// with its own rows, so a parent never adds its children twice. A liability
+// account in the red (allow_negative) never lowers what is owed to the other
+// customers: it counts as a receivable instead. The ::bigint
 // casts make an int64 overflow of a sum an error instead of a wrong number.
 func (s *Store) Coverage(ctx context.Context, tenantID, ledgerID uuid.UUID) ([]domain.CoverageRow, error) {
 	var out []domain.CoverageRow
@@ -2329,7 +2331,11 @@ func (s *Store) Coverage(ctx context.Context, tenantID, ledgerID uuid.UUID) ([]d
 		rows, err := tx.Query(ctx, `
 			SELECT b.asset,
 			       COALESCE(SUM(b.posted_debits - b.posted_credits) FILTER (WHERE a.type = 'asset'), 0)::bigint,
-			       COALESCE(SUM(b.posted_credits - b.posted_debits) FILTER (WHERE a.type = 'liability'), 0)::bigint
+			       COALESCE(SUM(b.posted_credits - b.posted_debits) FILTER (WHERE a.type = 'liability'
+			                AND b.posted_credits > b.posted_debits), 0)::bigint,
+			       COALESCE(SUM(b.posted_debits - b.posted_credits) FILTER (WHERE a.type = 'liability'
+			                AND b.posted_debits > b.posted_credits), 0)::bigint,
+			       COUNT(*) FILTER (WHERE a.type = 'liability' AND b.posted_debits > b.posted_credits)
 			FROM account_balances b
 			JOIN accounts a ON a.id = b.account_id
 			WHERE a.ledger_id = $1 AND a.fund_class = 'customer' AND a.type IN ('asset', 'liability')
@@ -2341,7 +2347,7 @@ func (s *Store) Coverage(ctx context.Context, tenantID, ledgerID uuid.UUID) ([]d
 		defer rows.Close()
 		for rows.Next() {
 			var r domain.CoverageRow
-			if err := rows.Scan(&r.Asset, &r.Assets, &r.Liabilities); err != nil {
+			if err := rows.Scan(&r.Asset, &r.Assets, &r.Liabilities, &r.Receivables, &r.NegativeAccounts); err != nil {
 				return err
 			}
 			out = append(out, r)
