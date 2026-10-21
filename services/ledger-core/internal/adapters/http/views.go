@@ -122,6 +122,8 @@ type coverageRowView struct {
 	Exponent    int    `json:"exponent"`
 	Assets      string `json:"customer_assets"`
 	Liabilities string `json:"customer_liabilities"`
+	Receivables string `json:"customer_receivables"`
+	Negative    int64  `json:"negative_accounts"`
 	Covered     bool   `json:"covered"`
 	Shortfall   string `json:"shortfall"`
 }
@@ -140,6 +142,8 @@ func newCoverageView(ledgerID uuid.UUID, rows []domain.CoverageRow) coverageView
 			Exponent:    domain.AssetExponent(r.Asset),
 			Assets:      strconv.FormatInt(r.Assets, 10),
 			Liabilities: strconv.FormatInt(r.Liabilities, 10),
+			Receivables: strconv.FormatInt(r.Receivables, 10),
+			Negative:    r.NegativeAccounts,
 			Covered:     r.Covered(),
 			Shortfall:   strconv.FormatInt(r.Shortfall(), 10),
 		}
