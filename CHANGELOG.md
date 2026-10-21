@@ -9,6 +9,26 @@ breaking change; each one is listed here explicitly.
 
 ### Changed — BREAKING
 
+- **The console signs in with email + password, not with an API key** (7.2).
+  The login page used to take an API key and keep it in `sessionStorage` /
+  `localStorage` ("remember on this device"); that is gone. People now sign in
+  with an email and password and get a server-side session (`HttpOnly; Secure;
+  SameSite=Lax` cookie, CSRF header on writes, 30-minute idle timeout, 12-hour
+  cap) that mints the same 15-minute JWT the services already validate. API keys
+  remain the credential for integrations (`POST /v1/auth/token` is unchanged)
+  and the console never stores one. The browser talks to identity only through
+  the console's same-origin proxy (`/api/identity/*`, which needs
+  `LEDGERCORE_IDENTITY_URL` on the console server). New screens: accept an
+  invitation (`/invite`), forgot / reset password, and a Users page (invite,
+  change role, disable) for owners and admins. The public sandbox signup now
+  shows "check your email" (the first `owner` sets their password from the
+  invitation) plus the API key for integrations, instead of presenting the key
+  as the way in. **Breaking** for anyone who entered the console with a key: an
+  owner has to invite them (`POST /v1/tenants/{id}/owner-invitations` with the
+  admin token for the first owner of a tenant created through the admin API).
+  Demo mode is unchanged. There is no SMTP transport yet (roadmap 7.9): the
+  invitation and reset links are written to identity's log. See
+  [ADR-021](docs/adr/ADR-021-console-users-and-sessions.md).
 - **Unknown query parameters are rejected** (all four services). Request bodies
   were already strict, query strings were not: a parameter the endpoint does
   not declare was ignored and the response looked valid. A simulation asked
