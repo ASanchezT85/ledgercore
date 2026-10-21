@@ -82,7 +82,24 @@ export interface CoverageRow {
 
 export interface Coverage {
   ledger_id: string;
+  /** Present when the report was asked with `asOf`. */
+  as_of?: string;
   /** True when every asset is covered. */
+  covered: boolean;
+  data: CoverageRow[];
+}
+
+/**
+ * A coverage report frozen at `as_of`: immutable, with the SHA-256 (hex) of its
+ * canonical form in `snapshot_hash`, which the daily anchor publishes.
+ */
+export interface CoverageSnapshot {
+  id: string;
+  ledger_id: string;
+  as_of: string;
+  taken_at: string;
+  taken_by: string;
+  snapshot_hash: string;
   covered: boolean;
   data: CoverageRow[];
 }

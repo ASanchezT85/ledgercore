@@ -109,8 +109,34 @@ func (s *Service) SetFXPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID,
 
 // Coverage reports, per asset of a ledger, whether the customer-class asset
 // accounts cover the customer-class liabilities (see domain.CoverageRow).
-func (s *Service) Coverage(ctx context.Context, tenantID, ledgerID uuid.UUID) ([]domain.CoverageRow, error) {
-	return s.store.Coverage(ctx, tenantID, ledgerID)
+// With asOf it is the report as it stood then, with the fund_class in force
+// then, so reclassifying an account later never rewrites a past report.
+func (s *Service) Coverage(ctx context.Context, tenantID, ledgerID uuid.UUID, asOf *time.Time) ([]domain.CoverageRow, error) {
+	if asOf != nil {
+		t := asOf.UTC()
+		asOf = &t
+	}
+	return s.store.Coverage(ctx, tenantID, ledgerID, asOf)
+}
+
+// CreateCoverageSnapshot freezes the coverage report at asOf (not in the
+// future: later postings could still land before it).
+func (s *Service) CreateCoverageSnapshot(ctx context.Context, tenantID, ledgerID uuid.UUID, asOf time.Time) (domain.CoverageSnapshot, error) {
+	now := s.now()
+	if asOf.IsZero() || asOf.After(now) {
+		return domain.CoverageSnapshot{}, fmt.Errorf("%w: as_of is required and must not be in the future", ErrValidation)
+	}
+	return s.store.CreateCoverageSnapshot(ctx, tenantID, ledgerID, asOf.UTC(), now.UTC())
+}
+
+// GetCoverageSnapshot reads one coverage snapshot.
+func (s *Service) GetCoverageSnapshot(ctx context.Context, tenantID, id uuid.UUID) (domain.CoverageSnapshot, error) {
+	return s.store.GetCoverageSnapshot(ctx, tenantID, id)
+}
+
+// ListCoverageSnapshots pages through a ledger's coverage snapshots, newest first.
+func (s *Service) ListCoverageSnapshots(ctx context.Context, tenantID, ledgerID uuid.UUID, page Page) ([]domain.CoverageSnapshot, error) {
+	return s.store.ListCoverageSnapshots(ctx, tenantID, ledgerID, page)
 }
 
 // ListLedgers pages through the tenant's ledgers, newest first.

@@ -14,6 +14,7 @@ import type {
   AdjustmentStatus,
   Balance,
   Coverage,
+  CoverageSnapshot,
   FXQuote,
   FXQuoteCreateParams,
   Hold,
@@ -245,9 +246,23 @@ export class LedgerCore {
      */
     setFxPolicy: (id: string, requireFxQuote: boolean): Promise<Ledger> =>
       this.request(`/v1/ledgers/${encodeURIComponent(id)}/fx-policy`, { method: "PUT", body: { require_fx_quote: requireFxQuote } }),
-    /** Customer-class assets vs. customer-class liabilities, per asset. */
-    coverage: (id: string): Promise<Coverage> =>
-      this.request(`/v1/ledgers/${encodeURIComponent(id)}/coverage`),
+    /**
+     * Customer-class assets vs. customer-class liabilities, per asset. With
+     * `asOf` (RFC 3339) the report is rebuilt as of that instant, with the
+     * fund_class each account had then.
+     */
+    coverage: (id: string, params: { asOf?: string } = {}): Promise<Coverage> =>
+      this.request(`/v1/ledgers/${encodeURIComponent(id)}/coverage`, { query: { as_of: params.asOf } }),
+    /** Freezes the coverage report at `asOf` (not in the future) as an immutable, hashed snapshot. */
+    createCoverageSnapshot: (id: string, asOf: string): Promise<CoverageSnapshot> =>
+      this.request(`/v1/ledgers/${encodeURIComponent(id)}/coverage-snapshots`, { method: "POST", body: { as_of: asOf } }),
+    /** A ledger's coverage snapshots, newest first. */
+    listCoverageSnapshots: (id: string, params: { limit?: number; cursor?: string } = {}): Promise<Page<CoverageSnapshot>> =>
+      this.request(`/v1/ledgers/${encodeURIComponent(id)}/coverage-snapshots`, {
+        query: { limit: params.limit, cursor: params.cursor },
+      }),
+    getCoverageSnapshot: (snapshotId: string): Promise<CoverageSnapshot> =>
+      this.request(`/v1/coverage-snapshots/${encodeURIComponent(snapshotId)}`),
     /** Iterates every ledger, following next_cursor automatically. */
     listAll: (params: { limit?: number } = {}): AsyncGenerator<Ledger, void, undefined> =>
       this.paginate((cursor) => this.ledgers.list({ limit: params.limit, cursor })),
