@@ -17,7 +17,7 @@ of the account — so it is a plain partial update.
 
 | Service | Base | Operations |
 |---|---|---|
-| ledger-core | `/v1/ledgers`, `/v1/accounts`, `/v1/transactions`, `/v1/holds`, `/v1/fx-quotes`, `/v1/posting-groups`, `/v1/posting-rules`, `/v1/posting-events`, `/v1/ledger-transfers`, `/v1/trial-balance`, `/v1/statements`, `/v1/provider-positions` | 45 |
+| ledger-core | `/v1/ledgers`, `/v1/accounts`, `/v1/transactions`, `/v1/holds`, `/v1/fx-quotes`, `/v1/posting-groups`, `/v1/posting-rules`, `/v1/posting-events`, `/v1/ledger-transfers`, `/v1/trial-balance`, `/v1/statements`, `/v1/provider-positions` | 46 |
 | reconciliation | `/v1/reconciliation/...` | 8 |
 | identity | `/v1/auth`, `/v1/tenants`, `/v1/api-keys`, `/.well-known/jwks.json` | 7 |
 | webhooks | `/v1/webhook-subscriptions`, `/v1/webhook-deliveries` | 7 |
@@ -87,6 +87,7 @@ the verification transcript:
 | `period_closed` | 422 | Transaction dated in a closed accounting period (`hard_closed`, or `soft_closed` without `adjusts_period_id` naming it) |
 | `fx_quote_expired` | 422 | Posting group cites an FX quote past its `expires_at` |
 | `fx_rate_mismatch` | 422 | Posting group's conversion legs do not match the FX quote's rate (more than one minor unit apart) |
+| `fx_quote_required` | 422 | The ledger has `require_fx_quote` on and the transaction (or ledger transfer) moves more than one asset without a quote (ADR-018) |
 | `transfer_unbalanced` | 422 | Ledger transfer's due accounts do not eliminate (per asset, source plus target net on the due accounts must be 0) |
 | `approval_required` | 422 | Adjustment (`adjusts_period_id`) sent to `POST /v1/transactions` instead of an approved adjustment request |
 | `self_approval` | 403 | The maker of an adjustment request tried to approve it |

@@ -383,11 +383,27 @@ construct. Balancing is per asset, so a transaction mixing currencies without a
 matching pair on each side is rejected as unbalanced. There is no implicit FX
 anywhere: a conversion is explicit, a posting group priced by a quote (I-1b).
 
-**Enforced by:** DB + App.
+A plain transaction in several assets, and a transfer between ledgers that
+converts, are still allowed by default and carry no price check. A ledger can
+close that door with `require_fx_quote`
+([ADR-018](adr/ADR-018-fx-quote-required.md)): while it is on, a plain
+transaction in more than one asset is `422 fx_quote_required`, and so is a
+transfer in more than one asset whose ledgers include it unless it cites
+`fx: {quote_id, account_id}`, in which case its conversion account is judged by
+the same rule as a posting group (`fx_rate_mismatch`, `fx_quote_expired`).
+Reversals and replays of what was accepted earlier are never refused by it.
+
+**Enforced by:** DB + App. The policy and the transfer's rate check are App
+only (`domain.MovesSeveralAssets`, `domain.CheckConversion`, inside the
+movement's database transaction, under the ledger lock). Migration `0025`
+stores the flag on `ledgers` and the cited quote on `ledger_transfers`.
 
 **Tests:** `TestValidateBalanced` (mixed-asset cases),
 `FuzzValidateBalancedIsOrderIndependent` (its seeds mix assets),
-`TestAssetExponent`.
+`TestAssetExponent`, `TestRequireFXQuoteOffKeepsAcceptingAnyRate`,
+`TestRequireFXQuoteRefusesRawConversions`,
+`TestLedgerTransferJudgesItsConversionAgainstTheQuote`,
+`TestRequireFXQuoteOnATransferBetweenLedgers`.
 
 ## I-10 · A hold reduces availability without touching posted balance
 

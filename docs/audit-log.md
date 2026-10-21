@@ -29,6 +29,7 @@ siguen sin auditarse.
 | ledger-core | `period.transition` | `PATCH /v1/periods/{id}` | `api_key:<id>` | status (`open` → `soft_closed` → `hard_closed`); repetir el estado actual no deja fila |
 | ledger-core | `account.update` | `PATCH /v1/accounts/{id}` (freeze, close, sobregiro, clase de fondos) | `api_key:<id>` | status, allow_negative, fund_class; un PATCH que no cambia nada no deja fila |
 | ledger-core | `ledger.metadata_policy.update` | `PUT /v1/ledgers/{id}/metadata-policy` | `api_key:<id>` | transaction_keys, account_keys; repetir la política vigente no deja fila |
+| ledger-core | `ledger.fx_policy.update` | `PUT /v1/ledgers/{id}/fx-policy` | `api_key:<id>` | require_fx_quote ([ADR-018](adr/ADR-018-fx-quote-required.md)); repetir el valor vigente no deja fila |
 | ledger-core | `transaction.discard` | `POST /v1/transactions/{id}/discard` | `api_key:<id>` | `draft` → `discarded`; descartar una ya descartada no deja fila |
 | ledger-core | `transaction.frozen_override` | `POST /v1/transactions` o `POST …/{id}/reverse` con `frozen_override` (scope `ledger:frozen_override`, motivo obligatorio) | `api_key:<id>` | — → `frozen_accounts` (las congeladas que tocó), `reason`, y `reverses` si fue una reversa; el recurso es la transacción registrada. Solo deja fila si relajó al menos una cuenta congelada; un replay idempotente no deja fila |
 | ledger-core | `hold.create` | `POST /v1/holds` | `api_key:<id>` | — → status, cuenta, monto, vencimiento; un replay idempotente no deja fila |

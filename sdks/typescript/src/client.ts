@@ -238,6 +238,13 @@ export class LedgerCore {
      */
     setMetadataPolicy: (id: string, policy: MetadataPolicy): Promise<Ledger> =>
       this.request(`/v1/ledgers/${encodeURIComponent(id)}/metadata-policy`, { method: "PUT", body: policy }),
+    /**
+     * Turns require_fx_quote on or off: while on, a transaction in more than
+     * one asset is refused (fx_quote_required) — convert with a posting group,
+     * or a ledger transfer with `fx`. Audited; repeating the value is a no-op.
+     */
+    setFxPolicy: (id: string, requireFxQuote: boolean): Promise<Ledger> =>
+      this.request(`/v1/ledgers/${encodeURIComponent(id)}/fx-policy`, { method: "PUT", body: { require_fx_quote: requireFxQuote } }),
     /** Customer-class assets vs. customer-class liabilities, per asset. */
     coverage: (id: string): Promise<Coverage> =>
       this.request(`/v1/ledgers/${encodeURIComponent(id)}/coverage`),

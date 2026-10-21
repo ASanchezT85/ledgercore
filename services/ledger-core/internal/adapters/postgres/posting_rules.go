@@ -217,7 +217,7 @@ func (s *Store) BookPostingEvent(ctx context.Context, ev domain.PostingEvent, re
 		}
 		t := tmpl
 		t.Postings, t.PostingRuleID = postings, &rule.ID
-		_, dup, err := createTransactionTx(ctx, tx, t, transactionFingerprint(t))
+		_, dup, err := createTransactionTx(ctx, tx, t, transactionFingerprint(t), false)
 		if err != nil {
 			return err
 		}

@@ -154,7 +154,11 @@ type Ledger struct {
 	// MetadataPolicy is the allowlist of metadata keys its transactions,
 	// holds and accounts may carry (see metadata.go).
 	MetadataPolicy MetadataPolicy `json:"metadata_policy"`
-	CreatedAt      time.Time      `json:"created_at"`
+	// RequireFXQuote refuses a transaction in more than one asset, and a
+	// transfer between ledgers that moves more than one, unless an FX quote
+	// prices it (ADR-018).
+	RequireFXQuote bool      `json:"require_fx_quote"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 // Account holds balances per asset and receives postings.

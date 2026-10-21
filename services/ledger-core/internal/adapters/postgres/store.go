@@ -155,13 +155,54 @@ func (s *Store) CreateLedger(ctx context.Context, l domain.Ledger) error {
 }
 
 const ledgerColumns = `id, tenant_id, name, description, environment, metadata, created_at,
-	metadata_transaction_keys, metadata_account_keys`
+	metadata_transaction_keys, metadata_account_keys, require_fx_quote`
 
 func scanLedger(row pgx.Row) (domain.Ledger, error) {
 	var l domain.Ledger
 	err := row.Scan(&l.ID, &l.TenantID, &l.Name, &l.Description, &l.Environment, &l.Metadata, &l.CreatedAt,
-		&l.MetadataPolicy.TransactionKeys, &l.MetadataPolicy.AccountKeys)
+		&l.MetadataPolicy.TransactionKeys, &l.MetadataPolicy.AccountKeys, &l.RequireFXQuote)
 	return l, err
+}
+
+// SetFXPolicy turns the ledger's require_fx_quote on or off (ADR-018). Like
+// SetMetadataPolicy it locks the ledger FOR UPDATE, so it waits for the
+// movements in flight and every movement that commits after it was judged by
+// it. Setting the value the ledger already has is a no-op.
+func (s *Store) SetFXPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, require bool) (domain.Ledger, error) {
+	var out domain.Ledger
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		before, err := scanLedger(tx.QueryRow(ctx,
+			`SELECT `+ledgerColumns+` FROM ledgers WHERE id = $1 FOR UPDATE`, ledgerID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("ledger %s: %w", ledgerID, app.ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		out = before
+		if before.RequireFXQuote == require {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE ledgers SET require_fx_quote = $2 WHERE id = $1`, ledgerID, require); err != nil {
+			return err
+		}
+		out.RequireFXQuote = require
+		return audit.Record(ctx, tx, audit.Event{
+			TenantID: tenantID, Action: "ledger.fx_policy.update", ResourceType: "ledger", ResourceID: ledgerID.String(),
+			Before: map[string]bool{"require_fx_quote": before.RequireFXQuote},
+			After:  map[string]bool{"require_fx_quote": require},
+		})
+	})
+	return out, mapErr(err)
+}
+
+// requiresFXQuote reads the ledger's require_fx_quote. The caller already
+// holds the ledger lock (lockLedger), so the value read is the one every
+// concurrent SetFXPolicy has to wait behind.
+func requiresFXQuote(ctx context.Context, tx pgx.Tx, ledgerID uuid.UUID) (bool, error) {
+	var require bool
+	err := tx.QueryRow(ctx, `SELECT require_fx_quote FROM ledgers WHERE id = $1`, ledgerID).Scan(&require)
+	return require, err
 }
 
 // SetMetadataPolicy replaces the ledger's metadata allowlists. FOR UPDATE
@@ -1073,7 +1114,11 @@ func lookupIdempotentTx(ctx context.Context, tx pgx.Tx, key string) (domain.Tran
 // createTransactionTx is CreateTransaction inside the caller's database
 // transaction; adjustment execution shares it, so an adjustment is written
 // exactly like any other entry. The bool result reports an idempotent replay.
-func createTransactionTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, fingerprint []byte) (domain.Transaction, bool, error) {
+//
+// enforceFX applies the ledger's require_fx_quote to the transaction. Only the
+// raw API path sets it: posting groups, transfers, rules and adjustments judge
+// (or are exempt from) conversions in their own way (ADR-018).
+func createTransactionTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, fingerprint []byte, enforceFX bool) (domain.Transaction, bool, error) {
 	// 1. Idempotency first: an existing key returns the stored response,
 	// but only when the request payload matches its fingerprint; a reused
 	// key with a different payload is a conflict (LC-006).
@@ -1097,6 +1142,15 @@ func createTransactionTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, f
 	}
 	if err := domain.CheckAllowedKeys(t.Metadata, policy.TransactionKeys); err != nil {
 		return domain.Transaction{}, false, err
+	}
+	if enforceFX && domain.MovesSeveralAssets(t) {
+		require, err := requiresFXQuote(ctx, tx, t.LedgerID)
+		if err != nil {
+			return domain.Transaction{}, false, err
+		}
+		if require {
+			return domain.Transaction{}, false, fmt.Errorf("%w: use a posting group or a ledger transfer with fx", domain.ErrFXQuoteRequired)
+		}
 	}
 	accounts, err := lockPostingAccountsOverride(ctx, tx, t.LedgerID, t.Postings, t.FrozenOverrideReason != "")
 	if err != nil {
@@ -1160,7 +1214,7 @@ func (s *Store) CreateTransaction(ctx context.Context, t domain.Transaction) (do
 	replayed := false
 	err := pgxutil.WithTenantTx(ctx, s.pool, t.TenantID, func(tx pgx.Tx) error {
 		var err error
-		out, replayed, err = createTransactionTx(ctx, tx, t, fingerprint)
+		out, replayed, err = createTransactionTx(ctx, tx, t, fingerprint, true)
 		return err
 	})
 	if err != nil {

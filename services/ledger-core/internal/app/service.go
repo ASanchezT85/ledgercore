@@ -100,6 +100,13 @@ func (s *Service) SetMetadataPolicy(ctx context.Context, tenantID, ledgerID uuid
 	return s.store.SetMetadataPolicy(ctx, tenantID, ledgerID, p)
 }
 
+// SetFXPolicy turns a ledger's require_fx_quote on or off (ADR-018). It only
+// governs movements written from then on. Audited; setting the value the
+// ledger already has is a no-op.
+func (s *Service) SetFXPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, require bool) (domain.Ledger, error) {
+	return s.store.SetFXPolicy(ctx, tenantID, ledgerID, require)
+}
+
 // Coverage reports, per asset of a ledger, whether the customer-class asset
 // accounts cover the customer-class liabilities (see domain.CoverageRow).
 func (s *Service) Coverage(ctx context.Context, tenantID, ledgerID uuid.UUID) ([]domain.CoverageRow, error) {
