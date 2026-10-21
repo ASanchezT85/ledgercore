@@ -1875,9 +1875,10 @@ func (s *Store) GetHold(ctx context.Context, tenantID, id uuid.UUID) (domain.Hol
 // computes per-asset totals with the debits == credits sanity check. When asOf
 // is set, the state is reconstructed by aggregating postings of transactions
 // with effective_at <= asOf (posted or later reversed) instead of reading the
-// running account_balances.
-func (s *Store) TrialBalance(ctx context.Context, tenantID, ledgerID uuid.UUID, asOf *time.Time) (domain.TrialBalance, error) {
-	out := domain.TrialBalance{LedgerID: ledgerID, AsOf: time.Now().UTC()}
+// running account_balances. A non-nil from (always with asOf) narrows that
+// reconstruction to effective_at in [from, asOf]: a period result.
+func (s *Store) TrialBalance(ctx context.Context, tenantID, ledgerID uuid.UUID, from, asOf *time.Time) (domain.TrialBalance, error) {
+	out := domain.TrialBalance{LedgerID: ledgerID, From: from, AsOf: time.Now().UTC()}
 	if asOf != nil {
 		out.AsOf = *asOf
 	}
@@ -1913,8 +1914,9 @@ func (s *Store) TrialBalance(ctx context.Context, tenantID, ledgerID uuid.UUID, 
 				WHERE a.ledger_id = $1
 				  AND t.status IN ('posted', 'reversed')
 				  AND t.effective_at <= $2
+				  AND ($3::timestamptz IS NULL OR t.effective_at >= $3)
 				GROUP BY p.account_id, a.name, a.path, a.type, p.asset
-				ORDER BY a.path, p.asset`, ledgerID, *asOf)
+				ORDER BY a.path, p.asset`, ledgerID, *asOf, from)
 		}
 		defer rows.Close()
 		totals := make(map[string]*domain.TrialBalanceTotal)

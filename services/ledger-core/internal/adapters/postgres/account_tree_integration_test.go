@@ -111,7 +111,7 @@ func TestParentAccountIsAnAggregate(t *testing.T) {
 	}
 
 	// The trial balance stays leaf-only: aggregates would count twice.
-	tb, err := s.TrialBalance(ctx, f.tenantID, f.ledger.ID, nil)
+	tb, err := s.TrialBalance(ctx, f.tenantID, f.ledger.ID, nil, nil)
 	if err != nil {
 		t.Fatalf("trial balance: %v", err)
 	}

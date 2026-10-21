@@ -427,6 +427,7 @@ type TrialBalanceTotal struct {
 // TrialBalance is the ledger-wide accounting sanity report.
 type TrialBalance struct {
 	LedgerID uuid.UUID
+	From     *time.Time // set for a period report: only movements in [From, AsOf]
 	AsOf     time.Time
 	Rows     []TrialBalanceRow
 	Totals   []TrialBalanceTotal

@@ -617,4 +617,17 @@ final class LedgerCoreTest extends TestCase
             $this->transport->calls[1]['url'],
         );
     }
+
+    public function testTrialBalanceSendsFromForAPeriod(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(200, ['ledger_id' => 'l1', 'as_of' => 'x', 'rows' => [], 'totals' => []]);
+
+        $this->client()->trialBalance->get('l1', '2026-10-31T23:59:59Z', '2026-10-01T00:00:00Z');
+
+        self::assertSame(
+            self::BASE . '/v1/trial-balance?ledger_id=l1&from=2026-10-01T00%3A00%3A00Z&as_of=2026-10-31T23%3A59%3A59Z',
+            $this->transport->calls[1]['url'],
+        );
+    }
 }

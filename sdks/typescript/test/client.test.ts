@@ -214,6 +214,18 @@ describe("errors and queries", () => {
       "http://api.test/v1/trial-balance?ledger_id=l1&as_of=2026-07-01T00%3A00%3A00Z",
     );
   });
+
+  it("sends from for a period trial balance", async () => {
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(200, { ledger_id: "l1", as_of: "x", rows: [], totals: [] }),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    await lc.trialBalance.get({ ledgerId: "l1", from: "2026-10-01T00:00:00Z", asOf: "2026-10-31T23:59:59Z" });
+    expect(calls[1]!.url).toBe(
+      "http://api.test/v1/trial-balance?ledger_id=l1&from=2026-10-01T00%3A00%3A00Z&as_of=2026-10-31T23%3A59%3A59Z",
+    );
+  });
 });
 
 describe("pagination", () => {

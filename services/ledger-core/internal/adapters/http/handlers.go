@@ -843,15 +843,20 @@ func (h *handler) trialBalance(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "ledger_id query parameter is required and must be a UUID")
 		return
 	}
-	var asOf *time.Time
-	t, ok := optionalTime(w, r, r.URL.Query().Get("as_of"), "as_of")
-	if !ok {
-		return
+	var from, asOf *time.Time
+	for _, p := range []struct {
+		name string
+		dst  **time.Time
+	}{{"from", &from}, {"as_of", &asOf}} {
+		t, ok := optionalTime(w, r, r.URL.Query().Get(p.name), p.name)
+		if !ok {
+			return
+		}
+		if !t.IsZero() {
+			*p.dst = &t
+		}
 	}
-	if !t.IsZero() {
-		asOf = &t
-	}
-	tb, err := h.svc.TrialBalance(r.Context(), tenantID, ledgerID, asOf)
+	tb, err := h.svc.TrialBalance(r.Context(), tenantID, ledgerID, from, asOf)
 	if err != nil {
 		writeErr(w, r, err)
 		return

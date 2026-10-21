@@ -88,7 +88,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /v1/api-keys", s.admin(s.handleCreateAPIKey))
 	mux.Handle("DELETE /v1/api-keys/{id}", s.admin(s.handleRevokeAPIKey))
 
-	var h http.Handler = obs.Route(mux)
+	// Query parameters are as strict as bodies: anything a route does not list
+	// here is a 400 validation_failed (a route absent from the map takes none).
+	var h http.Handler = obs.Route(httpx.StrictQuery(mux, map[string][]string{
+		"GET /v1/tenants": httpx.WithPage(),
+	}))
 	// Browser clients (the console) call token issuance cross-origin; the
 	// shared dev CORS middleware answers preflights and mirrors the origin,
 	// matching ledger-core and reconciliation.

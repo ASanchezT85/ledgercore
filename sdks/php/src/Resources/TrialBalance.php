@@ -17,13 +17,16 @@ final class TrialBalance
 
     /**
      * Trial balance of a ledger, optionally reconstructed as of an instant.
+     * With $from, each row sums only the movements in [$from, $asOf] ($asOf
+     * defaults to now): a period result.
      *
-     * @return array<string, mixed> ['ledger_id', 'as_of', 'rows', 'totals']
+     * @return array<string, mixed> ['ledger_id', 'from'?, 'as_of', 'rows', 'totals']
      */
-    public function get(string $ledgerId, ?string $asOf = null): array
+    public function get(string $ledgerId, ?string $asOf = null, ?string $from = null): array
     {
         return $this->client->request('GET', '/v1/trial-balance', [
             'ledger_id' => $ledgerId,
+            'from' => $from,
             'as_of' => $asOf,
         ]);
     }
