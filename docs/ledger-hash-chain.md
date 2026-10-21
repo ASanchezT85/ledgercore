@@ -208,6 +208,15 @@ One JSON line per ledger of the given tenants, in ledger-id order (format
 {"format":"ledgercore.anchor.v1","tenant_id":"d2b5…e905","ledger_id":"3542…70bc","journal_number":41,"entry_hash":"3559…5c4e","head_posted_at":"2026-10-19T11:50:51.951355Z","anchored_at":"2026-10-19T11:52:32.075858Z"}
 ```
 
+Each ledger that has coverage snapshots ([metadata-y-cobertura.md](metadata-y-cobertura.md))
+also gets one line pinning its latest snapshot (format
+`ledgercore.anchor.coverage.v1`; same rule about fields), after the chain heads
+of its tenant:
+
+```json
+{"format":"ledgercore.anchor.coverage.v1","tenant_id":"d2b5…e905","ledger_id":"3542…70bc","snapshot_id":"9a1c…44d0","as_of":"2026-09-30T23:59:59Z","snapshot_hash":"b7e2…0a19","taken_at":"2026-10-02T09:14:03.118Z","anchored_at":"2026-10-03T03:45:02.511Z"}
+```
+
 An empty ledger is anchored as `journal_number: 0` with the genesis hash (64
 zeros). The command runs with the service's own role, which only sees one
 tenant at a time, hence the explicit tenant list: anchor the tenants with live
@@ -253,6 +262,12 @@ anchored `journal_number` and `entry_hash`, the hash the database holds now at
 that number, and `ok`. `ok: false` — a different hash, or no entry at that
 number any more — means history at or before the anchor was rewritten, even if
 the chain itself is consistent. The command exits `1` in that case.
+
+If the anchor file has a coverage line for the ledger, the summary also gains a
+`coverage_anchor` object: the anchored `snapshot_id` and `snapshot_hash`, the
+hash stored for that snapshot, the SHA-256 recomputed from its stored report,
+and `ok`. It is `false` when the snapshot is gone or either hash differs, and the
+command exits `1`.
 
 Verify against the **oldest anchor you still trust** to cover the most history;
 any anchor proves everything up to its own `journal_number`.

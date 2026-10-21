@@ -16,4 +16,4 @@ mv "$dir/$name.tmp" "$dir/$name"
 # ponytail: the bucket's 30-day lifecycle also ages out anchors off-site; the local copy is
 # kept forever (a few hundred bytes a day). Add a retention-locked bucket if auditors ask.
 rclone copyto --no-check-dest "$dir/$name" "b2:$B2_BUCKET/anchors/$name"
-echo "$(date -u +%FT%TZ) ok $name $(wc -l < "$dir/$name") ledgers"
+echo "$(date -u +%FT%TZ) ok $name $(wc -l < "$dir/$name") anchor lines"

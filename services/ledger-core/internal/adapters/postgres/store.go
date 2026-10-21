@@ -2418,47 +2418,96 @@ func (s *Store) ProviderAccountBalances(ctx context.Context, tenantID uuid.UUID)
 	return out, err
 }
 
-// Coverage sums the posted balances of the ledger's customer-class asset and
-// liability accounts per asset, from account_balances. Each account counts
-// with its own rows, so a parent never adds its children twice. A liability
-// account in the red (allow_negative) never lowers what is owed to the other
-// customers: it counts as a receivable instead. The ::bigint
-// casts make an int64 overflow of a sum an error instead of a wrong number.
-func (s *Store) Coverage(ctx context.Context, tenantID, ledgerID uuid.UUID) ([]domain.CoverageRow, error) {
+// coverageSums folds the per-account posted sums of a ledger (the bal CTE:
+// account_id, asset, posted_debits, posted_credits) into one row per asset,
+// for the customer-class asset and liability accounts (the accts CTE: id,
+// type, fund_class). Each account counts with its own rows, so a parent never
+// adds its children twice. A liability account in the red (allow_negative)
+// never lowers what is owed to the other customers: it counts as a receivable
+// instead. The ::bigint casts make an int64 overflow of a sum an error
+// instead of a wrong number.
+const coverageSums = `
+	SELECT b.asset,
+	       COALESCE(SUM(b.posted_debits - b.posted_credits) FILTER (WHERE a.type = 'asset'), 0)::bigint,
+	       COALESCE(SUM(b.posted_credits - b.posted_debits) FILTER (WHERE a.type = 'liability'
+	                AND b.posted_credits > b.posted_debits), 0)::bigint,
+	       COALESCE(SUM(b.posted_debits - b.posted_credits) FILTER (WHERE a.type = 'liability'
+	                AND b.posted_debits > b.posted_credits), 0)::bigint,
+	       COUNT(*) FILTER (WHERE a.type = 'liability' AND b.posted_debits > b.posted_credits)
+	FROM bal b
+	JOIN accts a ON a.id = b.account_id
+	WHERE a.fund_class = 'customer' AND a.type IN ('asset', 'liability')
+	GROUP BY b.asset
+	ORDER BY b.asset`
+
+// coverageNow reads the running account_balances and today's fund_class.
+const coverageNow = `
+	WITH accts AS (SELECT id, type, fund_class FROM accounts WHERE ledger_id = $1),
+	     bal AS (SELECT account_id, asset, posted_debits, posted_credits FROM account_balances)` + coverageSums
+
+// coverageAsOf rebuilds the report at $2 the way TrialBalance does (postings of
+// posted or later reversed transactions with effective_at <= $2) and with the
+// fund_class each account had at $2. That class comes from audit_log: every
+// change is an account.update row whose `before` holds the class it replaced,
+// so the class at T is the `before` of the first change after T, or the
+// current one if there is none. Rows from before 0017 carry no fund_class and
+// are skipped.
+const coverageAsOf = `
+	WITH accts AS (
+	         SELECT a.id, a.type, COALESCE((
+	                    SELECT l.before->>'fund_class' FROM audit_log l
+	                    WHERE l.tenant_id = a.tenant_id AND l.resource_type = 'account'
+	                      AND l.resource_id = a.id::text AND l.action = 'account.update'
+	                      AND l.before->>'fund_class' IS NOT NULL AND l.occurred_at > $2
+	                    ORDER BY l.occurred_at, l.id LIMIT 1), a.fund_class) AS fund_class
+	         FROM accounts a WHERE a.ledger_id = $1),
+	     bal AS (
+	         SELECT p.account_id, p.asset,
+	                COALESCE(SUM(p.amount) FILTER (WHERE p.direction = 'DEBIT'), 0)  AS posted_debits,
+	                COALESCE(SUM(p.amount) FILTER (WHERE p.direction = 'CREDIT'), 0) AS posted_credits
+	         FROM postings p
+	         JOIN transactions t ON t.id = p.transaction_id
+	         WHERE t.ledger_id = $1 AND t.status IN ('posted', 'reversed') AND t.effective_at <= $2
+	         GROUP BY p.account_id, p.asset)` + coverageSums
+
+// Coverage reports the ledger's coverage now (from account_balances) or, with
+// asOf, as it stood at that instant (see coverageAsOf).
+func (s *Store) Coverage(ctx context.Context, tenantID, ledgerID uuid.UUID, asOf *time.Time) ([]domain.CoverageRow, error) {
 	var out []domain.CoverageRow
 	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
-		var exists bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ledgers WHERE id = $1)`, ledgerID).Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
-			return fmt.Errorf("ledger %s: %w", ledgerID, app.ErrNotFound)
-		}
-		rows, err := tx.Query(ctx, `
-			SELECT b.asset,
-			       COALESCE(SUM(b.posted_debits - b.posted_credits) FILTER (WHERE a.type = 'asset'), 0)::bigint,
-			       COALESCE(SUM(b.posted_credits - b.posted_debits) FILTER (WHERE a.type = 'liability'
-			                AND b.posted_credits > b.posted_debits), 0)::bigint,
-			       COALESCE(SUM(b.posted_debits - b.posted_credits) FILTER (WHERE a.type = 'liability'
-			                AND b.posted_debits > b.posted_credits), 0)::bigint,
-			       COUNT(*) FILTER (WHERE a.type = 'liability' AND b.posted_debits > b.posted_credits)
-			FROM account_balances b
-			JOIN accounts a ON a.id = b.account_id
-			WHERE a.ledger_id = $1 AND a.fund_class = 'customer' AND a.type IN ('asset', 'liability')
-			GROUP BY b.asset
-			ORDER BY b.asset`, ledgerID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var r domain.CoverageRow
-			if err := rows.Scan(&r.Asset, &r.Assets, &r.Liabilities, &r.Receivables, &r.NegativeAccounts); err != nil {
-				return err
-			}
-			out = append(out, r)
-		}
-		return rows.Err()
+		var err error
+		out, err = coverageTx(ctx, tx, ledgerID, asOf)
+		return err
 	})
 	return out, err
+}
+
+func coverageTx(ctx context.Context, tx pgx.Tx, ledgerID uuid.UUID, asOf *time.Time) ([]domain.CoverageRow, error) {
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ledgers WHERE id = $1)`, ledgerID).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, fmt.Errorf("ledger %s: %w", ledgerID, app.ErrNotFound)
+	}
+	var rows pgx.Rows
+	var err error
+	if asOf == nil {
+		rows, err = tx.Query(ctx, coverageNow, ledgerID)
+	} else {
+		rows, err = tx.Query(ctx, coverageAsOf, ledgerID, *asOf)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.CoverageRow
+	for rows.Next() {
+		var r domain.CoverageRow
+		if err := rows.Scan(&r.Asset, &r.Assets, &r.Liabilities, &r.Receivables, &r.NegativeAccounts); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }

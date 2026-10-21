@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -42,10 +43,28 @@ type anchorRecord struct {
 	AnchoredAt    time.Time  `json:"anchored_at"`
 }
 
+// coverageAnchorFormat versions the record that pins a ledger's latest coverage
+// snapshot (roadmap 6.33) next to its chain head. Same rule as anchorFormat.
+const coverageAnchorFormat = "ledgercore.anchor.coverage.v1"
+
+// coverageAnchorRecord is one line of an anchor file: the latest coverage
+// snapshot of one ledger. Only ledgers with a snapshot get one.
+type coverageAnchorRecord struct {
+	Format       string    `json:"format"`
+	TenantID     uuid.UUID `json:"tenant_id"`
+	LedgerID     uuid.UUID `json:"ledger_id"`
+	SnapshotID   uuid.UUID `json:"snapshot_id"`
+	AsOf         time.Time `json:"as_of"`
+	SnapshotHash string    `json:"snapshot_hash"`
+	TakenAt      time.Time `json:"taken_at"`
+	AnchoredAt   time.Time `json:"anchored_at"`
+}
+
 // anchorHeads is the `anchor-heads` subcommand: it prints, as JSON lines, the
-// head (journal_number, entry_hash) of every ledger of the given tenants, for
-// the operator to publish outside the database (a file kept elsewhere, a
-// signed commit). Read-only. Like rebuild-balances it runs inside the
+// head (journal_number, entry_hash) of every ledger of the given tenants and
+// the id and hash of each ledger's latest coverage snapshot, for the operator
+// to publish outside the database (a file kept elsewhere, a signed commit).
+// Read-only. Like rebuild-balances it runs inside the
 // container with the service's own role, so it sees one tenant at a time.
 func anchorHeads(ctx context.Context, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("anchor-heads", flag.ContinueOnError)
@@ -87,6 +106,24 @@ func anchorHeads(ctx context.Context, args []string, stdout io.Writer) error {
 				return err
 			}
 		}
+		snaps, err := store.LatestCoverageSnapshots(ctx, tenantID)
+		if err != nil {
+			return err
+		}
+		for _, s := range snaps {
+			if err := enc.Encode(coverageAnchorRecord{
+				Format:       coverageAnchorFormat,
+				TenantID:     s.TenantID,
+				LedgerID:     s.LedgerID,
+				SnapshotID:   s.ID,
+				AsOf:         s.AsOf,
+				SnapshotHash: hex.EncodeToString(s.Hash),
+				TakenAt:      s.TakenAt,
+				AnchoredAt:   anchoredAt,
+			}); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -115,8 +152,9 @@ func verifyChain(ctx context.Context, args []string, stdout io.Writer) error {
 		return fmt.Errorf("-ledger: %w", err)
 	}
 	var anchor *anchorRecord
+	var covAnchor *coverageAnchorRecord
 	if *anchorPath != "" {
-		if anchor, err = readAnchor(*anchorPath, ledgerID); err != nil {
+		if anchor, covAnchor, err = readAnchor(*anchorPath, ledgerID); err != nil {
 			return err
 		}
 	}
@@ -164,6 +202,29 @@ func verifyChain(ctx context.Context, args []string, stdout io.Writer) error {
 			"ok":             anchorOK,
 		}
 	}
+	// The pinned coverage snapshot must still exist and hold the anchored hash,
+	// both as stored and as recomputed from its report.
+	if covAnchor != nil {
+		var stored, recomputed string
+		snap, err := store.GetCoverageSnapshot(ctx, tenantID, covAnchor.SnapshotID)
+		if err != nil && !errors.Is(err, app.ErrNotFound) {
+			return err
+		}
+		if err == nil {
+			sum := sha256.Sum256([]byte(snap.Report))
+			stored, recomputed = hex.EncodeToString(snap.Hash), hex.EncodeToString(sum[:])
+		}
+		covOK := stored == covAnchor.SnapshotHash && recomputed == covAnchor.SnapshotHash
+		anchorOK = anchorOK && covOK
+		summary["coverage_anchor"] = map[string]any{
+			"snapshot_id":   covAnchor.SnapshotID,
+			"snapshot_hash": covAnchor.SnapshotHash,
+			"stored_hash":   stored,
+			"report_hash":   recomputed,
+			"anchored_at":   covAnchor.AnchoredAt,
+			"ok":            covOK,
+		}
+	}
 	if err := enc.Encode(summary); err != nil {
 		return err
 	}
@@ -183,40 +244,62 @@ func breakView(b domain.ChainBreak) map[string]any {
 	}
 }
 
-// readAnchor returns the anchor file's record for a ledger. "-" reads stdin:
-// the image has no shell, so `docker compose exec -T ... -anchor - < file` is
-// how an anchor kept on the host reaches the command.
-func readAnchor(path string, ledgerID uuid.UUID) (*anchorRecord, error) {
+// readAnchor returns the anchor file's chain record for a ledger and, when the
+// file has one, the record of its coverage snapshot. "-" reads stdin: the image
+// has no shell, so `docker compose exec -T ... -anchor - < file` is how an
+// anchor kept on the host reaches the command.
+func readAnchor(path string, ledgerID uuid.UUID) (*anchorRecord, *coverageAnchorRecord, error) {
 	var in io.Reader = os.Stdin
 	if path != "-" {
 		f, err := os.Open(path) //nolint:gosec // operator-supplied path, read-only
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		defer f.Close() //nolint:errcheck // read-only
 		in = f
 	}
+	var chain *anchorRecord
+	var cov *coverageAnchorRecord
 	sc := bufio.NewScanner(in)
 	for sc.Scan() {
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {
 			continue
 		}
-		var r anchorRecord
-		if err := json.Unmarshal(line, &r); err != nil {
-			return nil, fmt.Errorf("anchor %s: %w", path, err)
+		var head struct {
+			Format string `json:"format"`
 		}
-		if r.Format != anchorFormat {
-			return nil, fmt.Errorf("anchor %s: unknown format %q", path, r.Format)
+		if err := json.Unmarshal(line, &head); err != nil {
+			return nil, nil, fmt.Errorf("anchor %s: %w", path, err)
 		}
-		if r.LedgerID == ledgerID {
-			return &r, nil
+		switch head.Format {
+		case anchorFormat:
+			var r anchorRecord
+			if err := json.Unmarshal(line, &r); err != nil {
+				return nil, nil, fmt.Errorf("anchor %s: %w", path, err)
+			}
+			if r.LedgerID == ledgerID && chain == nil {
+				chain = &r
+			}
+		case coverageAnchorFormat:
+			var r coverageAnchorRecord
+			if err := json.Unmarshal(line, &r); err != nil {
+				return nil, nil, fmt.Errorf("anchor %s: %w", path, err)
+			}
+			if r.LedgerID == ledgerID && cov == nil {
+				cov = &r
+			}
+		default:
+			return nil, nil, fmt.Errorf("anchor %s: unknown format %q", path, head.Format)
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return nil, fmt.Errorf("anchor %s has no record for ledger %s", path, ledgerID)
+	if chain == nil {
+		return nil, nil, fmt.Errorf("anchor %s has no record for ledger %s", path, ledgerID)
+	}
+	return chain, cov, nil
 }
 
 // openStore opens the operator subcommands' pool on LEDGERCORE_DATABASE_URL.

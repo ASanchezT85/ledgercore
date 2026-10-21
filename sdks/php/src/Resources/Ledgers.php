@@ -66,13 +66,47 @@ final class Ledgers
     }
 
     /**
-     * Customer-class assets vs. customer-class liabilities, per asset.
+     * Customer-class assets vs. customer-class liabilities, per asset. With
+     * `$asOf` (RFC 3339) the report is rebuilt as of that instant, with the
+     * fund_class each account had then.
      *
      * @return array<string, mixed> ['ledger_id' => string, 'covered' => bool, 'data' => CoverageRow[]]
      */
-    public function coverage(string $id): array
+    public function coverage(string $id, ?string $asOf = null): array
     {
-        return $this->client->request('GET', '/v1/ledgers/' . rawurlencode($id) . '/coverage');
+        return $this->client->request('GET', '/v1/ledgers/' . rawurlencode($id) . '/coverage', [
+            'as_of' => $asOf,
+        ]);
+    }
+
+    /**
+     * Freezes the coverage report at `$asOf` (not in the future) as an
+     * immutable snapshot with a `snapshot_hash`.
+     *
+     * @return array<string, mixed> The snapshot.
+     */
+    public function createCoverageSnapshot(string $id, string $asOf): array
+    {
+        return $this->client->request('POST', '/v1/ledgers/' . rawurlencode($id) . '/coverage-snapshots', [], ['as_of' => $asOf]);
+    }
+
+    /**
+     * @return array<string, mixed> Page: ['data' => CoverageSnapshot[], 'next_cursor' => ?string], newest first.
+     */
+    public function listCoverageSnapshots(string $id, ?int $limit = null, ?string $cursor = null): array
+    {
+        return $this->client->request('GET', '/v1/ledgers/' . rawurlencode($id) . '/coverage-snapshots', [
+            'limit' => $limit,
+            'cursor' => $cursor,
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed> The snapshot.
+     */
+    public function getCoverageSnapshot(string $snapshotId): array
+    {
+        return $this->client->request('GET', '/v1/coverage-snapshots/' . rawurlencode($snapshotId));
     }
 
     /**

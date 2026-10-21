@@ -127,7 +127,16 @@ func (fakeStore) SetMetadataPolicy(context.Context, uuid.UUID, uuid.UUID, domain
 func (fakeStore) SetFXPolicy(context.Context, uuid.UUID, uuid.UUID, bool) (domain.Ledger, error) {
 	return domain.Ledger{}, nil
 }
-func (fakeStore) Coverage(context.Context, uuid.UUID, uuid.UUID) ([]domain.CoverageRow, error) {
+func (fakeStore) Coverage(context.Context, uuid.UUID, uuid.UUID, *time.Time) ([]domain.CoverageRow, error) {
+	return nil, nil
+}
+func (fakeStore) CreateCoverageSnapshot(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time) (domain.CoverageSnapshot, error) {
+	return domain.CoverageSnapshot{}, nil
+}
+func (fakeStore) GetCoverageSnapshot(context.Context, uuid.UUID, uuid.UUID) (domain.CoverageSnapshot, error) {
+	return domain.CoverageSnapshot{}, nil
+}
+func (fakeStore) ListCoverageSnapshots(context.Context, uuid.UUID, uuid.UUID, app.Page) ([]domain.CoverageSnapshot, error) {
 	return nil, nil
 }
 func (fakeStore) CreateAdjustmentRequest(_ context.Context, r domain.AdjustmentRequest) (domain.AdjustmentRequest, bool, error) {
@@ -295,6 +304,26 @@ func TestLedgerAuthorization(t *testing.T) {
 		tok := mint([]string{ident.ScopeReconRead}, goodAud)
 		if code := call(http.MethodGet, "/v1/ledgers/"+uuid.NewString()+"/coverage", tok); code != http.StatusForbidden {
 			t.Fatalf("status = %d, want 403", code)
+		}
+	})
+
+	t.Run("creating a coverage snapshot with a read-only token is 403", func(t *testing.T) {
+		tok := mint([]string{ident.ScopeLedgerRead}, goodAud)
+		if code := call(http.MethodPost, "/v1/ledgers/"+uuid.NewString()+"/coverage-snapshots", tok); code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", code)
+		}
+	})
+
+	t.Run("coverage takes as_of and nothing else", func(t *testing.T) {
+		tok := mint([]string{ident.ScopeLedgerRead}, goodAud)
+		base := "/v1/ledgers/" + uuid.NewString() + "/coverage"
+		for _, q := range []string{"?date=2026-09-30T00:00:00Z", "?as_of=yesterday"} {
+			if code := call(http.MethodGet, base+q, tok); code != http.StatusBadRequest {
+				t.Errorf("GET coverage%s = %d, want 400", q, code)
+			}
+		}
+		if code := call(http.MethodGet, base+"?as_of=2026-09-30T23:59:59Z", tok); code != http.StatusOK {
+			t.Errorf("GET coverage?as_of = %d, want 200", code)
 		}
 	})
 
