@@ -32,7 +32,7 @@ http:
       service: identity
     identity:
       entryPoints: [web]
-      rule: "PathPrefix(`/v1/auth`) || PathPrefix(`/v1/tenants`) || PathPrefix(`/v1/api-keys`) || PathPrefix(`/v1/sandbox`) || PathPrefix(`/.well-known`)"
+      rule: "PathPrefix(`/v1/auth`) || PathPrefix(`/v1/users`) || PathPrefix(`/v1/tenants`) || PathPrefix(`/v1/api-keys`) || PathPrefix(`/v1/sandbox`) || PathPrefix(`/.well-known`)"
       priority: 100
       middlewares: [ratelimit-global]
       service: identity

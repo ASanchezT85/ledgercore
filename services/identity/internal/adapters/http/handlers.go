@@ -56,6 +56,14 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, "that email already created a sandbox tenant")
 	case errors.Is(err, domain.ErrSignupLimitReached):
 		httpx.WriteError(w, r, http.StatusTooManyRequests, httpx.CodeRateLimited, "the daily sandbox signup limit was reached; try again tomorrow")
+	case errors.Is(err, app.ErrForbidden):
+		httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeForbidden, "your role does not allow this action")
+	case errors.Is(err, domain.ErrInvalidToken):
+		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, "the link is invalid, expired or was already used")
+	case errors.Is(err, domain.ErrUserEmailTaken):
+		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, "that email already belongs to a user")
+	case errors.Is(err, domain.ErrLastOwner):
+		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, "a tenant must keep at least one active owner")
 	case errors.Is(err, app.ErrInvalidCredentials):
 		httpx.WriteError(w, r, http.StatusUnauthorized, httpx.CodeUnauthorized, "api key is unknown, revoked, or its tenant is not active")
 	default:

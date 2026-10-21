@@ -16,7 +16,7 @@ import (
 
 type slugRepo struct{ slugs map[string]bool }
 
-func (r *slugRepo) ProvisionSandboxTenant(_ context.Context, _ string, t domain.Tenant, _ domain.APIKey, _ int) error {
+func (r *slugRepo) ProvisionSandboxTenant(_ context.Context, _ string, t domain.Tenant, _ domain.APIKey, _ *Invitation, _ int) error {
 	if r.slugs[t.Slug] {
 		return domain.ErrSlugConflict
 	}

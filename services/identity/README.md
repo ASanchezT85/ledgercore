@@ -1,9 +1,10 @@
-# identity — Registro de tenants, API keys y emisión de tokens
+# identity — Registro de tenants, usuarios de consola, API keys y emisión de tokens
 
 Servicio de identidad de LedgerCore. Administra el registro de tenants (nivel
-sistema), el ciclo de vida de las API keys y la emisión de JWT EdDSA de corta
-vida, publicando sus claves públicas vía JWKS para que el resto de los
-servicios validen tokens con `libs/go/ident.RequireAuth`.
+sistema), los **usuarios de consola** (email + contraseña, roles, sesiones), el
+ciclo de vida de las API keys y la emisión de JWT EdDSA de corta vida,
+publicando sus claves públicas vía JWKS para que el resto de los servicios
+validen tokens con `libs/go/ident.RequireAuth`. Decisión: [ADR-021](../../docs/adr/ADR-021-console-users-and-sessions.md).
 
 - **Módulo:** `github.com/ASanchezT85/ledgercore/services/identity`
 - **Puerto:** `8082`
@@ -20,7 +21,15 @@ servicios validen tokens con `libs/go/ident.RequireAuth`.
 | `GET /v1/tenants/{id}` | Admin | Obtiene un tenant. |
 | `POST /v1/api-keys` | Admin | Crea una API key `{tenant_id, environment, name}`. El secreto se devuelve **una sola vez**. |
 | `DELETE /v1/api-keys/{id}` | Admin | Revoca una API key (idempotente). |
-| `POST /v1/auth/token` | Pública | Intercambia `{api_key}` por un JWT EdDSA de 15 minutos. |
+| `POST /v1/auth/token` | Pública | Intercambia `{api_key}` por un JWT EdDSA de 15 minutos (integraciones). |
+| `POST /v1/tenants/{id}/owner-invitations` | Admin | Invita al primer `owner` del tenant `{email}`. |
+| `POST /v1/auth/login` | Consola | `{email, password}` → sesión (cookie `lc_session`) + `csrf_token`. |
+| `POST /v1/auth/logout` | Sesión + CSRF | Cierra la sesión. |
+| `GET /v1/auth/session` | Sesión | Usuario, tenant, scopes y `csrf_token` de la sesión actual. |
+| `POST /v1/auth/session/token` | Sesión + CSRF | Emite el JWT de 15 min del usuario (`sub` `user:<id>`, scopes del rol). |
+| `POST /v1/auth/invitations/accept` | Consola | `{token, password}`: fija la contraseña y activa al usuario. |
+| `POST /v1/auth/password/forgot` · `/reset` | Consola | Pide el email de reset (siempre `202`) · fija la contraseña con el token. |
+| `GET /v1/users` · `POST /v1/users/invitations` · `PATCH /v1/users/{id}` | Sesión (+ CSRF) | Lista, invita y cambia rol/estado. Solo `owner` y `admin`. |
 | `GET /.well-known/jwks.json` | Pública | JWKS con las claves públicas activas (OKP/Ed25519). |
 | `GET /healthz` | Pública | Liveness. |
 | `GET /readyz` | Pública | Readiness (ping a Postgres). |
@@ -45,6 +54,69 @@ Los errores siguen el contrato de la plataforma:
   el timing.
 - SHA-256 (y no un KDF lento) es correcto aquí porque el secreto tiene ~190
   bits de entropía aleatoria; no es una contraseña humana.
+
+## Usuarios de consola
+
+La consola ya no se entra pegando una API key: la gente entra con email y
+contraseña y la API key queda **solo para integraciones**. Estos endpoints los
+llama el **servidor** de la consola (proxy de Next.js, mismo origen que la
+cookie), nunca un navegador cross-origin: una petición con cabecera `Origin`
+se rechaza con `403`.
+
+- **Usuarios** (`users`): email único en toda la plataforma (en minúsculas),
+  estado `invited` · `active` · `disabled`, y un solo tenant por usuario.
+- **Contraseñas**: Argon2id, 19 MiB · t=2 · p=1 · sal de 16 bytes (el mínimo de
+  OWASP; el hash guarda sus parámetros, así que se pueden subir sin romper los
+  existentes). Política: 12–128 caracteres, fuera de la lista de contraseñas
+  comunes (`internal/domain/common_passwords.txt`), no un solo carácter
+  repetido, no el email.
+- **Roles → scopes** (el JWT lleva los scopes que los servicios ya exigen; el
+  comodín y `ledger:frozen_override` no se dan a ningún usuario):
+
+  | Rol | Scopes | Gestiona usuarios |
+  | --- | --- | --- |
+  | `owner` | `ledger:read/write`, `reconciliation:read/write`, `webhooks:read/write` | a todos |
+  | `admin` | los mismos que `owner` | `operator`, `viewer`, `auditor` |
+  | `operator` | `ledger:read/write`, `reconciliation:read/write`, `webhooks:read` | no |
+  | `viewer` | `ledger:read`, `reconciliation:read` | no |
+  | `auditor` | `ledger:read`, `reconciliation:read`, `webhooks:read` | no |
+
+  Un tenant conserva siempre al menos un `owner` activo; nadie se deshabilita a
+  sí mismo.
+- **Invitaciones y reset**: tokens de un solo uso (256 bits, se guarda solo el
+  SHA-256, se consumen con un `UPDATE` atómico), 7 días y 1 hora. El email sale
+  por la interfaz `app.Mailer`; **hasta el 7.9 (SMTP) la única implementación
+  escribe el mensaje en el log del servicio** (con el enlace): en dev se lee de
+  ahí. "Olvidé mi contraseña" de un usuario que nunca aceptó reenvía la
+  invitación.
+- **Sesión**: cookie `lc_session` (`HttpOnly; Secure; SameSite=Lax`, solo se
+  guarda su hash), `X-CSRF-Token` obligatorio en todo lo que no sea GET, vence a
+  los 30 min sin uso (se renueva al usarla) y a las 12 h absolutas. Deshabilitar
+  al usuario o resetear su contraseña cierra sus sesiones. `Secure` también en
+  `localhost` (los navegadores lo aceptan sobre http en localhost).
+- **Bloqueo progresivo**, **antes** de verificar la contraseña: contador por
+  cuenta (5 intentos gratis) y por IP (20), clave = hash del email / de la IP,
+  de modo que una cuenta inexistente se comporta igual que una real. Cada fallo
+  tras los gratis duplica la espera: 30 s, 1, 2, 4… hasta 15 min (`429
+  rate_limited` + `Retry-After`; durante la espera ni la contraseña correcta
+  entra). Un éxito borra el contador de la cuenta; sin fallos durante 1 h el
+  contador se olvida. La IP sale de `X-Forwarded-For` solo con
+  `LEDGERCORE_TRUST_FORWARDED_FOR=true` (identity alcanzable únicamente a través
+  del gateway y la consola); si no, de la conexión.
+- **Gancho para el 2FA (7.3)**: la sesión tiene `state`. `Login` la crea como
+  `password_verified` si la política `app.SecondFactor` pide un segundo factor
+  para ese usuario y como `active` si no (hoy nadie lo pide). Solo una sesión
+  `active` autoriza algo; 7.3 aporta la política y llama
+  `AuthService.CompleteSecondFactor`.
+- **Auditoría** (`audit_log`, sin secretos ni emails): `user.invite`,
+  `user.accept_invitation`, `user.role_change`, `user.disable`/`user.enable`,
+  `login.success`, `login.failed`, `logout`, `password.reset_requested`,
+  `password.reset` — ver `docs/audit-log.md`.
+- **Signup del sandbox**: crea además al primer `owner` (invitado, con el email
+  del signup) en la misma transacción y le manda la invitación. La respuesta
+  sigue trayendo la API key (para integraciones y el quickstart).
+- **Purga del sandbox**: borra también los usuarios del tenant (sus sesiones y
+  tokens van en cascada).
 
 ## Emisión de tokens
 
@@ -101,6 +173,13 @@ las claves activas, lo que permite rotación sin invalidar tokens en vuelo.
   automáticamente aislada a sus propias keys. Se usa `NULLIF(..., '')` porque
   tras un `SET LOCAL` Postgres puede dejar el GUC como cadena vacía y el cast
   `''::uuid` reventaría la política estándar.
+- **`users`, `user_tokens`, `sessions` — con RLS** (mismas dos políticas y
+  `FORCE` que `api_keys`): el login busca al usuario por email y la sesión por el
+  hash de su cookie *antes* de conocer el tenant, así que esas rutas corren sin
+  contexto; todo lo demás usa `WithTenantTx`. Las columnas secretas se llaman
+  `password_hash`, `secret_hash` y `csrf_secret` para que el rol de solo lectura
+  (`reader-grants.sql`) no las vea.
+- **`login_throttle` — sin RLS.** Sistema; sus claves son hashes de email o IP.
 - **`signing_keys` — sin RLS.** Infraestructura de la plataforma; no pertenece
   a ningún tenant (la mitad pública se sirve al mundo por JWKS).
 
@@ -121,8 +200,10 @@ no hay outbox ni conexión NATS aquí.
 
 Ver [.env.example](.env.example). Resumen: `LEDGERCORE_HTTP_ADDR` (default
 `:8082`), `LEDGERCORE_DATABASE_URL` (requerida), `LEDGERCORE_ADMIN_TOKEN`,
-`LEDGERCORE_AUTO_MIGRATE`, y `OTEL_EXPORTER_OTLP_ENDPOINT` (opcional, no-op si
-falta).
+`LEDGERCORE_AUTO_MIGRATE`, `LEDGERCORE_CONSOLE_URL` (base de los enlaces de los
+emails; default `http://localhost:3000`), `LEDGERCORE_TRUST_FORWARDED_FOR`
+(`true` solo si identity queda detrás del gateway/consola) y
+`OTEL_EXPORTER_OTLP_ENDPOINT` (opcional, no-op si falta).
 
 ## Desarrollo
 

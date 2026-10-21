@@ -50,6 +50,8 @@ type Server struct {
 	sandbox    SandboxService
 	db         Pinger
 	adminToken string
+	auth       AuthPort // nil disables the console-user endpoints
+	trustXFF   bool
 }
 
 // New builds the HTTP adapter. adminToken is the shared secret required by
@@ -79,6 +81,10 @@ func (s *Server) Handler() http.Handler {
 		// limit at the gateway (traefik) plus one-signup-per-email and a
 		// global daily cap enforced transactionally by the service.
 		mux.HandleFunc("POST /v1/sandbox/signups", s.handleSandboxSignup)
+	}
+
+	if s.auth != nil {
+		s.registerAuth(mux)
 	}
 
 	// Admin (bootstrap) endpoints, gated by X-Admin-Token.
