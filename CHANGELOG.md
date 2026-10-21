@@ -24,6 +24,15 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Recipe for a payout in flight** (`docs/payouts-en-vuelo.md`, golden scenario
+  `Q`). A withdrawal already sent to a bank is not booked with a hold: once the
+  hold expires the funds are free, the customer can spend them and the bank's
+  confirmation can no longer be recorded. Send = wallet → `liabilities:payouts_in_flight:<provider>`
+  (fee to revenue); confirm = in flight → provider custody; bank rejects =
+  reverse the send. It does not expire, cannot be double-spent, keeps `/coverage`
+  correct and the confirmation posts with the wallet frozen. The `hold_id` and
+  `POST /v1/holds` descriptions in OpenAPI now say holds are for short
+  authorizations, and golden scenario `D` points to the recipe. No code change.
 - **`GET /v1/trial-balance?from=`: results of a period.** With `from` and
   `as_of`, each row sums only the movements with `effective_at` in
   `[from, as_of]` (a statement of results for the period). `from` without

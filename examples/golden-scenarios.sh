@@ -176,6 +176,10 @@ expect_code "same key + different payload -> idempotency_conflict" idempotency_c
 # ---------------------------------------------------------------------------
 head1 "D · Holds — reserve, over-reserve, capture"
 
+# A hold is a SHORT authorization (a card auth, a checkout): it expires, and
+# once it does the funds are free to spend. A payout already sent to a bank
+# must not wait on a hold — that is scenario Q (docs/payouts-en-vuelo.md).
+
 post /v1/holds "{\"ledger_id\":\"$LEDGER\",\"account_id\":\"$WALLET\",\"idempotency_key\":\"hold-$RUN\",
   \"amount\":{\"asset\":\"USD\",\"amount\":\"5000\"}}" "$TMP/h.json" >/dev/null
 HOLD="$(jget "$TMP/h.json" id)"
@@ -623,6 +627,61 @@ else
     && ok "rotation -> 200; the previous secret still verifies within the grace window" \
     || bad "rotation" "HTTP $code: $(head -c 200 "$TMP/pcb.json")"
 fi
+
+# ---------------------------------------------------------------------------
+head1 "Q · Payout in flight — funds leave the wallet when the payout is sent, not when the bank confirms"
+
+# No hold: a hold expires and frees the funds, so a late bank confirmation could
+# find them spent. Sending moves them to liabilities:payouts_in_flight (still
+# owed to the customer, still covered); confirming moves them to the provider's
+# custody; a bank rejection reverses the send. docs/payouts-en-vuelo.md.
+post /v1/ledgers "{\"name\":\"golden-payout-$RUN\"}" "$TMP/l4.json" >/dev/null
+PL="$(jget "$TMP/l4.json" id)"
+pacct() { # pacct NAME TYPE NORMAL [FUND_CLASS]
+  local fc=""; [ -n "${4:-}" ] && fc=",\"fund_class\":\"$4\""
+  post /v1/accounts "{\"ledger_id\":\"$PL\",\"name\":\"$1\",\"type\":\"$2\",\"normal_balance\":\"$3\"$fc}" "$TMP/a.json" >/dev/null
+  jget "$TMP/a.json" id
+}
+PCUST="$(pacct assets:custody:bank-x asset DEBIT customer)"
+PW="$(pacct liabilities:customer:wallet liability CREDIT)"
+PIF="$(pacct liabilities:payouts_in_flight:bank-x liability CREDIT)"
+PFEE="$(pacct revenue:fees revenue CREDIT)"
+mv3() { # mv3 KEY DR_ACCT DR_AMT CR1_ACCT CR1_AMT [CR2_ACCT CR2_AMT]
+  local extra=""
+  [ -n "${6:-}" ] && extra=",{\"account_id\":\"$6\",\"direction\":\"CREDIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"$7\"}}"
+  post /v1/transactions "{\"ledger_id\":\"$PL\",\"idempotency_key\":\"$1\",\"postings\":[
+    {\"account_id\":\"$2\",\"direction\":\"DEBIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"$3\"}},
+    {\"account_id\":\"$4\",\"direction\":\"CREDIT\",\"amount\":{\"asset\":\"USD\",\"amount\":\"$5\"}}$extra]}" "$TMP/pm.json" >/dev/null
+}
+pbal() { curl -s "$API/v1/accounts/$1/balances" -H "$H_AUTH" -o "$TMP/b.json"; jget "$TMP/b.json" "data.0.$2"; }
+pcov() { curl -s "$API/v1/ledgers/$PL/coverage" -H "$H_AUTH" -o "$TMP/cov.json"; jget "$TMP/cov.json" "data.0.$1"; }
+
+mv3 "po-fund-$RUN" "$PCUST" 1000 "$PW" 1000
+[ "$(pbal "$PW" posted)" = "1000" ] && [ "$(pcov covered)" = "True" ]   && ok "wallet funded with 1000, coverage ok" || bad "payout setup" "$(head -c 200 "$TMP/pm.json")"
+
+# Send 600 + fee 10: wallet -> in flight (+ fee to revenue). Money has not left custody.
+mv3 "po-send-$RUN" "$PW" 610 "$PIF" 600 "$PFEE" 10
+SEND="$(jget "$TMP/pm.json" id)"
+[ -n "$SEND" ] && [ "$(pbal "$PW" available)" = "390" ] && [ "$(pbal "$PIF" posted)" = "600" ] && [ "$(pbal "$PFEE" posted)" = "10" ]   && ok "sent: wallet 390, in flight 600, fee 10" || bad "payout send" "$(head -c 200 "$TMP/pm.json")"
+[ "$(pcov customer_liabilities)" = "990" ] && [ "$(pcov covered)" = "True" ]   && ok "coverage still ok: the in-flight 600 is still owed and still backed" || bad "coverage in flight" "$(head -c 200 "$TMP/cov.json")"
+mv3 "po-spend-$RUN" "$PW" 391 "$PCUST" 391
+expect_code "the customer cannot spend what is in flight -> insufficient_funds" insufficient_funds "$TMP/pm.json"
+
+# Confirmation does not touch the wallet, so it posts even with the wallet frozen.
+patch "/v1/accounts/$PW" '{"status":"frozen"}' "$TMP/acc.json" >/dev/null
+mv3 "po-send-frozen-$RUN" "$PW" 10 "$PIF" 10
+expect_code "a frozen wallet cannot send a payout -> account_inactive" account_inactive "$TMP/pm.json"
+mv3 "po-confirm-$RUN" "$PIF" 600 "$PCUST" 600
+[ -n "$(jget "$TMP/pm.json" id)" ] && [ "$(pbal "$PIF" posted)" = "0" ] && [ "$(pbal "$PCUST" posted)" = "400" ]   && ok "bank confirmed with the wallet frozen: in flight 0, custody 400" || bad "payout confirm" "$(head -c 200 "$TMP/pm.json")"
+[ "$(pcov customer_assets)" = "400" ] && [ "$(pcov customer_liabilities)" = "390" ] && [ "$(pcov covered)" = "True" ]   && ok "coverage after confirmation: 400 backs 390" || bad "coverage after confirm" "$(head -c 200 "$TMP/cov.json")"
+patch "/v1/accounts/$PW" '{"status":"active"}' "$TMP/acc.json" >/dev/null
+
+# The other branch: the bank rejects, the send is reversed (fee included).
+mv3 "po-send2-$RUN" "$PW" 205 "$PIF" 200 "$PFEE" 5
+SEND2="$(jget "$TMP/pm.json" id)"
+[ -n "$SEND2" ] && [ "$(pbal "$PW" available)" = "185" ] && [ "$(pbal "$PIF" posted)" = "200" ]   && ok "second payout sent: wallet 185, in flight 200" || bad "second send" "$(head -c 200 "$TMP/pm.json")"
+post "/v1/transactions/$SEND2/reverse" '{}' "$TMP/r.json" >/dev/null
+[ -n "$(jget "$TMP/r.json" id)" ] && [ "$(pbal "$PW" available)" = "390" ] && [ "$(pbal "$PIF" posted)" = "0" ] && [ "$(pbal "$PFEE" posted)" = "10" ]   && ok "bank rejected: the reversal returns wallet 390 (fee refunded), in flight 0" || bad "payout reject" "$(head -c 200 "$TMP/r.json")"
 
 # ---------------------------------------------------------------------------
 printf '\n\033[1m%s\033[0m\n' "Result"
