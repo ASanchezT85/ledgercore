@@ -21,6 +21,19 @@ breaking change; each one is listed here explicitly.
   service's routes; a route not in the map accepts none. **Breaking** for
   clients that sent parameters the API never read. The console, both SDKs,
   `examples/` and `scripts/` only send declared ones.
+- **`GET /v1/ledgers/{id}/coverage` no longer nets negative wallets** (ledger-core).
+  `customer_liabilities` summed the net balance of every customer liability, so a
+  wallet in the red (`allow_negative`) subtracted what the platform owes the other
+  customers. In a chargeback simulation a wallet left at −500 made `/coverage`
+  report a shortfall of 515 when the customers with a balance were short by 1,015.
+  Now `customer_liabilities` adds only the accounts with a positive balance, and
+  the negatives are reported apart as `customer_receivables` (their sum, as a
+  positive number) and `negative_accounts` (how many); they never count as backing.
+  `shortfall` is still `max(0, customer_liabilities - customer_assets)`; assets are
+  signed as before. **Behavior change**: a ledger that read "covered" because of
+  a negative wallet can now show a shortfall, and `customer_liabilities` is higher.
+  Both fields are new in the response, OpenAPI and the TypeScript SDK types;
+  `docs/metadata-y-cobertura.md` has the rule.
 
 ### Added
 

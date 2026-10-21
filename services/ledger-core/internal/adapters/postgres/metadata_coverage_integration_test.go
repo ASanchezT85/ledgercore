@@ -101,6 +101,55 @@ func TestMetadataAllowlist(t *testing.T) {
 	}
 }
 
+// coverageSetup funds a customer-class `assets:bank` with 60 and the fixture
+// wallet with 100, and returns the permissive customer wallet to go negative.
+func coverageSetup(t *testing.T, s *Store, f fixture) domain.Account {
+	t.Helper()
+	ctx := context.Background()
+	bank := domain.Account{ID: uuid.New(), TenantID: f.tenantID, LedgerID: f.ledger.ID, Name: "assets:bank",
+		Path: "assets:bank", Type: domain.AccountAsset, NormalBalance: domain.NormalDebit, Status: domain.AccountActive,
+		FundClass: domain.FundCustomer, CreatedAt: time.Now().UTC()}
+	if _, err := s.CreateAccount(ctx, bank); err != nil {
+		t.Fatalf("create bank: %v", err)
+	}
+	world := extraAccount(t, s, f, "customer:c2:wallet", domain.AccountLiability, domain.NormalCredit, true)
+	for _, tx := range []domain.Transaction{
+		move(f, domain.TransactionPosted, bank, f.fees, 60),      // 60 of customer backing
+		move(f, domain.TransactionPosted, f.cash, f.wallet, 100), // wallet owed 100
+	} {
+		if _, _, err := s.CreateTransaction(ctx, tx); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+	}
+	return world
+}
+
+// A wallet in the red is a debt of that customer, not money that backs the
+// others: it must not shrink what the platform owes the rest (6.11).
+func TestCoverageDoesNotNetNegativeWallets(t *testing.T) {
+	s, _ := newTestStore(t)
+	f := newFixture(t, s)
+	world := coverageSetup(t, s, f)
+
+	// No negative wallet yet: 100 owed, 60 backing.
+	rows, err := s.Coverage(context.Background(), f.tenantID, f.ledger.ID)
+	want := domain.CoverageRow{Asset: "USD", Assets: 60, Liabilities: 100}
+	if err != nil || len(rows) != 1 || rows[0] != want || rows[0].Shortfall() != 40 {
+		t.Fatalf("without negatives = %+v (%v), want %+v", rows, err, want)
+	}
+
+	// The second wallet goes to -40. Netted, owed would be 60 and "covered";
+	// now owed stays 100, the 40 is a receivable and the shortfall is 40.
+	if _, _, err := s.CreateTransaction(context.Background(), move(f, domain.TransactionPosted, world, f.fees, 40)); err != nil {
+		t.Fatalf("overdraw: %v", err)
+	}
+	rows, err = s.Coverage(context.Background(), f.tenantID, f.ledger.ID)
+	want = domain.CoverageRow{Asset: "USD", Assets: 60, Liabilities: 100, Receivables: 40, NegativeAccounts: 1}
+	if err != nil || len(rows) != 1 || rows[0] != want || rows[0].Covered() || rows[0].Shortfall() != 40 {
+		t.Fatalf("with a negative wallet = %+v (%v), want %+v", rows, err, want)
+	}
+}
+
 func TestFundClassAndCoverage(t *testing.T) {
 	s, pool := newTestStore(t)
 	f := newFixture(t, s)
