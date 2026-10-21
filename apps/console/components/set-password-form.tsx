@@ -3,9 +3,8 @@
 
 "use client";
 
-import { Suspense, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { KeyRound } from "lucide-react";
 import {
   AuthCard,
@@ -17,6 +16,7 @@ import {
 } from "@/components/auth-shell";
 import { useLang } from "@/components/language";
 import { IdentityError, identityFetch } from "@/lib/session";
+import { useQueryParam } from "@/lib/use-query-param";
 
 /**
  * "Choose a password with the token from the email": shared by accepting an
@@ -27,7 +27,7 @@ function SetPassword({ kind }: { kind: "invite" | "reset" }) {
   const { t } = useLang();
   const a = t.auth;
   const c = kind === "invite" ? a.invite : a.reset;
-  const token = useSearchParams().get("token") ?? "";
+  const token = useQueryParam("token");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
@@ -60,6 +60,8 @@ function SetPassword({ kind }: { kind: "invite" | "reset" }) {
       setBusy(false);
     }
   }
+
+  if (token === undefined) return null; // not read yet
 
   if (!token) {
     return (
@@ -127,9 +129,7 @@ function SetPassword({ kind }: { kind: "invite" | "reset" }) {
 export function SetPasswordPage({ kind }: { kind: "invite" | "reset" }) {
   return (
     <AuthPage>
-      <Suspense fallback={null}>
-        <SetPassword kind={kind} />
-      </Suspense>
+      <SetPassword kind={kind} />
     </AuthPage>
   );
 }

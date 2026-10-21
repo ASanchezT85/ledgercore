@@ -3,9 +3,9 @@
 
 "use client";
 
-import { Suspense, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { FlaskConical, KeyRound, Mail } from "lucide-react";
 import {
   AuthCard,
@@ -18,10 +18,10 @@ import {
 } from "@/components/auth-shell";
 import { useLang } from "@/components/language";
 import { AuthError, LockedError, login, logout } from "@/lib/session";
+import { useQueryParam } from "@/lib/use-query-param";
 
 function LoginForm() {
   const router = useRouter();
-  const params = useSearchParams();
   const { t } = useLang();
   const c = t.login;
   const [email, setEmail] = useState("");
@@ -29,7 +29,7 @@ function LoginForm() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const expired = params.get("reason") === "expired";
+  const expired = useQueryParam("reason") === "expired";
 
   async function onSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -134,9 +134,7 @@ function LoginForm() {
 export function LoginView() {
   return (
     <AuthPage>
-      <Suspense fallback={null}>
-        <LoginForm />
-      </Suspense>
+      <LoginForm />
     </AuthPage>
   );
 }
