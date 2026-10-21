@@ -60,6 +60,7 @@ Con `payouts_in_flight`:
 - **Solo `transaction` se procesa en el callback público de conciliación**
   ([ADR-017](adr/ADR-017-public-signed-provider-callbacks.md)): un evento `payout.status` queda `ignored` y no confirma nada
   por sí solo. Quien recibe el callback registra el paso de confirmación o de reversa.
+  La llave de esos avisos está en [aviso del proveedor a ledger](aviso-proveedor-a-ledger.md).
 - **Una cuenta `payouts_in_flight` por proveedor** (y por activo, si el proveedor
   opera más de uno), para que cada saldo en vuelo se concilie contra un banco.
 
