@@ -50,6 +50,24 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Authorized movements on frozen accounts** (`frozen_override`). A `frozen`
+  account rejected everything, but some facts must be recorded whatever the
+  customer does: a payout the bank already paid, a chargeback the PSP already
+  deducted (`POST /v1/transactions/{id}/reverse`), a seizure order. The only way
+  was to unfreeze, record and freeze again, leaving a window in which the
+  customer could move their money. `POST /v1/transactions` and `.../reverse`
+  now take `frozen_override: {"reason": "..."}`: it needs the new
+  `ledger:frozen_override` scope (403 without it; no default key has it, and
+  identity now accepts it when creating an API key, which also documents
+  `scopes` in the contract) and a reason of 1 to 1024 characters (400 without
+  it). It relaxes `frozen` only, never `closed`, on the accounts the request
+  touches: balance, overdraft, periods, metadata and the hash chain are
+  unchanged. Each use that relaxed a frozen account writes a
+  `transaction.frozen_override` audit row (actor, frozen accounts, reason) in
+  the same database transaction. Posted transactions and reversals only:
+  drafts, posting groups, posting events, ledger transfers and holds do not take
+  it. Both OpenAPI copies, TS and PHP SDKs, `docs/invariants.md` (I-10b) and
+  `docs/audit-log.md` updated.
 - **A ledger can require an FX quote for every conversion** (ADR-018). The quote
   check of ADR-013 only ran in posting groups; a plain transaction in several
   assets, and a side of a transfer between ledgers, could convert at any rate (a

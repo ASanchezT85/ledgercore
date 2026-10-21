@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -265,6 +266,23 @@ type CreateTransactionInput struct {
 	// AdjustsPeriodID makes the transaction an adjustment of that closed
 	// period of the ledger (see domain.CheckPeriod).
 	AdjustsPeriodID *uuid.UUID
+	// FrozenOverride, when set, is the reason (1-1024 characters) for recording
+	// the transaction on frozen accounts. The caller checks the scope.
+	FrozenOverride *string
+}
+
+// MaxFrozenOverrideReason bounds the reason a frozen override must carry.
+const MaxFrozenOverrideReason = 1024
+
+// validFrozenOverride checks the optional override reason and returns it ("" when absent).
+func validFrozenOverride(reason *string) (string, error) {
+	if reason == nil {
+		return "", nil
+	}
+	if strings.TrimSpace(*reason) == "" || len(*reason) > MaxFrozenOverrideReason {
+		return "", fmt.Errorf("%w: frozen_override.reason must be 1-%d characters", ErrValidation, MaxFrozenOverrideReason)
+	}
+	return *reason, nil
 }
 
 // CreateTransaction validates the double-entry invariant and persists the
@@ -287,6 +305,13 @@ func (s *Service) CreateTransaction(ctx context.Context, tenantID uuid.UUID, in 
 	}
 	if in.HoldID != nil && status != domain.TransactionPosted {
 		return domain.Transaction{}, false, fmt.Errorf("%w: hold_id requires status posted", ErrValidation)
+	}
+	override, err := validFrozenOverride(in.FrozenOverride)
+	if err != nil {
+		return domain.Transaction{}, false, err
+	}
+	if override != "" && status != domain.TransactionPosted {
+		return domain.Transaction{}, false, fmt.Errorf("%w: frozen_override requires status posted", ErrValidation)
 	}
 	// Shape and PII here; the ledger's allowlist is checked by the store
 	// before the row — and so the hash chain's canonical form — is written.
@@ -317,6 +342,8 @@ func (s *Service) CreateTransaction(ctx context.Context, tenantID uuid.UUID, in 
 		AdjustsPeriodID: in.AdjustsPeriodID,
 		CreatedAt:       now,
 		Postings:        postings,
+
+		FrozenOverrideReason: override,
 	}
 	if in.EffectiveAt != nil {
 		t.EffectiveAt = in.EffectiveAt.UTC()
@@ -384,6 +411,8 @@ func (s *Service) DiscardTransaction(ctx context.Context, tenantID, id uuid.UUID
 type ReverseTransactionInput struct {
 	IdempotencyKey string // defaults to "reversal-of:<id>"
 	Reason         string
+	// FrozenOverride is the reason for reversing onto frozen accounts, if any.
+	FrozenOverride *string
 }
 
 // ReverseTransaction creates and posts the mirror transaction, marks the
@@ -397,7 +426,11 @@ func (s *Service) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID
 	if len(in.Reason) > 1024 {
 		return domain.Transaction{}, false, fmt.Errorf("%w: reason must be at most 1024 characters", ErrValidation)
 	}
-	return s.store.ReverseTransaction(ctx, tenantID, id, in.IdempotencyKey, in.Reason, s.now())
+	override, err := validFrozenOverride(in.FrozenOverride)
+	if err != nil {
+		return domain.Transaction{}, false, err
+	}
+	return s.store.ReverseTransaction(ctx, tenantID, id, in.IdempotencyKey, in.Reason, override, s.now())
 }
 
 // ---- Accounting periods -----------------------------------------------------------

@@ -536,6 +536,28 @@ type createTransactionRequest struct {
 	// AdjustsPeriodID makes the transaction an adjustment of that closed
 	// accounting period.
 	AdjustsPeriodID *uuid.UUID `json:"adjusts_period_id"`
+	// FrozenOverride records the transaction on frozen accounts; it needs the
+	// ledger:frozen_override scope and a reason.
+	FrozenOverride *frozenOverrideBody `json:"frozen_override"`
+}
+
+// frozenOverrideBody is the explicit, audited way past a frozen account.
+type frozenOverrideBody struct {
+	Reason string `json:"reason"`
+}
+
+// frozenOverride returns the reason of an optional frozen_override, or writes
+// 403 when the token lacks ledger:frozen_override. A missing reason is left to
+// the service (400).
+func frozenOverride(w http.ResponseWriter, r *http.Request, body *frozenOverrideBody) (*string, bool) {
+	if body == nil {
+		return nil, true
+	}
+	if claims, ok := ident.ClaimsFromContext(r.Context()); !ok || !claims.HasScope(ident.ScopeLedgerFrozenOverride) {
+		httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeForbidden, "token is missing the required scope "+ident.ScopeLedgerFrozenOverride)
+		return nil, false
+	}
+	return &body.Reason, true
 }
 
 func (h *handler) createTransaction(w http.ResponseWriter, r *http.Request) {
@@ -552,12 +574,17 @@ func (h *handler) createTransaction(w http.ResponseWriter, r *http.Request) {
 		// The Idempotency-Key header is an accepted alternative to the body field.
 		req.IdempotencyKey = r.Header.Get("Idempotency-Key")
 	}
+	override, ok := frozenOverride(w, r, req.FrozenOverride)
+	if !ok {
+		return
+	}
 	md, err := req.Metadata.toMap()
 	if err != nil {
 		writeErr(w, r, err)
 		return
 	}
 	in := app.CreateTransactionInput{
+		FrozenOverride:  override,
 		LedgerID:        req.LedgerID,
 		IdempotencyKey:  req.IdempotencyKey,
 		Reference:       req.Reference,
@@ -685,8 +712,9 @@ func (h *handler) discardTransaction(w http.ResponseWriter, r *http.Request) {
 }
 
 type reverseTransactionRequest struct {
-	IdempotencyKey string `json:"idempotency_key"`
-	Reason         string `json:"reason"`
+	IdempotencyKey string              `json:"idempotency_key"`
+	Reason         string              `json:"reason"`
+	FrozenOverride *frozenOverrideBody `json:"frozen_override"`
 }
 
 func (h *handler) reverseTransaction(w http.ResponseWriter, r *http.Request) {
@@ -709,9 +737,14 @@ func (h *handler) reverseTransaction(w http.ResponseWriter, r *http.Request) {
 		// The Idempotency-Key header is an accepted alternative to the body field.
 		req.IdempotencyKey = r.Header.Get("Idempotency-Key")
 	}
+	override, ok := frozenOverride(w, r, req.FrozenOverride)
+	if !ok {
+		return
+	}
 	t, replayed, err := h.svc.ReverseTransaction(r.Context(), tenantID, id, app.ReverseTransactionInput{
 		IdempotencyKey: req.IdempotencyKey,
 		Reason:         req.Reason,
+		FrozenOverride: override,
 	})
 	if err != nil {
 		writeErr(w, r, err)

@@ -868,6 +868,13 @@ func insertTransactionTx(ctx context.Context, tx pgx.Tx, t domain.Transaction) e
 // transaction, so a movement never lands on an account frozen mid-flight,
 // while other postings (which only share-lock too) are not serialised here.
 func lockPostingAccounts(ctx context.Context, tx pgx.Tx, ledgerID uuid.UUID, postings []domain.Posting) (map[uuid.UUID]domain.Account, error) {
+	return lockPostingAccountsOverride(ctx, tx, ledgerID, postings, false)
+}
+
+// lockPostingAccountsOverride is lockPostingAccounts that, with frozenOverride,
+// also accepts frozen accounts. Closed accounts are rejected either way. The
+// caller finds the frozen ones it relaxed with frozenAccountIDs.
+func lockPostingAccountsOverride(ctx context.Context, tx pgx.Tx, ledgerID uuid.UUID, postings []domain.Posting, frozenOverride bool) (map[uuid.UUID]domain.Account, error) {
 	ids := make([]uuid.UUID, 0, len(postings))
 	seen := make(map[uuid.UUID]bool, len(postings))
 	for _, p := range postings {
@@ -900,11 +907,41 @@ func lockPostingAccounts(ctx context.Context, tx pgx.Tx, ledgerID uuid.UUID, pos
 		if a.LedgerID != ledgerID {
 			return nil, fmt.Errorf("%w: account %s belongs to another ledger", app.ErrValidation, id)
 		}
-		if err := a.CheckActive(); err != nil {
+		if err := a.CheckMovable(frozenOverride); err != nil {
 			return nil, err
 		}
 	}
 	return found, nil
+}
+
+// frozenAccountIDs lists, in id order, the frozen accounts among those locked.
+func frozenAccountIDs(accounts map[uuid.UUID]domain.Account) []string {
+	var out []string
+	for id, a := range accounts {
+		if a.Status == domain.AccountFrozen {
+			out = append(out, id.String())
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// auditFrozenOverride records, in the movement's own database transaction, that
+// a frozen-account override relaxed the check. No frozen account touched means
+// nothing was relaxed, so no row.
+func auditFrozenOverride(ctx context.Context, tx pgx.Tx, t domain.Transaction, accounts map[uuid.UUID]domain.Account, extra map[string]any) error {
+	frozen := frozenAccountIDs(accounts)
+	if t.FrozenOverrideReason == "" || len(frozen) == 0 {
+		return nil
+	}
+	after := map[string]any{"frozen_accounts": frozen, "reason": t.FrozenOverrideReason}
+	for k, v := range extra {
+		after[k] = v
+	}
+	return audit.Record(ctx, tx, audit.Event{
+		TenantID: t.TenantID, Action: "transaction.frozen_override", ResourceType: "transaction",
+		ResourceID: t.ID.String(), After: after,
+	})
 }
 
 // checkPostable rejects a new movement on an aggregate account, in posting
@@ -965,7 +1002,9 @@ func transactionFingerprint(t domain.Transaction) []byte {
 		PostingGroupID  *uuid.UUID `json:"posting_group_id,omitempty"`
 		PostingRuleID   *uuid.UUID `json:"posting_rule_id,omitempty"`
 		TransferID      *uuid.UUID `json:"transfer_id,omitempty"`
+		FrozenOverride  string     `json:"frozen_override,omitempty"`
 	}{
+		FrozenOverride:  t.FrozenOverrideReason,
 		HoldID:          t.HoldID,
 		AdjustsPeriodID: t.AdjustsPeriodID,
 		PostingGroupID:  t.PostingGroupID,
@@ -1113,7 +1152,7 @@ func createTransactionTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, f
 			return domain.Transaction{}, false, fmt.Errorf("%w: use a posting group or a ledger transfer with fx", domain.ErrFXQuoteRequired)
 		}
 	}
-	accounts, err := lockPostingAccounts(ctx, tx, t.LedgerID, t.Postings)
+	accounts, err := lockPostingAccountsOverride(ctx, tx, t.LedgerID, t.Postings, t.FrozenOverrideReason != "")
 	if err != nil {
 		return domain.Transaction{}, false, err
 	}
@@ -1158,6 +1197,9 @@ func createTransactionTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, f
 	}
 	// 5. Idempotency record with the response snapshot and payload fingerprint.
 	if err := storeIdempotentResponse(ctx, tx, t.TenantID, t.IdempotencyKey, 201, t, fingerprint); err != nil {
+		return domain.Transaction{}, false, err
+	}
+	if err := auditFrozenOverride(ctx, tx, t, accounts, nil); err != nil {
 		return domain.Transaction{}, false, err
 	}
 	return t, false, nil
@@ -1374,13 +1416,15 @@ func negate(deltas []domain.BalanceDelta) []domain.BalanceDelta {
 // which transaction is being reversed and with what reason. Reusing a reversal
 // idempotency key with a different target or reason is a conflict (409), while
 // a genuine retry of the same reversal replays the stored result.
-func reverseFingerprint(originalID uuid.UUID, reason string) []byte {
+func reverseFingerprint(originalID uuid.UUID, reason, frozenOverride string) []byte {
 	canon := struct {
-		ReversesID string `json:"reverses_id"`
-		Reason     string `json:"reason"`
+		ReversesID     string `json:"reverses_id"`
+		Reason         string `json:"reason"`
+		FrozenOverride string `json:"frozen_override,omitempty"`
 	}{
-		ReversesID: originalID.String(),
-		Reason:     reason,
+		ReversesID:     originalID.String(),
+		Reason:         reason,
+		FrozenOverride: frozenOverride,
 	}
 	body, _ := json.Marshal(canon)
 	sum := sha256.Sum256(body)
@@ -1393,13 +1437,13 @@ func reverseFingerprint(originalID uuid.UUID, reason string) []byte {
 // the same (target, reason) replays the stored reversal; a reused key with a
 // different target/reason is an idempotency conflict. The bool result reports a
 // replay.
-func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, idempotencyKey, reason string, now time.Time) (domain.Transaction, bool, error) {
+func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, idempotencyKey, reason, frozenOverride string, now time.Time) (domain.Transaction, bool, error) {
 	// The effective key matches domain.Reverse's default when none is supplied.
 	effectiveKey := idempotencyKey
 	if effectiveKey == "" {
 		effectiveKey = domain.ReversalReferencePrefix + id.String()
 	}
-	fingerprint := reverseFingerprint(id, reason)
+	fingerprint := reverseFingerprint(id, reason, frozenOverride)
 
 	var out domain.Transaction
 	replayed := false
@@ -1443,7 +1487,8 @@ func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, 
 		if reason != "" {
 			rev.Description += ": " + reason
 		}
-		accounts, err := lockPostingAccounts(ctx, tx, original.LedgerID, rev.Postings)
+		rev.FrozenOverrideReason = frozenOverride
+		accounts, err := lockPostingAccountsOverride(ctx, tx, original.LedgerID, rev.Postings, frozenOverride != "")
 		if err != nil {
 			return err
 		}
@@ -1480,7 +1525,7 @@ func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, 
 			return err
 		}
 		out = rev
-		return nil
+		return auditFrozenOverride(ctx, tx, rev, accounts, map[string]any{"reverses": original.ID.String()})
 	})
 	if err != nil {
 		// Concurrent duplicate reversal: another request with the same key won

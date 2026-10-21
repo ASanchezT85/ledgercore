@@ -70,7 +70,7 @@ servicio contra su propio JWKS usando ese middleware.
   "sub": "api_key:<uuid de la key>",
   "tenant_id": "<uuid del tenant>",
   "env": "sandbox | live",
-  "scopes": ["ledger:read", "ledger:write"],
+  "scopes": ["ledger:read", "ledger:write"],  // ledger:frozen_override solo si la key se creó con él
   "iss": "ledgercore-identity",
   "iat": 1753372800,
   "exp": 1753373700

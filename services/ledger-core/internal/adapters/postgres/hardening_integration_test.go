@@ -295,16 +295,16 @@ func TestReverseIdempotencyFingerprint(t *testing.T) {
 	}
 
 	key := "rev-key-" + uuid.NewString()
-	rev, replayed, err := s.ReverseTransaction(ctx, f.tenantID, tx.ID, key, "customer refund", time.Now().UTC())
+	rev, replayed, err := s.ReverseTransaction(ctx, f.tenantID, tx.ID, key, "customer refund", "", time.Now().UTC())
 	if err != nil || replayed {
 		t.Fatalf("first reverse: replayed=%v err=%v", replayed, err)
 	}
 	// Same key + same reason -> replay the stored reversal.
-	if again, replayed, err := s.ReverseTransaction(ctx, f.tenantID, tx.ID, key, "customer refund", time.Now().UTC()); err != nil || !replayed || again.ID != rev.ID {
+	if again, replayed, err := s.ReverseTransaction(ctx, f.tenantID, tx.ID, key, "customer refund", "", time.Now().UTC()); err != nil || !replayed || again.ID != rev.ID {
 		t.Fatalf("same reversal retry = (%v, replayed=%v, %v), want original id and replayed=true", again.ID, replayed, err)
 	}
 	// Same key + DIFFERENT reason -> 409 conflict.
-	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, tx.ID, key, "different reason", time.Now().UTC()); !errors.Is(err, app.ErrIdempotencyConflict) {
+	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, tx.ID, key, "different reason", "", time.Now().UTC()); !errors.Is(err, app.ErrIdempotencyConflict) {
 		t.Fatalf("reversal key reused with different reason: err=%v, want ErrIdempotencyConflict", err)
 	}
 }

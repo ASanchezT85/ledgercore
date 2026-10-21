@@ -437,3 +437,14 @@ func TestJWKSListsActiveKeys(t *testing.T) {
 		t.Errorf("jwks kid %s not among stored kids %v", k.Kid, kids)
 	}
 }
+
+// ledger:frozen_override is only granted when asked for by name.
+func TestFrozenOverrideScopeIsOptIn(t *testing.T) {
+	if slices.Contains(DefaultScopes, ident.ScopeLedgerFrozenOverride) {
+		t.Fatal("DefaultScopes must not include ledger:frozen_override")
+	}
+	got, err := normalizeScopes([]string{ident.ScopeLedgerWrite, ident.ScopeLedgerFrozenOverride})
+	if err != nil || !slices.Contains(got, ident.ScopeLedgerFrozenOverride) {
+		t.Fatalf("normalizeScopes = (%v, %v), want the override scope accepted", got, err)
+	}
+}

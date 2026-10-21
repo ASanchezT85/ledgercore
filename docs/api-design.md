@@ -81,7 +81,7 @@ the verification transcript:
 | `unbalanced_transaction` | 422 | Debits ≠ credits for some asset |
 | `idempotency_conflict` | 409 | Key reused with a different payload |
 | `insufficient_funds` | 422 | Hold exceeds available balance, or a posting would take an `allow_negative: false` account below zero |
-| `account_inactive` | 422 | Transaction or hold touches a frozen or closed account |
+| `account_inactive` | 422 | Transaction or hold touches a frozen or closed account (a transaction or reversal with `frozen_override` may touch frozen ones) |
 | `account_not_postable` | 422 | Transaction or hold touches a parent account (other accounts live under its `:`-separated name) |
 | `parent_account_has_activity` | 422 | New account would sit under an account that already has postings or active holds |
 | `period_closed` | 422 | Transaction dated in a closed accounting period (`hard_closed`, or `soft_closed` without `adjusts_period_id` naming it) |
