@@ -7,6 +7,16 @@ breaking change; each one is listed here explicitly.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A UUID in metadata no longer reads as a card number.** The PII detector
+  joined the digit groups of a UUID across its dashes, and some of those runs
+  pass Luhn (`…ef47-4898-8818-8331…` read as `47489888188331`). Transactions,
+  posting events and holds that carried their own order id were rejected with
+  `metadata_pii_detected`. Replaying a real production dump hit this on 3 of
+  1,739 orders. UUIDs are now blanked before every PII check, so a card
+  number next to one is still caught.
+
 ### Security
 
 - **Go toolchain 1.27.3** in `go.work` and every module (`toolchain go1.27.3`),
