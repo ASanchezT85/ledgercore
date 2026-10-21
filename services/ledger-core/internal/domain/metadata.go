@@ -188,10 +188,15 @@ var (
 	// A "+" followed by digits and the usual separators; 8-15 digits is the
 	// E.164 range once the separators are dropped.
 	phoneRe = regexp.MustCompile(`\+[0-9][0-9 .()\-]{6,24}[0-9]`)
+	// A UUID is an opaque id, never personal data, but its dash-joined
+	// digits can form a run that passes Luhn (…ef47-4898-8818-8331… reads
+	// as 47489888188331), so UUIDs are blanked before the other checks.
+	uuidRe = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 )
 
 // DetectPII returns the kind of personal data s looks like, or "".
 func DetectPII(s string) string {
+	s = uuidRe.ReplaceAllString(s, " ")
 	switch {
 	case emailRe.MatchString(s):
 		return PIIEmail
