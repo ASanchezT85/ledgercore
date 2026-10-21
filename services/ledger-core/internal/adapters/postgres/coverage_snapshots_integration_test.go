@@ -122,7 +122,7 @@ func TestCoverageSnapshots(t *testing.T) {
 	ctx := apiContext(t, "req-snapshot", "api_key:"+uuid.NewString())
 	now := time.Now().UTC()
 	depositAt(t, s, f, "snap-1", 10_000, now.Add(-3*time.Hour))
-	asOf := now.Add(-1 * time.Hour)
+	asOf := now.Add(-1 * time.Hour).Truncate(time.Microsecond) // the precision timestamptz keeps
 
 	first, err := s.CreateCoverageSnapshot(ctx, f.tenantID, f.ledger.ID, asOf, now)
 	if err != nil {
