@@ -47,6 +47,15 @@ type config struct {
 	authDisabled  bool
 	signupsPerDay int
 	sweepInterval time.Duration
+	consoleURL    string // LEDGERCORE_CONSOLE_URL: base of the links in invitation/reset emails
+	trustXFF      bool   // LEDGERCORE_TRUST_FORWARDED_FOR: lockout reads the client IP from X-Forwarded-For
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
 }
 
 func loadConfig() (config, error) {
@@ -85,6 +94,8 @@ func loadConfig() (config, error) {
 		authDisabled:  os.Getenv("LEDGERCORE_AUTH_DISABLED") == "true",
 		signupsPerDay: signups,
 		sweepInterval: sweep,
+		consoleURL:    envOr("LEDGERCORE_CONSOLE_URL", "http://localhost:3000"),
+		trustXFF:      os.Getenv("LEDGERCORE_TRUST_FORWARDED_FOR") == "true",
 	}, nil
 }
 
@@ -181,6 +192,9 @@ func run() error {
 	}
 
 	svc := app.NewService(store, store, store, issuer)
+	// Console users. Mail goes to the log until the SMTP transport (7.9).
+	authSvc := app.NewAuthService(store, store, issuer, app.LogMailer{}, cfg.consoleURL)
+	slog.Warn("no SMTP transport yet: invitation and password-reset links are written to this service's log", "console_url", cfg.consoleURL)
 
 	// Sandbox self-service: an UNAUTHENTICATED public signup endpoint plus a
 	// TTL sweeper that HARD-DELETES each tenant it created 14 days later,
@@ -197,7 +211,7 @@ func run() error {
 	// key (see requireHardenedSandbox above).
 	var sandbox *app.SandboxService
 	if cfg.env == "sandbox-public" {
-		sandbox = app.NewSandboxService(store, cfg.signupsPerDay)
+		sandbox = app.NewSandboxService(store, cfg.signupsPerDay).WithOwnerInvitations(authSvc)
 		go sandbox.RunSweeper(ctx, cfg.sweepInterval)
 		slog.Warn("public sandbox mode: unauthenticated signups are enabled and tenants expire",
 			"ttl", app.SandboxTTL, "sweep_interval", cfg.sweepInterval)
@@ -226,7 +240,7 @@ func run() error {
 	// *app.SandboxService through the interface parameter would produce a
 	// non-nil interface holding a nil pointer, and the server's `!= nil`
 	// check would register the endpoint and then panic on the first request.
-	api := httpadapter.New(svc, pool, cfg.adminToken)
+	api := httpadapter.New(svc, pool, cfg.adminToken).WithAuth(authSvc, cfg.trustXFF)
 	if sandbox != nil {
 		api = api.WithSandbox(sandbox)
 	}

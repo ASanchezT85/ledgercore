@@ -50,6 +50,37 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Console users** (identity, roadmap 7.2). `users` per tenant (email unique
+  across the platform, Argon2id hash — 19 MiB, t=2, p=1 — and status `invited` /
+  `active` / `disabled`) with five roles mapped to the existing scopes: `owner`
+  and `admin` (read+write everywhere), `operator` (read+write ledger and
+  reconciliation, read webhooks), `viewer` (read ledger and reconciliation),
+  `auditor` (read all three); `ledger:frozen_override` is never granted to a
+  user and a tenant always keeps one active owner. Owners and admins invite by
+  email (one-time token, SHA-256 stored, 7 days) and the invitee sets a password
+  (12–128 characters, not a common one, not the email). Password reset by email
+  (one-time, 1 hour, closes every session). Endpoints: `POST /v1/auth/login`,
+  `/logout`, `GET /v1/auth/session`, `POST /v1/auth/session/token`,
+  `/invitations/accept`, `/password/forgot`, `/password/reset`, `GET /v1/users`,
+  `POST /v1/users/invitations`, `PATCH /v1/users/{id}`,
+  `POST /v1/tenants/{id}/owner-invitations` (admin). Login opens a server-side
+  session (`HttpOnly; Secure; SameSite=Lax` cookie, `X-CSRF-Token` on writes,
+  30-minute idle timeout, 12-hour cap) that mints the same 15-minute JWT the
+  services already validate (`sub` `user:<id>`, scopes from the role). Email goes
+  through a `Mailer` interface whose only implementation logs the message until
+  SMTP (7.9). These endpoints are meant for the console's server: a request with
+  an `Origin` header is refused. The public sandbox signup now also creates the
+  tenant's first `owner` (invited) in the same transaction. See
+  [ADR-021](docs/adr/ADR-021-console-users-and-sessions.md).
+- **Progressive login lockout**, enforced before the password is checked: 5 free
+  failures per account and 20 per IP, then a wait that doubles from 30 s up to
+  15 minutes (`429 rate_limited`, `Retry-After`; not even the right password gets
+  in during the wait). Counters are keyed by a hash of the email / IP, so an
+  unknown account answers exactly like a real one. Sessions carry a `state`
+  (`password_verified` → `active`) as the hook for the second factor of 7.3.
+  Every authentication event is audited (`user.invite`, `user.accept_invitation`,
+  `user.role_change`, `user.disable`, `login.success`, `login.failed`, `logout`,
+  `password.reset_requested`, `password.reset`), without secrets or emails.
 - **Design records for staged movements and provider custody** (docs only, no
   code yet). [ADR-019](docs/adr/ADR-019-staged-movements.md): a `movement`
   groups the holds and transactions of one operation through its stages, with a

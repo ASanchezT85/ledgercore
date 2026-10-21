@@ -17,6 +17,7 @@ import (
 	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/events"
 	"github.com/ASanchezT85/ledgercore/libs/go/pgxutil"
+	"github.com/ASanchezT85/ledgercore/services/identity/internal/app"
 	"github.com/ASanchezT85/ledgercore/services/identity/internal/domain"
 )
 
@@ -27,7 +28,7 @@ import (
 // serialized count (the signups table is locked for the check+insert window
 // so concurrent signups cannot race past the limit). Nothing is persisted if
 // any step fails.
-func (s *Store) ProvisionSandboxTenant(ctx context.Context, email string, t domain.Tenant, k domain.APIKey, dailyLimit int) error {
+func (s *Store) ProvisionSandboxTenant(ctx context.Context, email string, t domain.Tenant, k domain.APIKey, owner *app.Invitation, dailyLimit int) error {
 	return pgxutil.WithSystemTx(ctx, s.pool, func(tx pgx.Tx) error {
 		// Serialize the daily-cap check against concurrent signups.
 		if _, err := tx.Exec(ctx, `LOCK TABLE sandbox_signups IN SHARE ROW EXCLUSIVE MODE`); err != nil {
@@ -67,6 +68,24 @@ func (s *Store) ProvisionSandboxTenant(ctx context.Context, email string, t doma
 				return domain.ErrEmailTaken
 			}
 			return fmt.Errorf("postgres: insert sandbox signup: %w", err)
+		}
+		if owner != nil {
+			if _, err := tx.Exec(ctx,
+				`INSERT INTO users (id, tenant_id, email, role, status, created_at) VALUES ($1, $2, $3, $4, 'invited', $5)`,
+				owner.User.ID, t.ID, owner.User.Email, string(owner.User.Role), owner.User.CreatedAt,
+			); err != nil {
+				if isUnique(err, "users_email_key") {
+					return domain.ErrEmailTaken
+				}
+				return fmt.Errorf("postgres: insert sandbox owner: %w", err)
+			}
+			if err := insertToken(ctx, tx, owner.User, domain.TokenKindInvite, owner.TokenHash, owner.ExpiresAt); err != nil {
+				return fmt.Errorf("postgres: insert owner invitation: %w", err)
+			}
+			return audit.Record(audit.WithActor(ctx, audit.ActorSystem), tx, audit.Event{
+				TenantID: t.ID, Action: "user.invite", ResourceType: "user", ResourceID: owner.User.ID.String(),
+				After: map[string]any{"role": owner.User.Role, "status": owner.User.Status},
+			})
 		}
 		return nil
 	})
@@ -178,6 +197,10 @@ func (s *Store) FinalizeTenantPurge(ctx context.Context, tenantID uuid.UUID) (in
 			return fmt.Errorf("postgres: delete tenant api keys: %w", err)
 		}
 		deletedKeys = del.RowsAffected()
+		// Console users go with the tenant (their sessions and tokens cascade).
+		if _, err := tx.Exec(ctx, `DELETE FROM users WHERE tenant_id = $1`, tenantID); err != nil {
+			return fmt.Errorf("postgres: delete tenant users: %w", err)
+		}
 		return audit.Record(audit.WithActor(ctx, audit.ActorSystem), tx, audit.Event{
 			TenantID: tenantID, Action: "tenant.purge", ResourceType: "tenant", ResourceID: tenantID.String(),
 			Before: map[string]any{"status": domain.TenantStatusPurging},

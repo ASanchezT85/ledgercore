@@ -62,7 +62,7 @@ docker compose -f infra/compose/docker-compose.yml --profile web --profile obs u
 
 | Prefijo | Servicio |
 |---------|----------|
-| `/v1/auth`, `/v1/tenants`, `/v1/api-keys`, `/.well-known` | identity |
+| `/v1/auth`, `/v1/users`, `/v1/tenants`, `/v1/api-keys`, `/.well-known` | identity |
 | `/v1/reconciliation` | reconciliation |
 | `/v1/webhook-subscriptions`, `/v1/webhook-deliveries` | webhooks |
 | resto de `/v1` (prioridad más baja) | ledger-core |

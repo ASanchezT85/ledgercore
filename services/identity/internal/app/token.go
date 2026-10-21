@@ -67,13 +67,19 @@ func NewTokenIssuer(key domain.SigningKey, ttl time.Duration) (*TokenIssuer, err
 
 // Issue signs a token for the given API key / tenant pair.
 func (i *TokenIssuer) Issue(apiKeyID, tenantID uuid.UUID, environment string, scopes []string) (IssuedToken, error) {
+	return i.IssueFor("api_key:"+apiKeyID.String(), tenantID, environment, scopes)
+}
+
+// IssueFor signs a token for an arbitrary subject ("api_key:<id>" or
+// "user:<id>"); the claims are the platform contract either way.
+func (i *TokenIssuer) IssueFor(subject string, tenantID uuid.UUID, environment string, scopes []string) (IssuedToken, error) {
 	now := i.now()
 	claims := tokenClaims{
 		TenantID:    tenantID.String(),
 		Environment: environment,
 		Scopes:      scopes,
 		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   "api_key:" + apiKeyID.String(),
+			Subject:   subject,
 			Issuer:    ident.DefaultIssuer,
 			Audience:  jwt.ClaimStrings(i.audiences),
 			IssuedAt:  jwt.NewNumericDate(now),

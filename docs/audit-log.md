@@ -21,7 +21,16 @@ siguen sin auditarse.
 | identity | `api_key.create` | `POST /v1/api-keys` (admin API) | `admin` | — → environment, name, scopes (sin prefijo ni hash) |
 | identity | `api_key.revoke` | `DELETE /v1/api-keys/{id}` (admin API) | `admin` | `revoked_at: null` → fecha; revocar dos veces no deja segunda fila |
 | identity | `tenant.expire` | barrido de sandbox: anuncia el vencimiento | `system` | — → `purging` |
-| identity | `tenant.purge` | barrido de sandbox: borra las API keys | `system` | `purging` → `purged`, keys borradas |
+| identity | `tenant.purge` | barrido de sandbox: borra las API keys y los usuarios de consola | `system` | `purging` → `purged`, keys borradas |
+| identity | `user.invite` | invitación de un usuario (`POST /v1/users/invitations`, `…/owner-invitations`, signup del sandbox); reenviar deja otra fila | `user:<id>` · `admin` · `system` | — → role, status `invited` (sin email ni token) |
+| identity | `user.accept_invitation` | `POST /v1/auth/invitations/accept` | `user:<id>` | — → status `active`, role |
+| identity | `user.role_change` | `PATCH /v1/users/{id}` con `role` | `user:<id>` | role → role |
+| identity | `user.disable` · `user.enable` | `PATCH /v1/users/{id}` con `status`; deshabilitar cierra sus sesiones | `user:<id>` | status → status |
+| identity | `login.success` | `POST /v1/auth/login` correcto | `user:<id>` | — → state de la sesión (`active` o `password_verified`) |
+| identity | `login.failed` | `POST /v1/auth/login` con contraseña mala (también cuenta inexistente, invitada o deshabilitada); los intentos bloqueados por la espera no dejan fila | `user:<id>` o `anonymous` | — → reason. El recurso de una cuenta inexistente es un prefijo de hash, y el tenant es el nulo |
+| identity | `logout` | `POST /v1/auth/logout` | `user:<id>` | — |
+| identity | `password.reset_requested` | `POST /v1/auth/password/forgot` de una cuenta activa | `user:<id>` | — |
+| identity | `password.reset` | `POST /v1/auth/password/reset` | `user:<id>` | — → sesiones cerradas |
 | ledger-core | `adjustment_request.create` | `POST /v1/adjustment-requests` | `api_key:<id>` (maker) | — → status, approvals, request_hash; un replay idempotente no deja fila |
 | ledger-core | `adjustment_request.approve` | `POST …/{id}/approve` | `api_key:<id>` (checker) | approvals n → n+1; la segunda pasa `pending` → `approved` |
 | ledger-core | `adjustment_request.reject` · `.cancel` | `POST …/{id}/reject` · `/cancel` | `api_key:<id>` | status → `rejected` / `cancelled`; repetirlo no deja fila |

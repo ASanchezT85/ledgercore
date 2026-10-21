@@ -104,6 +104,12 @@ services:
       LEDGERCORE_MASTER_KEY: "${LEDGERCORE_MASTER_KEY:?set the signing-key master key (openssl rand -hex 32)}"
       LEDGERCORE_SANDBOX_SIGNUPS_PER_DAY: "${LEDGERCORE_SANDBOX_SIGNUPS_PER_DAY:-20}"
       LEDGERCORE_SANDBOX_SWEEP_INTERVAL: "${LEDGERCORE_SANDBOX_SWEEP_INTERVAL:-1h}"
+      # Links in invitation / password-reset emails (no SMTP yet: they go to the log).
+      LEDGERCORE_CONSOLE_URL: "https://${LEDGERCORE_DOMAIN:?set the public domain}"
+      # Identity is reachable only through the gateway (which overwrites
+      # X-Forwarded-For with the real client IP) and the console (which forwards
+      # it), so the login lockout can key on it.
+      LEDGERCORE_TRUST_FORWARDED_FOR: "true"
       OTEL_EXPORTER_OTLP_ENDPOINT: "${LEDGERCORE_OTEL_ENDPOINT:-}"
     ports: !override []
 
@@ -136,6 +142,8 @@ services:
       # Server-side fetches go through the internal gateway port; the
       # browser talks to the public domain (same origin, /v1/*).
       NEXT_PUBLIC_API_URL: "https://${LEDGERCORE_DOMAIN:?set the public domain}"
+      # The console's server calls identity's session endpoints directly.
+      LEDGERCORE_IDENTITY_URL: "http://identity:8082"
     ports: !override []
 
   # Profile `obs` (update-demo.sh adds it when LEDGERCORE_OBS=1). Grafana is

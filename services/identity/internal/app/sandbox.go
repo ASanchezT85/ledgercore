@@ -32,7 +32,8 @@ const (
 // SandboxRepository is the persistence port for signup and sweeping;
 // *postgres.Store implements it.
 type SandboxRepository interface {
-	ProvisionSandboxTenant(ctx context.Context, email string, t domain.Tenant, k domain.APIKey, dailyLimit int) error
+	// ProvisionSandboxTenant also stores the owner invitation when owner is not nil.
+	ProvisionSandboxTenant(ctx context.Context, email string, t domain.Tenant, k domain.APIKey, owner *Invitation, dailyLimit int) error
 	ExpiredSandboxTenants(ctx context.Context, now time.Time) ([]domain.Tenant, error)
 	MarkTenantPurging(ctx context.Context, env events.Envelope) error
 	PurgeableTenants(ctx context.Context, cutoff time.Time) ([]uuid.UUID, error)
@@ -41,6 +42,7 @@ type SandboxRepository interface {
 
 // SandboxService implements the self-service sandbox use cases.
 type SandboxService struct {
+	auth       *AuthService // nil: no owner invitation (legacy API-key-only signup)
 	repo       SandboxRepository
 	dailyLimit int
 	now        func() time.Time
@@ -57,6 +59,13 @@ func NewSandboxService(repo SandboxRepository, dailyLimit int) *SandboxService {
 		dailyLimit: dailyLimit,
 		now:        func() time.Time { return time.Now().UTC() },
 	}
+}
+
+// WithOwnerInvitations makes every signup also create the tenant's first
+// owner (invited, with the signup email) and send them the invitation.
+func (s *SandboxService) WithOwnerInvitations(auth *AuthService) *SandboxService {
+	s.auth = auth
+	return s
 }
 
 // SandboxSignup is the result of a successful signup. Secret is the API key
@@ -135,8 +144,23 @@ func (s *SandboxService) Signup(ctx context.Context, email, companyName string) 
 		CreatedAt:   now,
 	}
 
-	if err := s.repo.ProvisionSandboxTenant(ctx, email, tenant, key, s.dailyLimit); err != nil {
+	var owner *Invitation
+	if s.auth != nil {
+		inv, err := s.auth.PrepareInvitation(tenant, email, domain.RoleOwner)
+		if err != nil {
+			return SandboxSignup{}, err
+		}
+		owner = &inv
+	}
+	if err := s.repo.ProvisionSandboxTenant(ctx, email, tenant, key, owner, s.dailyLimit); err != nil {
 		return SandboxSignup{}, err
+	}
+	if owner != nil {
+		// The tenant and its invitation are committed; a failed send is not
+		// fatal: "forgot password" resends the invitation.
+		if err := s.auth.mailer.Send(ctx, owner.Mail); err != nil {
+			slog.Error("send sandbox owner invitation", "tenant_id", tenant.ID, "error", err)
+		}
 	}
 	slog.Info("sandbox tenant provisioned",
 		"tenant_id", tenant.ID, "slug", tenant.Slug, "expires_at", expires)
