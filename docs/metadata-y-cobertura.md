@@ -120,7 +120,8 @@ Por libro y activo (scope `ledger:read`):
   "covered": false,
   "data": [
     { "asset": "USD", "exponent": 2, "customer_assets": "5000",
-      "customer_liabilities": "9700", "covered": false, "shortfall": "4700" }
+      "customer_liabilities": "9700", "customer_receivables": "500",
+      "negative_accounts": 1, "covered": false, "shortfall": "4700" }
   ]
 }
 ```
@@ -130,7 +131,15 @@ Por libro y activo (scope `ledger:read`):
 - `customer_assets`: saldo posteado (débitos − créditos) de las cuentas
   `asset` con `fund_class: customer`.
 - `customer_liabilities`: saldo posteado (créditos − débitos) de las cuentas
-  `liability` con `fund_class: customer`.
+  `liability` con `fund_class: customer`, **sumando solo las que tienen saldo
+  positivo**.
+- `customer_receivables` y `negative_accounts`: lo que queda fuera de lo
+  anterior. Una wallet con `allow_negative` que quedó en rojo (por ejemplo tras
+  un contracargo) es una deuda de ese cliente con la plataforma, no dinero que
+  respalde lo que se les debe a los demás. Se informa aparte: `customer_receivables`
+  es la suma de esos saldos negativos (en positivo) y `negative_accounts`
+  cuántas cuentas son. Nunca restan de `customer_liabilities` ni cuentan como
+  respaldo.
 - No cuentan las cuentas `own`, ni las de patrimonio, ingresos o gastos (aunque
   estén marcadas `customer`), ni los drafts, ni los holds.
 
@@ -140,6 +149,12 @@ de `account_balances`, así que un padre no cuenta dos veces a sus hijas.
 `covered` = `customer_assets ≥ customer_liabilities`; `shortfall` es lo que
 falta (`"0"` si cubre); el `covered` de arriba es verdadero solo si todos los
 activos cubren. Un libro inexistente es 404.
+
+Ejemplo: wallet A en +100, wallet B en −40 y 60 de activo `customer`. Se les
+deben 100 a los clientes con saldo y hay 60 de respaldo: `shortfall` = 40,
+`customer_receivables` = 40, `negative_accounts` = 1. Neteando las wallets daría
+60 contra 60 y "cubierto", escondiendo el hueco. Los activos `customer` sí se
+firman: uno en rojo (un proveedor al que se le debe) resta respaldo.
 
 Recién desplegada la 0017, la demo muestra cada activo **descubierto** por el
 total de sus wallets: es lo correcto hasta marcar `customer` las cuentas de
