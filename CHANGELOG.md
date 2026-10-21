@@ -109,6 +109,12 @@ breaking change; each one is listed here explicitly.
   the event id the customer was credited twice in the simulation. The recipe covers
   the flow, what to do with a `duplicate`, and why `payout.status` (ignored) confirms
   nothing. The reconciliation callback description in OpenAPI links it. No code change.
+- **Retries after a rejection are documented** (`docs/api-design.md`, Idempotency).
+  The idempotency record is written only with a successful posting, so a request
+  rejected with `422 insufficient_funds` stores nothing: the same key sent hours
+  later is evaluated again and executes if money has arrived in the meantime. The
+  section recommends one key per business operation and no blind retry after a
+  `422`. No code change.
 - **`GET /v1/trial-balance?from=`: results of a period.** With `from` and
   `as_of`, each row sums only the movements with `effective_at` in
   `[from, as_of]` (a statement of results for the period). `from` without
