@@ -121,6 +121,22 @@ docker compose exec ledger-core /ledger-core rebuild-balances -tenant <uuid> -le
 docker compose exec ledger-core /ledger-core rebuild-balances -tenant <uuid> -ledger <uuid> -apply
 ```
 
+Con `-apply` primero se verifica la cadena de hashes del libro (la misma
+comprobación que `verify-chain`), dentro de la transacción que reescribe las
+filas. Si la cadena tiene rupturas, el comando se niega: no escribe nada,
+imprime un resumen `refused` con la primera ruptura y sale con código 1. Un
+drift con la cadena rota puede ser la huella de una edición hecha por fuera de
+los guardas, y reconstruir la borraría. El dry run no se niega: su resumen trae
+`chain_breaks` y `first_break`.
+
+Para aplicar igual hace falta `-force` con un motivo obligatorio:
+
+```bash
+docker compose exec ledger-core /ledger-core rebuild-balances -tenant <uuid> -ledger <uuid> -apply -force -reason "<motivo>"
+```
+
+La fila `balances.rebuild` registra `forced`, `reason` y `chain_breaks`.
+
 Toma los locks del posteo en su orden (libro, cuentas por id, filas de saldo)
 y reescribe todo en una transacción; correrlo dos veces no cambia nada. Con
 `-apply` bloquea los movimientos de las cuentas afectadas mientras dura. Cada

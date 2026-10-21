@@ -35,6 +35,19 @@ breaking change; each one is listed here explicitly.
   Both fields are new in the response, OpenAPI and the TypeScript SDK types;
   `docs/metadata-y-cobertura.md` has the rule.
 
+### Changed
+
+- **`rebuild-balances -apply` refuses on a broken journal chain** (ledger-core).
+  A rebuild rewrites the drifted balance rows from the postings; after an edit
+  made around the guards, that drift is the only trace the chain cannot give on
+  its own, and the rebuild would erase it. With `-apply` the ledger's chain is
+  now verified in the same transaction first: if it has breaks, nothing is
+  written, the command prints a `refused` summary with the first break and exits
+  `1`. `-force -reason "<why>"` applies anyway; the reason is required and the
+  `balances.rebuild` audit row records `forced`, `reason` and `chain_breaks`. The
+  dry run is unchanged and its summary now carries `chain_breaks` and
+  `first_break`. A healthy chain applies as before.
+
 ### Added
 
 - **Authorized movements on frozen accounts** (`frozen_override`). A `frozen`

@@ -5,7 +5,9 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -106,7 +108,7 @@ func TestRebuildBalancesFixesDrift(t *testing.T) {
 	}
 
 	// Dry run reports the same and writes nothing.
-	dry, err := s.RebuildBalances(ctx, f.tenantID, f.ledger.ID, nil, false)
+	dry, err := s.RebuildBalances(ctx, f.tenantID, f.ledger.ID, nil, false, nil)
 	if err != nil || len(dry) != 4 {
 		t.Fatalf("dry run = %d rows, %v; want 4", len(dry), err)
 	}
@@ -115,7 +117,7 @@ func TestRebuildBalancesFixesDrift(t *testing.T) {
 	}
 
 	// One account: only cash's two rows.
-	got, err := s.RebuildBalances(ctx, f.tenantID, f.ledger.ID, &f.cash.ID, true)
+	got, err := s.RebuildBalances(ctx, f.tenantID, f.ledger.ID, &f.cash.ID, true, nil)
 	if err != nil || len(got) != 2 {
 		t.Fatalf("rebuild cash = %d rows, %v; want 2", len(got), err)
 	}
@@ -124,7 +126,7 @@ func TestRebuildBalancesFixesDrift(t *testing.T) {
 	}
 
 	// The whole ledger: the rest.
-	if got, err := s.RebuildBalances(ctx, f.tenantID, f.ledger.ID, nil, true); err != nil || len(got) != 2 {
+	if got, err := s.RebuildBalances(ctx, f.tenantID, f.ledger.ID, nil, true, nil); err != nil || len(got) != 2 {
 		t.Fatalf("rebuild ledger = %d rows, %v; want 2", len(got), err)
 	}
 	if disc, err := s.VerifyBalances(ctx, f.tenantID, f.ledger.ID); err != nil || len(disc) != 0 {
@@ -143,7 +145,7 @@ func TestRebuildBalancesFixesDrift(t *testing.T) {
 
 	// Idempotent: nothing to fix, nothing written.
 	before := balanceVersions(t, pool, f.tenantID)
-	if got, err := s.RebuildBalances(ctx, f.tenantID, f.ledger.ID, nil, true); err != nil || len(got) != 0 {
+	if got, err := s.RebuildBalances(ctx, f.tenantID, f.ledger.ID, nil, true, nil); err != nil || len(got) != 0 {
 		t.Fatalf("second rebuild = %+v, %v; want none", got, err)
 	}
 	after := balanceVersions(t, pool, f.tenantID)
@@ -155,11 +157,99 @@ func TestRebuildBalancesFixesDrift(t *testing.T) {
 
 	// Scope errors.
 	other := uuid.New()
-	if _, err := s.RebuildBalances(ctx, f.tenantID, f.ledger.ID, &other, true); !errors.Is(err, app.ErrNotFound) {
+	if _, err := s.RebuildBalances(ctx, f.tenantID, f.ledger.ID, &other, true, nil); !errors.Is(err, app.ErrNotFound) {
 		t.Errorf("unknown account: %v, want ErrNotFound", err)
 	}
-	if _, err := s.RebuildBalances(ctx, uuid.New(), f.ledger.ID, nil, true); !errors.Is(err, app.ErrNotFound) {
+	if _, err := s.RebuildBalances(ctx, uuid.New(), f.ledger.ID, nil, true, nil); !errors.Is(err, app.ErrNotFound) {
 		t.Errorf("ledger of another tenant: %v, want ErrNotFound", err)
+	}
+}
+
+// TestRebuildBalancesRefusesBrokenChain edits a posting behind the guards: the
+// chain breaks and the balances drift. -apply must refuse and write nothing,
+// the dry run must still report the drift, and -force needs a reason; with one
+// it applies, and the audit row keeps the reason and the breaks.
+func TestRebuildBalancesRefusesBrokenChain(t *testing.T) {
+	adminURL := os.Getenv("LEDGERCORE_TEST_ADMIN_URL")
+	if adminURL == "" {
+		t.Skip("LEDGERCORE_TEST_ADMIN_URL is not set; editing history needs a superuser")
+	}
+	s, pool := newTestStore(t)
+	f := newFixture(t, s)
+	ctx := context.Background()
+
+	if _, _, err := s.CreateTransaction(ctx, postedTx(f, "brk-0", 1000)); err != nil {
+		t.Fatalf("post 0: %v", err)
+	}
+	edited, _, err := s.CreateTransaction(ctx, postedTx(f, "brk-1", 1000))
+	if err != nil {
+		t.Fatalf("post 1: %v", err)
+	}
+	tamperer(t, ctx, adminURL)(`UPDATE postings SET amount = amount + 1 WHERE transaction_id = $1 AND direction = 'DEBIT'`, edited.ID)
+
+	_, breaks, err := s.VerifyChain(ctx, f.tenantID, f.ledger.ID)
+	if err != nil || len(breaks) == 0 {
+		t.Fatalf("verify = %+v, %v; want the edit to break the chain", breaks, err)
+	}
+	drifted, err := s.VerifyBalances(ctx, f.tenantID, f.ledger.ID)
+	if err != nil || len(drifted) == 0 {
+		t.Fatalf("balances = %+v, %v; want the edit to drift them", drifted, err)
+	}
+	before := balanceVersions(t, pool, f.tenantID)
+
+	// -apply refuses, and writes nothing.
+	var broken *ChainBrokenError
+	_, err = s.RebuildBalances(ctx, f.tenantID, f.ledger.ID, nil, true, nil)
+	if !errors.As(err, &broken) {
+		t.Fatalf("apply on a broken chain = %v, want ChainBrokenError", err)
+	}
+	if len(broken.Breaks) != len(breaks) {
+		t.Errorf("refusal reports %d breaks, verify found %d", len(broken.Breaks), len(breaks))
+	}
+	if disc, _ := s.VerifyBalances(ctx, f.tenantID, f.ledger.ID); len(disc) != len(drifted) {
+		t.Errorf("refused rebuild changed the drift: %d rows, want %d", len(disc), len(drifted))
+	}
+	after := balanceVersions(t, pool, f.tenantID)
+	for k, v := range before {
+		if after[k] != v {
+			t.Errorf("refused rebuild bumped %s: version %d -> %d", k, v, after[k])
+		}
+	}
+
+	// The dry run still reports the drift, and changes nothing.
+	if dry, err := s.RebuildBalances(ctx, f.tenantID, f.ledger.ID, nil, false, nil); err != nil || len(dry) != len(drifted) {
+		t.Fatalf("dry run = %d rows, %v; want %d", len(dry), err, len(drifted))
+	}
+
+	// -force needs a reason.
+	if _, err := s.RebuildBalances(ctx, f.tenantID, f.ledger.ID, nil, true, &ChainOverride{Reason: " "}); err == nil {
+		t.Fatal("forced rebuild without a reason was accepted")
+	}
+
+	// -force with a reason applies, and the audit row keeps the reason.
+	const reason = "entry 2 edited by hand, confirmed with the bank"
+	if got, err := s.RebuildBalances(ctx, f.tenantID, f.ledger.ID, nil, true, &ChainOverride{Reason: reason}); err != nil || len(got) != len(drifted) {
+		t.Fatalf("forced rebuild = %d rows, %v; want %d", len(got), err, len(drifted))
+	}
+	if disc, _ := s.VerifyBalances(ctx, f.tenantID, f.ledger.ID); len(disc) != 0 {
+		t.Fatalf("forced rebuild left %d rows of drift", len(disc))
+	}
+	var rebuilds []map[string]any
+	for _, e := range auditTrail(t, pool, f.tenantID) {
+		if e.Action != "balances.rebuild" {
+			continue
+		}
+		var got map[string]any
+		if err := json.Unmarshal(e.After, &got); err != nil {
+			t.Fatalf("audit after: %v", err)
+		}
+		rebuilds = append(rebuilds, got)
+	}
+	if len(rebuilds) != 1 {
+		t.Fatalf("%d balances.rebuild rows, want 1 (the forced apply only)", len(rebuilds))
+	}
+	if rebuilds[0]["forced"] != true || rebuilds[0]["reason"] != reason || rebuilds[0]["chain_breaks"] != float64(len(breaks)) {
+		t.Errorf("audit row = %v, want forced, the reason and %d chain breaks", rebuilds[0], len(breaks))
 	}
 }
 
@@ -207,7 +297,7 @@ func TestRebuildBalancesUnderConcurrentTraffic(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := s.RebuildBalances(ctx, f.tenantID, f.ledger.ID, nil, true)
+			_, err := s.RebuildBalances(ctx, f.tenantID, f.ledger.ID, nil, true, nil)
 			errs <- err
 		}()
 	}

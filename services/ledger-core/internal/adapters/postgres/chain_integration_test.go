@@ -274,6 +274,31 @@ func TestEntryCanonicalMatchesDocumentedFormat(t *testing.T) {
 	}
 }
 
+// tamperer returns a function that runs one statement as the superuser in
+// adminURL, behind the guards: replica role, so no ordinary trigger fires.
+func tamperer(t *testing.T, ctx context.Context, adminURL string) func(sql string, args ...any) {
+	t.Helper()
+	admin, err := pgxutil.NewPool(ctx, adminURL, "ledger")
+	if err != nil {
+		t.Fatalf("admin pool: %v", err)
+	}
+	t.Cleanup(admin.Close)
+	return func(sql string, args ...any) {
+		t.Helper()
+		if err := pgxutil.WithSystemTx(ctx, admin, func(tx pgx.Tx) error {
+			// replica: no ordinary trigger fires, so neither the append-only
+			// guards nor the chain trigger stand in the way.
+			if _, err := tx.Exec(ctx, `SET LOCAL session_replication_role = replica`); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, sql, args...)
+			return err
+		}); err != nil {
+			t.Fatalf("tamper %q: %v", sql, err)
+		}
+	}
+}
+
 // TestVerifyChainDetectsTampering edits history behind the guards, as only a
 // superuser can, and checks that the verifier names the broken link — and that
 // a suffix rewritten consistently is still caught by an earlier anchor.
@@ -299,25 +324,7 @@ func TestVerifyChainDetectsTampering(t *testing.T) {
 		t.Fatalf("anchor head = %+v, %v", anchor, err)
 	}
 
-	admin, err := pgxutil.NewPool(ctx, adminURL, "ledger")
-	if err != nil {
-		t.Fatalf("admin pool: %v", err)
-	}
-	t.Cleanup(admin.Close)
-	tamper := func(sql string, args ...any) {
-		t.Helper()
-		if err := pgxutil.WithSystemTx(ctx, admin, func(tx pgx.Tx) error {
-			// replica: no ordinary trigger fires, so neither the append-only
-			// guards nor the chain trigger stand in the way.
-			if _, err := tx.Exec(ctx, `SET LOCAL session_replication_role = replica`); err != nil {
-				return err
-			}
-			_, err := tx.Exec(ctx, sql, args...)
-			return err
-		}); err != nil {
-			t.Fatalf("tamper %q: %v", sql, err)
-		}
-	}
+	tamper := tamperer(t, ctx, adminURL)
 	firstBreak := func() (int64, string) {
 		t.Helper()
 		_, breaks, err := s.VerifyChain(ctx, f.tenantID, f.ledger.ID)
