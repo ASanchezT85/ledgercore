@@ -43,8 +43,13 @@ Viven en `services/ledger-core/internal/domain/metadata.go` (`DetectPII`).
 | Teléfono | `+` seguido de dígitos y separadores (` ` `.` `(` `)` `-`), con 8 a 15 dígitos en total (rango E.164). | Un monto o código escrito con `+` delante. Un teléfono sin `+` no se detecta. |
 | IBAN | Sin espacios y en mayúsculas: código de país del registro IBAN, dos dígitos de control y exactamente la longitud de ese país, que pasa mod 97 (ISO 13616). | ~1 de cada 97 cadenas alfanuméricas con esa forma. |
 
+Antes de cualquier detector se blanquean los UUID (`8-4-4-4-12` hexadecimales): son
+identificadores opacos, y unir sus grupos de dígitos por los guiones podía formar una
+"tarjeta" que pasa Luhn (`…ef47-4898-8818-8331…` se leía como `47489888188331`). Una tarjeta escrita junto a un UUID se
+sigue detectando.
+
 Para no tropezar con ellos: usa identificadores opacos con prefijo
-(`ord_8f3a…`, `cus_42`) en vez de números largos desnudos.
+(`ord_8f3a…`, `cus_42`) o UUID en vez de números largos desnudos.
 
 ### Lista blanca por libro
 

@@ -30,6 +30,13 @@ func TestDetectPII(t *testing.T) {
 		{"ord_123", ""},
 		{"2026-10-19T12:00:00Z", ""},
 		{"0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b", ""},
+		// Ids that used to read as card numbers (6.37): their dash-joined
+		// digit runs pass Luhn, like the production order ids that hit it.
+		{"c38f5a29-ef47-4898-8818-8331faf51811", ""},
+		{"641a686b-8aaa-41d5-8027-17149490d68b", ""},
+		{"3630957f-5563-4050-9504-5b1e7813ed5e", ""},
+		{"C38F5A29-EF47-4898-8818-8331FAF51811", ""},
+		{"order c38f5a29-ef47-4898-8818-8331faf51811 card 4111 1111 1111 1111", PIICard},
 		{"4111111111111112", ""},        // fails Luhn
 		{"1729350000000", ""},           // epoch milliseconds: leading 1
 		{"41111111111111111111111", ""}, // 23 digits: no card is that long
