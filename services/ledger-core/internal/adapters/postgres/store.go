@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -2073,7 +2074,25 @@ func (s *Store) Statement(ctx context.Context, tenantID, accountID uuid.UUID, fr
 // derived account_balances table disagrees (LC integrity verifier). An empty
 // result means the derived table is consistent with its source of truth.
 func (s *Store) VerifyBalances(ctx context.Context, tenantID, ledgerID uuid.UUID) ([]domain.BalanceDiscrepancy, error) {
-	return s.RebuildBalances(ctx, tenantID, ledgerID, nil, false)
+	return s.RebuildBalances(ctx, tenantID, ledgerID, nil, false, nil)
+}
+
+// ChainOverride is the operator's -force on rebuild-balances: rewrite the
+// drifted rows although the journal chain does not verify. Reason is required
+// and goes to the audit row.
+type ChainOverride struct {
+	Reason string
+}
+
+// ChainBrokenError refuses a rebuild with apply whose ledger's journal chain
+// does not verify. The drifted rows may be the only trace of an edit made
+// around the guards; rewriting them would erase it.
+type ChainBrokenError struct {
+	Breaks []domain.ChainBreak
+}
+
+func (e *ChainBrokenError) Error() string {
+	return fmt.Sprintf("journal hash chain is broken (%d breaks): rebuild refused", len(e.Breaks))
 }
 
 // RebuildBalances reports the drift of a ledger's account_balances (or of one
@@ -2081,8 +2100,16 @@ func (s *Store) VerifyBalances(ctx context.Context, tenantID, ledgerID uuid.UUID
 // from postings and active holds in the same transaction, under the posting
 // path's locks (see migration 0013). It returns the drift found before the fix;
 // a second run on a consistent ledger returns nothing and changes nothing.
-func (s *Store) RebuildBalances(ctx context.Context, tenantID, ledgerID uuid.UUID, accountID *uuid.UUID, apply bool) ([]domain.BalanceDiscrepancy, error) {
+//
+// With apply, the ledger's chain is verified in that same transaction first: a
+// broken chain returns a ChainBrokenError and writes nothing, unless override
+// is set. The audit row records the chain's breaks and the override's reason.
+func (s *Store) RebuildBalances(ctx context.Context, tenantID, ledgerID uuid.UUID, accountID *uuid.UUID, apply bool, override *ChainOverride) ([]domain.BalanceDiscrepancy, error) {
+	if apply && override != nil && strings.TrimSpace(override.Reason) == "" {
+		return nil, errors.New("a forced rebuild needs a reason")
+	}
 	var out []domain.BalanceDiscrepancy
+	var chainBreaks int
 	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
 		var one int
 		err := tx.QueryRow(ctx, `SELECT 1 FROM ledgers WHERE id = $1`, ledgerID).Scan(&one)
@@ -2100,6 +2127,16 @@ func (s *Store) RebuildBalances(ctx context.Context, tenantID, ledgerID uuid.UUI
 			if err != nil {
 				return err
 			}
+		}
+		if apply {
+			breaks, err := verifyChainTx(ctx, tx, ledgerID)
+			if err != nil {
+				return err
+			}
+			if len(breaks) > 0 && override == nil {
+				return &ChainBrokenError{Breaks: breaks}
+			}
+			chainBreaks = len(breaks)
 		}
 		rows, err := tx.Query(ctx, `SELECT * FROM rebuild_account_balances($1, $2, $3)`, ledgerID, accountID, apply)
 		if err != nil {
@@ -2126,9 +2163,16 @@ func (s *Store) RebuildBalances(ctx context.Context, tenantID, ledgerID uuid.UUI
 		if !apply {
 			return nil
 		}
+		after := map[string]any{
+			"account_id": accountID, "drifted_rows": len(out), "chain_breaks": chainBreaks,
+			"forced": override != nil, "reason": "",
+		}
+		if override != nil {
+			after["reason"] = override.Reason
+		}
 		return audit.Record(ctx, tx, audit.Event{
 			TenantID: tenantID, Action: "balances.rebuild", ResourceType: "ledger", ResourceID: ledgerID.String(),
-			After: map[string]any{"account_id": accountID, "drifted_rows": len(out)},
+			After: after,
 		})
 	})
 	return out, err
@@ -2198,21 +2242,29 @@ func (s *Store) VerifyChain(ctx context.Context, tenantID, ledgerID uuid.UUID) (
 			return fmt.Errorf("ledger %s: %w", ledgerID, app.ErrNotFound)
 		}
 		head = heads[0]
-		rows, err := tx.Query(ctx, `SELECT * FROM verify_ledger_chain($1)`, ledgerID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var b domain.ChainBreak
-			if err := rows.Scan(&b.JournalNumber, &b.TransactionID, &b.Problem, &b.Stored, &b.Expected); err != nil {
-				return err
-			}
-			breaks = append(breaks, b)
-		}
-		return rows.Err()
+		breaks, err = verifyChainTx(ctx, tx, ledgerID)
+		return err
 	})
 	return head, breaks, err
+}
+
+// verifyChainTx returns every broken link of a ledger's chain, in chain order,
+// read within tx (see VerifyChain).
+func verifyChainTx(ctx context.Context, tx pgx.Tx, ledgerID uuid.UUID) ([]domain.ChainBreak, error) {
+	rows, err := tx.Query(ctx, `SELECT * FROM verify_ledger_chain($1)`, ledgerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var breaks []domain.ChainBreak
+	for rows.Next() {
+		var b domain.ChainBreak
+		if err := rows.Scan(&b.JournalNumber, &b.TransactionID, &b.Problem, &b.Stored, &b.Expected); err != nil {
+			return nil, err
+		}
+		breaks = append(breaks, b)
+	}
+	return breaks, rows.Err()
 }
 
 // ChainEntryHash returns the stored entry_hash at a position of a ledger's

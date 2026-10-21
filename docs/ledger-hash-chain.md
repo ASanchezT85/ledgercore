@@ -176,6 +176,17 @@ the first.
 edit an entry *and* re-hash it and every entry after it. The chain is then
 consistent again and `verify-chain` alone passes. That is what anchors are for.
 
+## Rebuilding balances on a broken chain
+
+`rebuild-balances -apply` rewrites `account_balances` from the postings. On a
+broken chain it refuses, in the same transaction that would write: a balance
+that disagrees with the postings is then the only trace of an edit the chain
+did not catch on its own, and rewriting it would erase that trace. It writes
+nothing, prints the first break and exits `1`. `-force -reason "<why>"` rewrites
+anyway; the audit row keeps `forced`, `reason` and `chain_breaks`. The rebuild
+does not repair the chain: run `verify-chain` to see the breaks, and an edited
+entry stays broken after a forced rebuild.
+
 ## Anchoring (daily)
 
 An anchor is the head of each ledger — `journal_number` and `entry_hash` at a

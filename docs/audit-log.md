@@ -33,7 +33,7 @@ revertir una transacción siguen sin auditarse.
 | ledger-core | `hold.capture` | `POST /v1/holds/{id}/capture`, o un pago que lo liquida con `hold_id` en `POST /v1/transactions` (misma transacción de base) | `api_key:<id>` | `active` → `captured`, monto capturado, transacción; el replay idempotente del pago no deja fila |
 | ledger-core | `hold.release` | `POST /v1/holds/{id}/release` | `api_key:<id>` | `active` → `released` |
 | ledger-core | `hold.expire` | barrido de holds vencidos, o una captura/liberación que llega después de `expires_at` ([ADR-016](adr/ADR-016-hold-expiry.md)) | `system` | `active` (con `expires_at`) → `expired`; un hold ya vencido no deja segunda fila |
-| ledger-core | `balances.rebuild` | `ledger-core rebuild-balances … -apply` | `operator` | — → cuenta (si se acotó), filas con deriva; el dry run no deja fila |
+| ledger-core | `balances.rebuild` | `ledger-core rebuild-balances … -apply` | `operator` | — → cuenta (si se acotó), filas con deriva, `chain_breaks`, `forced` y `reason` (con `-force`); el dry run no deja fila, y un apply rechazado por cadena rota tampoco |
 | ledger-core | `tenant.purge` | consumidor de `identity.tenant.expired` | `system` | — → filas borradas; una re-entrega que no borra nada no deja fila |
 | webhooks | `subscription.create` | `POST /v1/webhook-subscriptions` | `api_key:<id>` | — → url, event_types, active (nunca el secreto) |
 | webhooks | `subscription.update` | `PATCH /v1/webhook-subscriptions/{id}` | `api_key:<id>` | url, event_types, active |
