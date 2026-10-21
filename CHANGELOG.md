@@ -50,6 +50,15 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Design records for staged movements and provider custody** (docs only, no
+  code yet). [ADR-019](docs/adr/ADR-019-staged-movements.md): a `movement`
+  groups the holds and transactions of one operation through its stages, with a
+  transit derived from tagged postings on shared transit accounts and the
+  invariant "terminal ⇒ transit = 0" backed by a reconciliation exception; six
+  small PRs to implement it. [ADR-020](docs/adr/ADR-020-one-wallet-provider-exposure.md):
+  one wallet per holder, exposure per provider as a derived view, atomic
+  holder and provider freezes, and loss allocation as a tenant setting with no
+  default (that section is proposed, pending legal review per country).
 - **Authorized movements on frozen accounts** (`frozen_override`). A `frozen`
   account rejected everything, but some facts must be recorded whatever the
   customer does: a payout the bank already paid, a chargeback the PSP already
