@@ -101,6 +101,28 @@ breaking change; each one is listed here explicitly.
   Every authentication event is audited (`user.invite`, `user.accept_invitation`,
   `user.role_change`, `user.disable`, `login.success`, `login.failed`, `logout`,
   `password.reset_requested`, `password.reset`), without secrets or emails.
+
+- **Reproducible safeguarding report** (ledger-core, roadmap 6.33). A regulator asks
+  for the month-end report and that it not change afterwards; neither was possible.
+  `GET /v1/ledgers/{id}/coverage` now takes `as_of` (RFC 3339): the report is rebuilt
+  from postings with `effective_at <= as_of`, like `trial-balance?as_of=`, **with the
+  `fund_class` each account had at `as_of`**. The class history is read from
+  `audit_log` (`account.update` stores before and after), so there is no new
+  history table: the class at T is the `before` of the first change after T, or the
+  current one. Reclassifying an account no longer rewrites past reports (a simulated
+  report went from a shortfall of 0 to 430 after reclassifying a provider).
+  `POST /v1/ledgers/{id}/coverage-snapshots` freezes the report at an `as_of` in an
+  append-only table (`coverage_snapshots`, migration 0026; a trigger refuses UPDATE
+  and DELETE) with a `snapshot_hash`, the SHA-256 of its canonical JSON
+  (`ledgercore.coverage.v1`); `GET` lists and reads them. `anchor-heads` also
+  publishes the id and hash of each ledger's latest snapshot
+  (`ledgercore.anchor.coverage.v1` lines) and `verify-chain -anchor` checks it.
+  Migration 0026 also adds an `audit_log` index by resource. OpenAPI (both copies),
+  TypeScript and PHP SDKs and `docs/metadata-y-cobertura.md` updated. Note for
+  anchor consumers: the anchor file can now hold lines with a second `format`;
+  `verify-chain` handles both, other readers must skip unknown formats.
+
+
 - **Design records for staged movements and provider custody** (docs only, no
   code yet). [ADR-019](docs/adr/ADR-019-staged-movements.md): a `movement`
   groups the holds and transactions of one operation through its stages, with a
@@ -160,6 +182,12 @@ breaking change; each one is listed here explicitly.
   the event id the customer was credited twice in the simulation. The recipe covers
   the flow, what to do with a `duplicate`, and why `payout.status` (ignored) confirms
   nothing. The reconciliation callback description in OpenAPI links it. No code change.
+- **Retries after a rejection are documented** (`docs/api-design.md`, Idempotency).
+  The idempotency record is written only with a successful posting, so a request
+  rejected with `422 insufficient_funds` stores nothing: the same key sent hours
+  later is evaluated again and executes if money has arrived in the meantime. The
+  section recommends one key per business operation and no blind retry after a
+  `422`. No code change.
 - **`GET /v1/trial-balance?from=`: results of a period.** With `from` and
   `as_of`, each row sums only the movements with `effective_at` in
   `[from, as_of]` (a statement of results for the period). `from` without

@@ -309,12 +309,111 @@ func (h *handler) coverage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := h.svc.Coverage(r.Context(), tenantID, id)
+	var asOf *time.Time
+	t, ok := optionalTime(w, r, r.URL.Query().Get("as_of"), "as_of")
+	if !ok {
+		return
+	}
+	if !t.IsZero() {
+		asOf = &t
+	}
+	rows, err := h.svc.Coverage(r.Context(), tenantID, id, asOf)
 	if err != nil {
 		writeErr(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, newCoverageView(id, rows))
+	v := newCoverageView(id, rows)
+	if asOf != nil {
+		utc := asOf.UTC()
+		v.AsOf = &utc
+	}
+	httpx.WriteJSON(w, http.StatusOK, v)
+}
+
+type createCoverageSnapshotRequest struct {
+	AsOf time.Time `json:"as_of"`
+}
+
+// createCoverageSnapshot freezes the ledger's coverage report at as_of.
+func (h *handler) createCoverageSnapshot(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req createCoverageSnapshotRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	snap, err := h.svc.CreateCoverageSnapshot(r.Context(), tenantID, id, req.AsOf)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	writeCoverageSnapshot(w, r, http.StatusCreated, snap)
+}
+
+func (h *handler) getCoverageSnapshot(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	snap, err := h.svc.GetCoverageSnapshot(r.Context(), tenantID, id)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	writeCoverageSnapshot(w, r, http.StatusOK, snap)
+}
+
+func (h *handler) listCoverageSnapshots(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	page, limit, ok := parsePage(w, r)
+	if !ok {
+		return
+	}
+	snaps, err := h.svc.ListCoverageSnapshots(r.Context(), tenantID, id, page)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	snaps, next := httpx.Window(snaps, limit, func(s domain.CoverageSnapshot) httpx.Cursor {
+		return httpx.Cursor{CreatedAt: s.TakenAt, ID: s.ID}
+	})
+	resp := listResponse[coverageSnapshotView]{Data: make([]coverageSnapshotView, 0, len(snaps)), NextCursor: next}
+	for _, s := range snaps {
+		v, err := newCoverageSnapshotView(s)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		resp.Data = append(resp.Data, v)
+	}
+	httpx.WriteJSON(w, http.StatusOK, resp)
+}
+
+func writeCoverageSnapshot(w http.ResponseWriter, r *http.Request, status int, s domain.CoverageSnapshot) {
+	v, err := newCoverageSnapshotView(s)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, status, v)
 }
 
 // ---- accounts -----------------------------------------------------------------

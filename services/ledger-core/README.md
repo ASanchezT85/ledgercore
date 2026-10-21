@@ -65,7 +65,8 @@ header `X-Tenant-Id` si `LEDGERCORE_AUTH_DISABLED=true`):
 | `POST /v1/ledgers` · `GET /v1/ledgers` · `GET /v1/ledgers/{id}` | Libros |
 | `PUT /v1/ledgers/{id}/fx-policy` | `require_fx_quote`: con él activo, una transacción en más de un activo (y una transferencia entre ledgers que convierte) exige cotización — `fx_quote_required` ([ADR-018](../../docs/adr/ADR-018-fx-quote-required.md)) |
 | `PUT /v1/ledgers/{id}/metadata-policy` | Lista blanca de claves de metadata del libro ([docs](../../docs/metadata-y-cobertura.md)) |
-| `GET /v1/ledgers/{id}/coverage` | Cobertura de fondos de clientes por activo: activos `customer` ≥ pasivos `customer` |
+| `GET /v1/ledgers/{id}/coverage` | Cobertura de fondos de clientes por activo: activos `customer` ≥ pasivos `customer`; con `?as_of=` se reconstruye a esa fecha con el `fund_class` vigente entonces |
+| `POST /v1/ledgers/{id}/coverage-snapshots` · `GET /v1/ledgers/{id}/coverage-snapshots` · `GET /v1/coverage-snapshots/{id}` | Foto inmutable del reporte de cobertura a un `as_of`, con `snapshot_hash`; el ancla diaria publica la última de cada libro |
 | `POST /v1/accounts` · `GET /v1/accounts` · `GET /v1/accounts/{id}` | Cuentas |
 | `PATCH /v1/accounts/{id}` | Congelar, descongelar o cerrar una cuenta, o cambiar `allow_negative` o `fund_class` |
 | `GET /v1/accounts/{id}/balances` | Balances por activo (posted/pending/available/held) |

@@ -132,7 +132,8 @@ type coverageRowView struct {
 
 type coverageView struct {
 	LedgerID uuid.UUID         `json:"ledger_id"`
-	Covered  bool              `json:"covered"` // every asset covered
+	AsOf     *time.Time        `json:"as_of,omitempty"` // set when the report was asked for a date
+	Covered  bool              `json:"covered"`         // every asset covered
 	Data     []coverageRowView `json:"data"`
 }
 
@@ -152,6 +153,30 @@ func newCoverageView(ledgerID uuid.UUID, rows []domain.CoverageRow) coverageView
 		v.Covered = v.Covered && r.Covered()
 	}
 	return v
+}
+
+// coverageSnapshotView is a stored coverage report: the same rows /coverage
+// returns plus the snapshot's identity and hash (sha256 of the canonical
+// report, hex).
+type coverageSnapshotView struct {
+	ID           uuid.UUID         `json:"id"`
+	LedgerID     uuid.UUID         `json:"ledger_id"`
+	AsOf         time.Time         `json:"as_of"`
+	TakenAt      time.Time         `json:"taken_at"`
+	TakenBy      string            `json:"taken_by"`
+	SnapshotHash string            `json:"snapshot_hash"`
+	Covered      bool              `json:"covered"`
+	Data         []coverageRowView `json:"data"`
+}
+
+func newCoverageSnapshotView(s domain.CoverageSnapshot) (coverageSnapshotView, error) {
+	rows, err := s.Rows()
+	if err != nil {
+		return coverageSnapshotView{}, err
+	}
+	c := newCoverageView(s.LedgerID, rows)
+	return coverageSnapshotView{ID: s.ID, LedgerID: s.LedgerID, AsOf: s.AsOf, TakenAt: s.TakenAt, TakenBy: s.TakenBy,
+		SnapshotHash: hex.EncodeToString(s.Hash), Covered: c.Covered, Data: c.Data}, nil
 }
 
 type accountView struct {

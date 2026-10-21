@@ -38,6 +38,9 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("PUT /v1/ledgers/{id}/metadata-policy", write(http.HandlerFunc(h.setMetadataPolicy)))
 	api.Handle("PUT /v1/ledgers/{id}/fx-policy", write(http.HandlerFunc(h.setFXPolicy)))
 	api.Handle("GET /v1/ledgers/{id}/coverage", read(http.HandlerFunc(h.coverage)))
+	api.Handle("POST /v1/ledgers/{id}/coverage-snapshots", write(http.HandlerFunc(h.createCoverageSnapshot)))
+	api.Handle("GET /v1/ledgers/{id}/coverage-snapshots", read(http.HandlerFunc(h.listCoverageSnapshots)))
+	api.Handle("GET /v1/coverage-snapshots/{id}", read(http.HandlerFunc(h.getCoverageSnapshot)))
 
 	// Accounts.
 	api.Handle("POST /v1/accounts", write(http.HandlerFunc(h.createAccount)))
@@ -100,15 +103,17 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	// Query parameters are as strict as bodies: anything a route does not list
 	// here is a 400 validation_failed (a route absent from the map takes none).
 	strict := httpx.StrictQuery(api, map[string][]string{
-		"GET /v1/ledgers":               httpx.WithPage(),
-		"GET /v1/accounts":              httpx.WithPage("ledger_id", "type"),
-		"GET /v1/accounts/{id}/entries": httpx.WithPage("asset"),
-		"GET /v1/transactions":          httpx.WithPage("ledger_id", "status"),
-		"GET /v1/periods":               httpx.WithPage("ledger_id"),
-		"GET /v1/adjustment-requests":   httpx.WithPage("ledger_id", "status"),
-		"GET /v1/posting-rules":         httpx.WithPage("ledger_id", "event_type"),
-		"GET /v1/trial-balance":         {"ledger_id", "from", "as_of"},
-		"GET /v1/statements":            httpx.WithPage("account_id", "from", "to"),
+		"GET /v1/ledgers":                         httpx.WithPage(),
+		"GET /v1/ledgers/{id}/coverage":           {"as_of"},
+		"GET /v1/ledgers/{id}/coverage-snapshots": httpx.WithPage(),
+		"GET /v1/accounts":                        httpx.WithPage("ledger_id", "type"),
+		"GET /v1/accounts/{id}/entries":           httpx.WithPage("asset"),
+		"GET /v1/transactions":                    httpx.WithPage("ledger_id", "status"),
+		"GET /v1/periods":                         httpx.WithPage("ledger_id"),
+		"GET /v1/adjustment-requests":             httpx.WithPage("ledger_id", "status"),
+		"GET /v1/posting-rules":                   httpx.WithPage("ledger_id", "event_type"),
+		"GET /v1/trial-balance":                   {"ledger_id", "from", "as_of"},
+		"GET /v1/statements":                      httpx.WithPage("account_id", "from", "to"),
 	})
 
 	auth := ident.RequireAuthConfig(ident.AuthConfig{

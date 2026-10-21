@@ -119,6 +119,28 @@ Keys are scoped per tenant and do not expire. Backed by a unique constraint plus
 a payload fingerprint, not by a check-then-insert — so concurrent duplicates
 cannot both pass. See [`architecture.md`](architecture.md#idempotency).
 
+### Retries after a rejection
+
+A key is recorded only when the request succeeds: the idempotency record is
+written in the same transaction as the posting. A request rejected with
+`422 insufficient_funds` (or any other error) stores nothing, so its key is not
+reserved. Sending the same request again later is evaluated from scratch; if
+money has arrived in the meantime, it executes.
+
+This is how payment APIs normally behave, but it is easy to get wrong in a
+scheduler that keeps retrying a withdrawal:
+
+- **One key per business operation.** A withdrawal the customer asked for gets
+  one key (for example `wd-2026-0042`), reused by every network retry of that
+  same request. An attempt that someone decides to make later is a new
+  operation, with a new key.
+- **Do not retry blindly after a `422`.** A `422` answers about the content or
+  the balance, not about the network. Retrying with the same key only succeeds
+  if the balance changed, and then the money moves without anyone deciding it
+  should. Stop, show the error, or start a new operation on purpose.
+- **Retry the network, not the answer.** Timeouts, `5xx` and `429` are retried
+  with the same key. A `422` is not.
+
 ## Strict request bodies
 
 Every request schema is `additionalProperties: false`, and the handlers enforce
