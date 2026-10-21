@@ -92,6 +92,14 @@ breaking change; each one is listed here explicitly.
   correct and the confirmation posts with the wallet frozen. The `hold_id` and
   `POST /v1/holds` descriptions in OpenAPI now say holds are for short
   authorizations, and golden scenario `D` points to the recipe. No code change.
+- **Recipe for a provider notice booked to the ledger** (`docs/aviso-proveedor-a-ledger.md`).
+  The callback inbox only creates statement rows for reconciliation; the client's
+  integration credits the holder. The idempotency key of that credit is the bank's
+  reference (`external_ref`), not the notice's `event_id`: a provider resend with a
+  new id is a second statement row, flagged `duplicate` by the next run, and keyed by
+  the event id the customer was credited twice in the simulation. The recipe covers
+  the flow, what to do with a `duplicate`, and why `payout.status` (ignored) confirms
+  nothing. The reconciliation callback description in OpenAPI links it. No code change.
 - **`GET /v1/trial-balance?from=`: results of a period.** With `from` and
   `as_of`, each row sums only the movements with `effective_at` in
   `[from, as_of]` (a statement of results for the period). `from` without
