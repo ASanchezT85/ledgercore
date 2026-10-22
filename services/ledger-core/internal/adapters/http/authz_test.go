@@ -215,6 +215,9 @@ func (fakeStore) GetMovement(context.Context, uuid.UUID, uuid.UUID) (domain.Move
 func (fakeStore) ListMovements(context.Context, uuid.UUID, app.MovementFilter, app.Page) ([]domain.Movement, error) {
 	return nil, nil
 }
+func (fakeStore) CloseMovement(context.Context, uuid.UUID, uuid.UUID, domain.MovementStatus, time.Time) (domain.Movement, error) {
+	return domain.Movement{}, nil
+}
 
 func newAuthzHarness(t *testing.T) (http.Handler, func(scopes []string, aud []string) string) {
 	t.Helper()

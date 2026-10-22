@@ -1484,7 +1484,7 @@ func createTransactionTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, f
 			return domain.Transaction{}, false, err
 		}
 		if t.Movement != nil && !opts.deferTransitCheck {
-			if err := checkMovementTransitTx(ctx, tx, t.Movement.ID); err != nil {
+			if err := finishMovementTx(ctx, tx, t.Movement, t.ID, t.CreatedAt); err != nil {
 				return domain.Transaction{}, false, err
 			}
 		}
@@ -1836,7 +1836,7 @@ func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, 
 			return err
 		}
 		if movement != nil {
-			if err := checkMovementTransitTx(ctx, tx, movement.ID); err != nil {
+			if err := finishMovementTx(ctx, tx, movement, rev.ID, now); err != nil {
 				return err
 			}
 		}
@@ -2213,29 +2213,7 @@ func (s *Store) ReleaseHold(ctx context.Context, tenantID, id uuid.UUID, movemen
 		if err := admitHoldMovement(ctx, tx, h, mv, movement, now); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE holds SET status = 'released', updated_at = $2 WHERE id = $1`, id, now); err != nil {
-			return err
-		}
-		if err := releaseHeld(ctx, tx, h); err != nil {
-			return err
-		}
-		payload := app.HoldReleasedEvent{
-			HoldID:     h.ID,
-			LedgerID:   h.LedgerID,
-			AccountID:  h.AccountID,
-			Amount:     app.NewEventMoney(h.Amount),
-			Reason:     "released",
-			ReleasedAt: now,
-		}
-		if err := insertOutbox(ctx, tx, events.TopicHoldReleased, h.TenantID, payload); err != nil {
-			return err
-		}
-		if err := audit.Record(ctx, tx, audit.Event{
-			TenantID: h.TenantID, Action: "hold.release", ResourceType: "hold", ResourceID: h.ID.String(),
-			Before: map[string]any{"status": h.Status},
-			After:  map[string]any{"status": domain.HoldReleased},
-		}); err != nil {
+		if err := releaseHoldTx(ctx, tx, h, "released", now); err != nil {
 			return err
 		}
 		h.Status = domain.HoldReleased
@@ -2246,6 +2224,38 @@ func (s *Store) ReleaseHold(ctx context.Context, tenantID, id uuid.UUID, movemen
 		return domain.Hold{}, expired
 	}
 	return out, mapErr(err)
+}
+
+// releaseHoldTx releases an active hold the caller has locked: an explicit
+// release (reason released) or the close of its movement (movement_closed).
+func releaseHoldTx(ctx context.Context, tx pgx.Tx, h domain.Hold, reason string, now time.Time) error {
+	if _, err := tx.Exec(ctx, `
+		UPDATE holds SET status = 'released', updated_at = $2 WHERE id = $1`, h.ID, now); err != nil {
+		return err
+	}
+	if err := releaseHeld(ctx, tx, h); err != nil {
+		return err
+	}
+	payload := app.HoldReleasedEvent{
+		HoldID:     h.ID,
+		LedgerID:   h.LedgerID,
+		AccountID:  h.AccountID,
+		Amount:     app.NewEventMoney(h.Amount),
+		Reason:     reason,
+		ReleasedAt: now,
+	}
+	if err := insertOutbox(ctx, tx, events.TopicHoldReleased, h.TenantID, payload); err != nil {
+		return err
+	}
+	after := map[string]any{"status": domain.HoldReleased}
+	if reason != "released" {
+		after["reason"] = reason
+	}
+	return audit.Record(ctx, tx, audit.Event{
+		TenantID: h.TenantID, Action: "hold.release", ResourceType: "hold", ResourceID: h.ID.String(),
+		Before: map[string]any{"status": h.Status},
+		After:  after,
+	})
 }
 
 // lockHoldMovement takes the row lock of the movement a capture or release

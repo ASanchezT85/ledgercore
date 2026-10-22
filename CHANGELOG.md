@@ -178,6 +178,28 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Staged movements, step 3: close, transit residual and stage `correct`**
+  (ledger-core, roadmap 6.36, [ADR-019](docs/adr/ADR-019-staged-movements.md)).
+  `POST /v1/movements/{id}/close` with `outcome: completed | failed | cancelled`
+  ends a movement (`completed` needs it captured, else `409
+  movement_stage_invalid`); it is idempotent by outcome (another outcome is `409
+  movement_closed`). A tagged write can close its movement in the same call with
+  `movement.close`. The close releases the movement's active holds
+  (`ledger.hold.released` with the new reason `movement_closed`), and is never
+  refused for leftover transit: it records it as `transit_residual` on the
+  movement (now in `GET /v1/movements` and `/{id}`, `null` when none) and emits
+  the new event **`ledger.movement.closed`**. The only write a closed movement
+  accepts is one at the new stage **`correct`**, with `movement.reason`
+  (1-1024 chars, audited as `movement.correct`), while it holds a residual; the
+  one that brings it back to zero clears it and emits
+  **`ledger.movement.transit_cleared`**. New invariant **I-14**: a terminal
+  movement without a residual has zero transit. Hold writes take neither `close`
+  nor `correct`. Golden scenario: the remittance of the general flow (100 USD,
+  fee 3, spread 1.20, cost 1.50) ends with transit 0 and margin 2.70. Migration
+  `0033`. OpenAPI (both copies), event schemas, TypeScript and PHP SDKs
+  (`movements.close`). Go API note: the store port gains `CloseMovement`.
+  Not yet: reconciliation's `movement_transit_residual` exception (step 4).
+
 - **Provider backing check opens a reconciliation exception** (ledger-core +
   reconciliation, roadmap 6.3 step 2, [ADR-020](docs/adr/ADR-020-one-wallet-provider-exposure.md)).
   ledger-core checks every ledger that has provider accounts every

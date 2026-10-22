@@ -180,8 +180,8 @@ rules make it exact:
   first).
 
 Writes under a movement are in the hash chain (`movement=` and
-`movement_stage=`, canonical form v6; I-2a). "A terminal movement leaves no
-transit" (I-14) arrives with the close, ADR-019 step 3.
+`movement_stage=`, canonical form v6; I-2a). What a terminal movement may leave
+in transit is I-14.
 
 **Enforced by:** DB + App. Migration `0030`: `BEFORE INSERT` trigger on
 `postings` (attribution, constraint `movement_required`), composite foreign keys
@@ -843,6 +843,43 @@ and the webhooks `secret_crypt_test.go`.
 
 **Not guaranteed:** the master key itself is an environment variable, not a
 managed KMS. See the README's Limitations.
+
+## I-14 · A terminal movement leaves no transit, or says how much it left
+
+A staged movement ([ADR-019](adr/ADR-019-staged-movements.md) §4) that reaches
+`completed`, `failed` or `cancelled` with `transit_residual = NULL` has zero
+transit (I-1e) in every asset. Whatever entered the operation left it: to the
+destination, to revenue or to a cost.
+
+The close is never refused because transit is not zero: the outcome is an
+external fact. Instead, in the same database transaction as the status change,
+the close records the transit left, per asset, in `transit_residual` and emits
+`ledger.movement.closed` carrying it (I-12). After the close the only write the
+movement accepts is one at stage `correct`, with a reason, and only while a
+residual is recorded; each one rewrites the residual to the transit it leaves
+(never below zero, I-1e), clears it to `NULL` when that is zero, emitting
+`ledger.movement.transit_cleared`, and writes a `movement.correct` audit row. So
+the residual of a terminal movement always equals its transit, and "no residual"
+always means zero. The close also releases the movement's active holds (reason
+`movement_closed`): no reservation outlives its operation.
+
+The second half of the ADR's I-14, "a non-zero residual always has an open
+exception", is reconciliation's side of the events and arrives with ADR-019
+step 4.
+
+**Enforced by:** App + DB. `closeMovementTx` and `finishMovementTx` (the close,
+`movement.close` on a write and stage `correct`) compute the transit under the
+movement's `FOR UPDATE` row lock, so no write can move it between the figure and
+the status; `domain.Movement.Admit` / `CloseTo` refuse every other write after
+the close. Migrations `0027` and `0033`: a residual only on a closed movement, a
+terminal status that never changes back, and a residual that is `NULL` or a
+non-empty list (never `[]`).
+
+**Tests:** `TestRemittanceGoldenScenario` (the remittance of the general flow:
+100 USD, fee 3, spread 1.20, cost 1.50, closed by its last write with transit 0
+and margin 2.70), `TestCloseRecordsResidualAndCorrectClearsIt`,
+`TestCloseRules`, `TestMovementAdmit`, `TestMovementCloseTo`,
+`TestMovementGuards`, `TestCloseMovementEndpoint`.
 
 ---
 

@@ -66,6 +66,17 @@ func (s *Service) ListMovements(ctx context.Context, tenantID uuid.UUID, filter 
 	return s.store.ListMovements(ctx, tenantID, filter, page)
 }
 
+// CloseMovement ends a movement with outcome completed, failed or cancelled
+// (ADR-019 §2, §4): it releases the movement's active holds and records the
+// transit it still holds as its residual. Closing again with the same outcome
+// returns the movement as it is.
+func (s *Service) CloseMovement(ctx context.Context, tenantID, id uuid.UUID, outcome domain.MovementStatus) (domain.Movement, error) {
+	if !outcome.Terminal() {
+		return domain.Movement{}, fmt.Errorf("%w: outcome must be one of completed|failed|cancelled", ErrValidation)
+	}
+	return s.store.CloseMovement(ctx, tenantID, id, outcome, s.now())
+}
+
 // validMovementRef checks the shape of the `movement` object a write carries
 // (ADR-019); nil means the write names no movement.
 func validMovementRef(ref *domain.MovementRef) error {
@@ -74,6 +85,19 @@ func validMovementRef(ref *domain.MovementRef) error {
 	}
 	if err := ref.Check(); err != nil {
 		return fmt.Errorf("%w: %v", ErrValidation, err)
+	}
+	return nil
+}
+
+// validHoldMovementRef is validMovementRef for the hold writes (create,
+// capture, release), which take neither close nor stage correct: a close
+// releases the movement's holds, and a closed movement has none to settle.
+func validHoldMovementRef(ref *domain.MovementRef) error {
+	if err := validMovementRef(ref); err != nil || ref == nil {
+		return err
+	}
+	if ref.Close != "" || ref.Stage == domain.StageCorrect {
+		return fmt.Errorf("%w: a hold write takes neither movement.close nor stage correct", ErrValidation)
 	}
 	return nil
 }

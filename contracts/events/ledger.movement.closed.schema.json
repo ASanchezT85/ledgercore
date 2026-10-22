@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ledgercore.dev/events/ledger.movement.closed.schema.json",
+  "title": "LedgerMovementClosed",
+  "description": "Payload of ledger.movement.closed: a staged movement became terminal (ADR-019 section 4). transit_residual lists, per asset, the transit the movement still held at the close; an empty list means it held none (I-14). A non-empty residual is what reconciliation turns into a movement_transit_residual exception; ledger.movement.transit_cleared resolves it.",
+  "type": "object",
+  "required": [
+    "movement_id",
+    "ledger_id",
+    "type",
+    "reference",
+    "outcome",
+    "transit_residual",
+    "closed_at"
+  ],
+  "properties": {
+    "movement_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "ledger_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "type": {
+      "type": "string",
+      "description": "The tenant's label for the operation."
+    },
+    "reference": {
+      "type": "string",
+      "description": "The tenant's id for the operation; empty when the movement has none."
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "completed",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "transit_residual": {
+      "type": "array",
+      "items": {
+        "$ref": "envelope.schema.json#money"
+      },
+      "description": "Amounts are positive, string-encoded minor units. Empty when transit was zero in every asset."
+    },
+    "closed_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "movement_id": "0192f1a0-7c3e-7b21-9a4d-5e6f7a8b9c0d",
+      "ledger_id": "1f0a6a2e-9c1b-7f2e-8a11-3c5d7e9f0b21",
+      "type": "remittance",
+      "reference": "order-42",
+      "outcome": "failed",
+      "transit_residual": [
+        {
+          "asset": "USD",
+          "amount": "400"
+        }
+      ],
+      "closed_at": "2026-10-22T10:00:00Z"
+    }
+  ]
+}

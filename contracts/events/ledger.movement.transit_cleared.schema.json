@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ledgercore.dev/events/ledger.movement.transit_cleared.schema.json",
+  "title": "LedgerMovementTransitCleared",
+  "description": "Payload of ledger.movement.transit_cleared: writes at stage correct brought the transit residual of a closed movement back to zero (ADR-019 section 4). transaction_id is the write that cleared it (the last member, for a posting group). Sent once per residual.",
+  "type": "object",
+  "required": [
+    "movement_id",
+    "ledger_id",
+    "transaction_id",
+    "cleared_at"
+  ],
+  "properties": {
+    "movement_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "ledger_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "transaction_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "cleared_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "movement_id": "0192f1a0-7c3e-7b21-9a4d-5e6f7a8b9c0d",
+      "ledger_id": "1f0a6a2e-9c1b-7f2e-8a11-3c5d7e9f0b21",
+      "transaction_id": "0192f1a1-1111-7222-8333-444455556666",
+      "cleared_at": "2026-10-22T11:00:00Z"
+    }
+  ]
+}

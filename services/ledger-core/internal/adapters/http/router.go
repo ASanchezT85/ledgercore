@@ -100,6 +100,7 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("POST /v1/movements", write(http.HandlerFunc(h.openMovement)))
 	api.Handle("GET /v1/movements", read(http.HandlerFunc(h.listMovements)))
 	api.Handle("GET /v1/movements/{id}", read(http.HandlerFunc(h.getMovement)))
+	api.Handle("POST /v1/movements/{id}/close", write(http.HandlerFunc(h.closeMovement)))
 
 	// Holds.
 	api.Handle("POST /v1/holds", write(http.HandlerFunc(h.createHold)))

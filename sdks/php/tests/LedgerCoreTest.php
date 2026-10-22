@@ -758,6 +758,18 @@ final class LedgerCoreTest extends TestCase
         self::assertSame(self::BASE . '/v1/movements/m1', $this->transport->calls[1]['url']);
     }
 
+    public function testMovementClosePostsTheOutcome(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(200, ['id' => 'm1', 'status' => 'failed']);
+
+        $this->client()->movements->close('m1', 'failed');
+
+        self::assertSame('POST', $this->transport->calls[1]['method']);
+        self::assertSame(self::BASE . '/v1/movements/m1/close', $this->transport->calls[1]['url']);
+        self::assertSame(['outcome' => 'failed'], $this->transport->calls[1]['body']);
+    }
+
     public function testMovementListTurnsFiltersIntoQueryParametersAndListAllPages(): void
     {
         $this->transport->queueToken();

@@ -31,7 +31,13 @@ const (
 	// (ADR-020 section 2). Re-sent on every check while the break lasts;
 	// reconciliation opens one exception per break.
 	TopicProviderBackingBroken = "ledger.provider_backing.broken"
-	TopicDiscrepancyDetected   = "recon.discrepancy.detected"
+	// TopicMovementClosed: a staged movement became terminal (ADR-019 §4),
+	// carrying the transit it still held, if any.
+	TopicMovementClosed = "ledger.movement.closed"
+	// TopicMovementTransitCleared: writes at stage correct brought a closed
+	// movement's transit residual back to zero.
+	TopicMovementTransitCleared = "ledger.movement.transit_cleared"
+	TopicDiscrepancyDetected    = "recon.discrepancy.detected"
 	// TopicTenantExpired announces that a sandbox tenant passed its TTL.
 	// Every service owning tenant data consumes it and purges its schema.
 	TopicTenantExpired = "identity.tenant.expired"

@@ -366,10 +366,16 @@ func TestMovementGuards(t *testing.T) {
 	// The lifecycle columns move; nothing else does, and nothing is deleted.
 	for _, ok := range []string{
 		`UPDATE movements SET status = 'authorized', last_stage_at = now() WHERE id = $1`,
-		`UPDATE movements SET status = 'failed', closed_at = now(), transit_residual = '{"USD": 5}' WHERE id = $1`,
+		`UPDATE movements SET status = 'failed', closed_at = now(), transit_residual = '[{"asset": "USD", "amount": "5"}]' WHERE id = $1`,
 	} {
 		if err := tryTenant(pool, f.tenantID, ok, m.ID); err != nil {
 			t.Errorf("%s: %v", ok, err)
+		}
+	}
+	// "No residual" is NULL, never an empty list or another shape (0033).
+	for _, bad := range []string{`'[]'`, `'{"USD": 5}'`} {
+		if err := tryTenant(pool, f.tenantID, `UPDATE movements SET transit_residual = `+bad+` WHERE id = $1`, m.ID); err == nil {
+			t.Errorf("transit_residual = %s was accepted", bad)
 		}
 	}
 	m2 := mustOpen(t, s, newMovement(f, "guard-"+uuid.NewString()))

@@ -32,6 +32,7 @@ import type {
   MetadataInput,
   MetadataPolicy,
   Movement,
+  MovementOutcome,
   MovementRef,
   OpenMovementParams,
   Page,
@@ -665,6 +666,14 @@ export class LedgerCore {
     },
     get: (id: string): Promise<Movement> =>
       this.request(`/v1/movements/${encodeURIComponent(id)}`),
+    /**
+     * Ends the movement with `outcome`, releasing its active holds and
+     * recording any transit left as `transit_residual`. Idempotent by outcome:
+     * the same outcome again returns the movement; another is 409
+     * `movement_closed`.
+     */
+    close: (id: string, outcome: MovementOutcome): Promise<Movement> =>
+      this.request(`/v1/movements/${encodeURIComponent(id)}/close`, { method: "POST", body: { outcome } }),
     /** The tenant's movements, newest first by `opened_at`; every filter is optional. */
     list: (params: ListMovementsParams = {}): Promise<Page<Movement>> =>
       this.request("/v1/movements", {

@@ -42,6 +42,19 @@ final class Movements
     }
 
     /**
+     * Ends the movement with `$outcome` (completed, failed or cancelled),
+     * releasing its active holds and recording any transit left as
+     * `transit_residual`. Idempotent by outcome: the same outcome again
+     * returns the movement; another is 409 `movement_closed`.
+     *
+     * @return array<string, mixed> The movement.
+     */
+    public function close(string $id, string $outcome): array
+    {
+        return $this->client->request('POST', '/v1/movements/' . rawurlencode($id) . '/close', [], ['outcome' => $outcome]);
+    }
+
+    /**
      * The tenant's movements, newest first by `opened_at`. `$status` is a
      * movement status or `open` (every movement that has not ended);
      * `$reference` is an exact match; `$openedBefore` / `$openedAfter` are
