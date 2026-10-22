@@ -130,15 +130,15 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 		"GET /v1/ledgers/{id}/exposure-matrix":    {"as_of"},
 		"GET /v1/ledgers/{id}/coverage-snapshots": httpx.WithPage(),
 		"GET /v1/accounts":                        httpx.WithPage("ledger_id", "type"),
-		"GET /v1/accounts/{id}/entries":           httpx.WithPage("asset"),
-		"GET /v1/transactions":                    httpx.WithPage("ledger_id", "status"),
+		"GET /v1/accounts/{id}/entries":           httpx.WithPage("asset", "metadata_key", "metadata_value"),
+		"GET /v1/transactions":                    httpx.WithPage("ledger_id", "status", "account_id", "metadata_key", "metadata_value"),
 		"GET /v1/periods":                         httpx.WithPage("ledger_id"),
 		"GET /v1/adjustment-requests":             httpx.WithPage("ledger_id", "status"),
 		"GET /v1/posting-rules":                   httpx.WithPage("ledger_id", "event_type"),
 		"GET /v1/movements":                       httpx.WithPage("ledger_id", "status", "type", "reference", "opened_before", "opened_after"),
 		"GET /v1/movements/summary":               {"ledger_id", "from", "to"},
 		"GET /v1/trial-balance":                   {"ledger_id", "from", "as_of"},
-		"GET /v1/statements":                      httpx.WithPage("account_id", "from", "to"),
+		"GET /v1/statements":                      httpx.WithPage("account_id", "from", "to", "metadata_key", "metadata_value"),
 	})
 
 	auth := ident.RequireAuthConfig(ident.AuthConfig{

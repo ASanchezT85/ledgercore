@@ -17,11 +17,22 @@ breaking change; each one is listed here explicitly.
   `parent_movement_id` to open a return of a completed movement, built on
   the partial linked reversal of 6.12. New `GET /v1/movements/summary` sums
   closed movements by type and asset over `[from, to)` on `closed_at`.
-  Migration ledger-core `0036` (index on `parent_movement_id`). Acceptance:
+  Migration ledger-core `0037` (index on `parent_movement_id`). Acceptance:
   the replay of the 1,739 orders rerun with movements and **one** transit
   account (was 1,658) leaves 0 of 1,412 terminal movements with transit, and
   the summary's revenue matches the replay's to the cent; the claim is also
   pinned by a golden test, `TestReplayOneTransitAccount`.
+
+- **Per-holder history and metadata queries** (ledger-core, roadmap 6.7).
+  `GET /v1/statements` and `GET /v1/accounts/{id}/entries` accept a parent
+  account and cover its whole subtree; statement entries now carry
+  `account_id` and `account_path`. `GET /v1/transactions` takes `account_id`
+  (the account or its subtree) and, together with statements and entries,
+  `metadata_key` + `metadata_value`: an exact match on transaction metadata
+  (on a statement it limits opening, entries and closing, i.e. the balance of
+  one order or category inside a shared account). The pair goes through the
+  write-side metadata rules, so PII is refused with `metadata_pii_detected`.
+  Migration `0036` adds a GIN index on `transactions.metadata`.
 
 - **Partial linked reversals** (ledger-core, roadmap 6.12).
   `POST /v1/transactions/{id}/reverse` takes `amount` to reverse part of a

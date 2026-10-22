@@ -61,7 +61,7 @@ func (poisonStore) FreezeProvider(context.Context, uuid.UUID, uuid.UUID, string,
 func (poisonStore) GetBalances(context.Context, uuid.UUID, uuid.UUID) (r0 domain.Account, r1 []domain.Balance, err error) {
 	return r0, r1, errPoison
 }
-func (poisonStore) ListEntries(context.Context, uuid.UUID, uuid.UUID, string, app.Page) (r0 []domain.Entry, err error) {
+func (poisonStore) ListEntries(context.Context, uuid.UUID, uuid.UUID, string, *app.MetadataMatch, app.Page) (r0 []domain.Entry, err error) {
 	return r0, errPoison
 }
 func (poisonStore) CreateTransaction(context.Context, domain.Transaction) (r0 domain.Transaction, r1 bool, err error) {
@@ -118,7 +118,7 @@ func (poisonStore) SetMovementPolicy(context.Context, uuid.UUID, uuid.UUID, time
 func (poisonStore) TrialBalance(context.Context, uuid.UUID, uuid.UUID, *time.Time, *time.Time) (r0 domain.TrialBalance, err error) {
 	return r0, errPoison
 }
-func (poisonStore) Statement(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time, app.Page) (r0 domain.Statement, err error) {
+func (poisonStore) Statement(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time, *app.MetadataMatch, app.Page) (r0 domain.Statement, err error) {
 	return r0, errPoison
 }
 func (poisonStore) ProviderAccountBalances(context.Context, uuid.UUID) (r0 []domain.ProviderAccountBalance, err error) {

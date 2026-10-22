@@ -439,7 +439,7 @@ Two variants of (c) were rejected:
    /v1/movements/summary`, `parent_movement_id` and return movements (partial
    amounts once 6.12 lands). Acceptance: rerun the replay with movements
    instead of 1,658 transit accounts and get the same C2 result (0 of 1,412).
-   **Done** (migration `0036`, an index on `parent_movement_id`). As built:
+   **Done** (migration `0037`, an index on `parent_movement_id`). As built:
    - **Figures** are computed on read, one query per page: per asset,
      `transit` (the movement's own, as I-14 judges it), and `revenue`, `cost`
      and `margin` over its transactions and its returns', status `posted` or
