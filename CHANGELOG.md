@@ -9,6 +9,14 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Console: reconciliation on the real service** (console, roadmap 7.11,
+  slice 7). With a session, `/reconciliation` shows the per-source report
+  and launches runs, triages discrepancies (status, severity, owner, note,
+  filters, overdue), creates sources and, per source, imports a CSV
+  statement, records custody balances and settlement batches, publishes
+  match rules, lists callbacks and rotates the callback secret (shown once).
+  Without a session the demo page stays. No backend change.
+
 - **Console: posting rules and webhooks** (console, roadmap 7.11, slice 6).
   `/rules` lists the versions of every posting rule, publishes a new version
   and creates posting groups from a JSON body (their contract is deeply
