@@ -1581,6 +1581,7 @@ type createPostingEventRequest struct {
 	Asset          string               `json:"asset"`
 	Amounts        map[string]string    `json:"amounts"`
 	Accounts       map[string]uuid.UUID `json:"accounts"`
+	HoldID         *uuid.UUID           `json:"hold_id"`
 }
 
 func (h *handler) createPostingEvent(w http.ResponseWriter, r *http.Request) {
@@ -1614,7 +1615,7 @@ func (h *handler) createPostingEvent(w http.ResponseWriter, r *http.Request) {
 	ev, t, replayed, err := h.svc.CreatePostingEvent(r.Context(), tenantID, app.CreatePostingEventInput{
 		LedgerID: req.LedgerID, EventType: req.EventType, IdempotencyKey: req.IdempotencyKey,
 		RuleVersion: req.RuleVersion, Reference: req.Reference, Description: req.Description,
-		EffectiveAt: req.EffectiveAt, Metadata: md,
+		EffectiveAt: req.EffectiveAt, Metadata: md, HoldID: req.HoldID,
 		Params: domain.EventParams{Asset: req.Asset, Amounts: amounts, Accounts: req.Accounts},
 	})
 	if err != nil {
