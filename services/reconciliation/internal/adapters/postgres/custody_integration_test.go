@@ -109,6 +109,30 @@ func TestCustodyBalancesAndSettlementBatches(t *testing.T) {
 		t.Fatalf("B-2 = %+v, %v; want mismatched with an exception and the payout row", b2, err)
 	}
 
+	// B-3: gross 1000, a chargeback of 300 and a refund of 50 (the PSP pays
+	// 650). Both are partial linked reversals of the captures, tagged with the
+	// batch; the payout booking has no link, so it is not counted.
+	rev := func(amt int64, at time.Time) domain.MirrorEntry {
+		e := leg(clearing, domain.DirectionCredit, amt, at, "B-3")
+		orig := uuid.New()
+		e.ReversesID = &orig
+		return e
+	}
+	if err := store.InsertMirrorEntries(ctx, tenantID, []domain.MirrorEntry{
+		leg(clearing, domain.DirectionDebit, 1000, t0, "B-3"),
+		rev(300, t0.Add(time.Hour)),
+		rev(50, t0.Add(2*time.Hour)),
+		leg(clearing, domain.DirectionCredit, 650, t0.Add(3*time.Hour), "B-3"), // payout booking
+	}); err != nil {
+		t.Fatalf("mirror B-3: %v", err)
+	}
+	b3, err := svc.CreateSettlementBatch(ctx, tenantID, domain.SettlementBatch{SourceID: src.ID, BatchRef: "B-3",
+		AccountID: clearing, Asset: "USD", Gross: 1000, Chargebacks: 300, Refunds: 50})
+	if err != nil || b3.Status != domain.BatchOpen || b3.Net() != 650 || b3.Reversed == nil || *b3.Reversed != 350 {
+		t.Fatalf("B-3 = %+v, %v; want open, net 650 and 350 reversed", b3, err)
+	}
+	imp("external_ref,amount,asset,occurred_at\nB-3,6.50,USD,2026-10-03T00:00:00Z\n")
+
 	// The payout of B-1 arrives; the next run settles the batch.
 	imp("external_ref,amount,asset,occurred_at\nB-1,34.00,USD,2026-10-03T00:00:00Z\n")
 	run, err := svc.StartRun(ctx, tenantID, src.ID, 0)
@@ -116,8 +140,8 @@ func TestCustodyBalancesAndSettlementBatches(t *testing.T) {
 		t.Fatalf("run: %v", err)
 	}
 	settled, err := svc.ListSettlementBatches(ctx, tenantID, src.ID, "settled", 10, httpx.Cursor{})
-	if err != nil || len(settled) != 1 || settled[0].ID != b1.ID || settled[0].PayoutExternalID == nil {
-		t.Fatalf("settled batches = %+v, %v; want B-1 with its payout", settled, err)
+	if err != nil || len(settled) != 2 || settled[0].ID != b3.ID || settled[1].ID != b1.ID || settled[0].PayoutExternalID == nil || settled[1].PayoutExternalID == nil {
+		t.Fatalf("settled batches = %+v, %v; want B-3 (chargeback and refund netted) and B-1 with their payouts", settled, err)
 	}
 
 	sums, err := svc.Report(ctx, tenantID)

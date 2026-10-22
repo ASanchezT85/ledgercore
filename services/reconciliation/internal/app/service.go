@@ -63,6 +63,8 @@ type TxStore interface {
 	OpenSettlementBatches(ctx context.Context, sourceID uuid.UUID) ([]domain.SettlementBatch, error)
 	UpdateSettlementBatch(ctx context.Context, b domain.SettlementBatch) error
 	BatchCaptured(ctx context.Context, b domain.SettlementBatch) (int64, error)
+	// BatchReversed sums the credit legs of linked reversals tagged with the batch.
+	BatchReversed(ctx context.Context, b domain.SettlementBatch) (int64, error)
 	ExternalsByRef(ctx context.Context, sourceID uuid.UUID, ref string) ([]domain.ExternalTransaction, error)
 
 	// GetCallback locks the source's callback with that event id.
@@ -488,13 +490,17 @@ func evaluateBatch(ctx context.Context, tx TxStore, b domain.SettlementBatch, ru
 	if err != nil {
 		return b, err
 	}
+	reversed, err := tx.BatchReversed(ctx, b)
+	if err != nil {
+		return b, err
+	}
 	payouts, err := tx.ExternalsByRef(ctx, b.SourceID, b.BatchRef)
 	if err != nil {
 		return b, err
 	}
-	status, payout, why := domain.EvaluateBatch(b, captured, payouts)
+	status, payout, why := domain.EvaluateBatch(b, captured, reversed, payouts)
 	now := time.Now().UTC()
-	b.Status, b.Captured, b.EvaluatedAt = status, &captured, &now
+	b.Status, b.Captured, b.Reversed, b.EvaluatedAt = status, &captured, &reversed, &now
 	if payout != nil {
 		b.PayoutExternalID = &payout.ID
 	}
@@ -505,7 +511,10 @@ func evaluateBatch(ctx context.Context, tx TxStore, b domain.SettlementBatch, ru
 			"asset":               b.Asset,
 			"gross":               strconv.FormatInt(b.Gross, 10),
 			"fees":                strconv.FormatInt(b.Fees, 10),
+			"chargebacks":         strconv.FormatInt(b.Chargebacks, 10),
+			"refunds":             strconv.FormatInt(b.Refunds, 10),
 			"captured":            strconv.FormatInt(captured, 10),
+			"reversed":            strconv.FormatInt(reversed, 10),
 			"detail":              why,
 		})
 		if err := tx.InsertDiscrepancy(ctx, d); err != nil {

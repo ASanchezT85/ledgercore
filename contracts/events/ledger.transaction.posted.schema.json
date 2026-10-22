@@ -28,6 +28,7 @@
       "type": "object",
       "additionalProperties": { "type": "string" }
     },
+    "reverses": { "type": "string", "format": "uuid", "description": "The original transaction when this one is a full or partial reversal." },
     "posted_at": { "type": "string", "format": "date-time" }
   },
   "additionalProperties": false,

@@ -53,8 +53,13 @@ the first reversal.
 - (−) The mirror balance is only as complete as the mirror. Postings from
   before the reconciliation consumer existed, or ledger history the stream has
   lost, make the ledger side short. The stream has no retention limit today.
-- (−) Refunds inside a batch are not netted. Add a `refunds` field when a PSP
-  reports them.
+- (+) Chargebacks and refunds are lines of the batch (6.13):
+  `net = gross − fees − chargebacks − refunds`. The ledger side is the credit
+  legs of *linked reversals* (`reverses` carried by `ledger.transaction.posted`
+  and mirrored as `reverses_id`, recon 0013) tagged with the batch on the
+  clearing account; the payout booking has no link, so it never counts. A
+  chargeback therefore keeps its link to the original deposit (6.12). The two
+  kinds are verified together: the ledger cannot tell them apart.
 - (−) The new exception kinds are not published as
   `recon.discrepancy.detected`, because the event requires a `run_id` and has
   no kind for them. They are visible through the API and the overdue queue.

@@ -53,10 +53,11 @@ func ValidBatchStatus(s BatchStatus) bool {
 const DefaultBatchMetadataKey = "settlement_id"
 
 // SettlementBatch is a PSP settlement report: Gross captured, Fees kept,
-// Net = Gross − Fees paid out to the source's account. It is checked against
-// the ledger (captures tagged with the batch on the clearing account) and
-// against the source's statement (one payout row whose external_ref is
-// BatchRef).
+// Chargebacks and Refunds deducted, Net = Gross − Fees − Chargebacks −
+// Refunds paid out to the source's account. It is checked against the ledger
+// (captures and linked reversals tagged with the batch on the clearing
+// account) and against the source's statement (one payout row whose
+// external_ref is BatchRef).
 type SettlementBatch struct {
 	ID          uuid.UUID
 	TenantID    uuid.UUID
@@ -67,9 +68,15 @@ type SettlementBatch struct {
 	Asset       string
 	Gross       int64
 	Fees        int64
+	// Chargebacks and Refunds are what the PSP netted out of the payout.
+	Chargebacks int64
+	Refunds     int64
 	Status      BatchStatus
-	// Captured is the ledger side at the last evaluation.
+	// Captured and Reversed are the ledger side at the last evaluation:
+	// debit legs tagged with the batch, and credit legs of linked reversals
+	// (the chargebacks and refunds booked against those captures).
 	Captured         *int64
+	Reversed         *int64
 	PayoutExternalID *uuid.UUID
 	DiscrepancyID    *uuid.UUID
 	EvaluatedAt      *time.Time
@@ -77,7 +84,7 @@ type SettlementBatch struct {
 }
 
 // Net is what the PSP pays out.
-func (b SettlementBatch) Net() int64 { return b.Gross - b.Fees }
+func (b SettlementBatch) Net() int64 { return b.Gross - b.Fees - b.Chargebacks - b.Refunds }
 
 // Validate checks a batch before it is stored.
 func (b SettlementBatch) Validate() error {
@@ -90,8 +97,10 @@ func (b SettlementBatch) Validate() error {
 		return fmt.Errorf("metadata_key must be 1 to 64 characters")
 	case b.Asset == "" || len(b.Asset) > 12:
 		return fmt.Errorf("asset is required")
-	case b.Gross < 0 || b.Fees < 0 || b.Fees > b.Gross:
-		return fmt.Errorf("gross and fees must be zero or positive, with fees <= gross")
+	case b.Gross < 0 || b.Fees < 0 || b.Chargebacks < 0 || b.Refunds < 0:
+		return fmt.Errorf("gross, fees, chargebacks and refunds must be zero or positive")
+	case b.Fees > b.Gross || b.Chargebacks > b.Gross-b.Fees || b.Refunds > b.Gross-b.Fees-b.Chargebacks:
+		return fmt.Errorf("fees + chargebacks + refunds must not exceed gross")
 	}
 	return nil
 }
@@ -100,10 +109,11 @@ func (b SettlementBatch) Validate() error {
 // side (debit legs tagged with the batch on the clearing account); payouts
 // are the source's statement rows whose external_ref is the batch ref. With
 // no payout yet the batch stays open: captures and payouts arrive on their
-// own schedule. why explains a mismatch.
-// ponytail: refunds inside a batch are not netted (only debit legs count);
-// add a refunds field when a PSP reports them separately.
-func EvaluateBatch(b SettlementBatch, captured int64, payouts []ExternalTransaction) (status BatchStatus, payout *ExternalTransaction, why string) {
+// own schedule. reversed is the ledger side of chargebacks + refunds (credit
+// legs of linked reversals tagged with the batch). why explains a mismatch.
+// ponytail: the ledger cannot tell a chargeback from a refund, so they are
+// checked together; tag reversals with a kind if the split must be verified.
+func EvaluateBatch(b SettlementBatch, captured, reversed int64, payouts []ExternalTransaction) (status BatchStatus, payout *ExternalTransaction, why string) {
 	switch len(payouts) {
 	case 0:
 		return BatchOpen, nil, ""
@@ -116,9 +126,12 @@ func EvaluateBatch(b SettlementBatch, captured int64, payouts []ExternalTransact
 	case p.Asset != b.Asset:
 		return BatchMismatched, p, fmt.Sprintf("payout is in %s, batch is in %s", p.Asset, b.Asset)
 	case p.Amount != b.Net():
-		return BatchMismatched, p, fmt.Sprintf("payout is %d %s, batch net is %d (gross %d − fees %d)", p.Amount, b.Asset, b.Net(), b.Gross, b.Fees)
+		return BatchMismatched, p, fmt.Sprintf("payout is %d %s, batch net is %d (gross %d − fees %d − chargebacks %d − refunds %d)",
+			p.Amount, b.Asset, b.Net(), b.Gross, b.Fees, b.Chargebacks, b.Refunds)
 	case captured != b.Gross:
 		return BatchMismatched, p, fmt.Sprintf("ledger captured %d %s, batch gross is %d", captured, b.Asset, b.Gross)
+	case reversed != b.Chargebacks+b.Refunds:
+		return BatchMismatched, p, fmt.Sprintf("ledger reversed %d %s through linked reversals, batch chargebacks + refunds is %d", reversed, b.Asset, b.Chargebacks+b.Refunds)
 	}
 	return BatchSettled, p, ""
 }

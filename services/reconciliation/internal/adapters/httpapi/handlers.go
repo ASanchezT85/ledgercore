@@ -203,9 +203,12 @@ type settlementBatchJSON struct {
 	Asset            string     `json:"asset"`
 	Gross            string     `json:"gross"`
 	Fees             string     `json:"fees"`
+	Chargebacks      string     `json:"chargebacks"`
+	Refunds          string     `json:"refunds"`
 	Net              string     `json:"net"`
 	Status           string     `json:"status"`
 	Captured         *string    `json:"captured"`
+	Reversed         *string    `json:"reversed"`
 	PayoutExternalID *uuid.UUID `json:"payout_external_id"`
 	DiscrepancyID    *uuid.UUID `json:"discrepancy_id"`
 	EvaluatedAt      *time.Time `json:"evaluated_at"`
@@ -213,15 +216,18 @@ type settlementBatchJSON struct {
 }
 
 func toSettlementBatchJSON(b domain.SettlementBatch) settlementBatchJSON {
-	var captured *string
-	if b.Captured != nil {
-		c := strconv.FormatInt(*b.Captured, 10)
-		captured = &c
+	str := func(n *int64) *string {
+		if n == nil {
+			return nil
+		}
+		s := strconv.FormatInt(*n, 10)
+		return &s
 	}
 	return settlementBatchJSON{
 		ID: b.ID, SourceID: b.SourceID, BatchRef: b.BatchRef, AccountID: b.AccountID, MetadataKey: b.MetadataKey,
 		Asset: b.Asset, Gross: strconv.FormatInt(b.Gross, 10), Fees: strconv.FormatInt(b.Fees, 10),
-		Net: strconv.FormatInt(b.Net(), 10), Status: string(b.Status), Captured: captured,
+		Chargebacks: strconv.FormatInt(b.Chargebacks, 10), Refunds: strconv.FormatInt(b.Refunds, 10),
+		Net: strconv.FormatInt(b.Net(), 10), Status: string(b.Status), Captured: str(b.Captured), Reversed: str(b.Reversed),
 		PayoutExternalID: b.PayoutExternalID, DiscrepancyID: b.DiscrepancyID, EvaluatedAt: b.EvaluatedAt, CreatedAt: b.CreatedAt,
 	}
 }
@@ -520,6 +526,8 @@ func (s *Server) createSettlementBatch(w http.ResponseWriter, r *http.Request) {
 		Asset       string    `json:"asset"`
 		Gross       string    `json:"gross"`
 		Fees        string    `json:"fees"`
+		Chargebacks string    `json:"chargebacks"`
+		Refunds     string    `json:"refunds"`
 	}
 	if err := httpx.DecodeJSON(w, r, &body); err != nil {
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
@@ -536,9 +544,23 @@ func (s *Server) createSettlementBatch(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if body.Chargebacks == "" {
+		body.Chargebacks = "0"
+	}
+	chargebacks, ok := parseUnits(w, r, "chargebacks", body.Chargebacks)
+	if !ok {
+		return
+	}
+	if body.Refunds == "" {
+		body.Refunds = "0"
+	}
+	refunds, ok := parseUnits(w, r, "refunds", body.Refunds)
+	if !ok {
+		return
+	}
 	b, err := s.svc.CreateSettlementBatch(r.Context(), tenantID, domain.SettlementBatch{
 		SourceID: sourceID, BatchRef: body.BatchRef, AccountID: body.AccountID, MetadataKey: body.MetadataKey,
-		Asset: body.Asset, Gross: gross, Fees: fees,
+		Asset: body.Asset, Gross: gross, Fees: fees, Chargebacks: chargebacks, Refunds: refunds,
 	})
 	if err != nil {
 		writeServiceError(w, r, err)

@@ -71,10 +71,10 @@ func (s *Store) InsertMirrorEntries(ctx context.Context, tenantID uuid.UUID, ent
 			}
 			batch.Queue(`
 				INSERT INTO ledger_entries_mirror
-					(id, tenant_id, transaction_id, account_id, direction, amount, asset, reference, metadata, posted_at)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
+					(id, tenant_id, transaction_id, account_id, direction, amount, asset, reference, metadata, reverses_id, posted_at)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11)
 				ON CONFLICT (id) DO NOTHING`,
-				e.ID, e.TenantID, e.TransactionID, e.AccountID, e.Direction, e.Amount, e.Asset, e.Reference, metaJSON, e.PostedAt,
+				e.ID, e.TenantID, e.TransactionID, e.AccountID, e.Direction, e.Amount, e.Asset, e.Reference, metaJSON, e.ReversesID, e.PostedAt,
 			)
 		}
 		results := tx.SendBatch(ctx, batch)
@@ -693,13 +693,13 @@ func (t *txStore) ListCustodyBalances(ctx context.Context, sourceID uuid.UUID, l
 }
 
 const batchColumns = `id, tenant_id, source_id, batch_ref, account_id, metadata_key, asset, gross, fees,
-	status, captured, payout_external_id, discrepancy_id, evaluated_at, created_at`
+	chargebacks, refunds, status, captured, reversed, payout_external_id, discrepancy_id, evaluated_at, created_at`
 
 func scanBatch(row pgx.Row) (domain.SettlementBatch, error) {
 	var b domain.SettlementBatch
 	var status string
 	if err := row.Scan(&b.ID, &b.TenantID, &b.SourceID, &b.BatchRef, &b.AccountID, &b.MetadataKey, &b.Asset,
-		&b.Gross, &b.Fees, &status, &b.Captured, &b.PayoutExternalID, &b.DiscrepancyID, &b.EvaluatedAt, &b.CreatedAt); err != nil {
+		&b.Gross, &b.Fees, &b.Chargebacks, &b.Refunds, &status, &b.Captured, &b.Reversed, &b.PayoutExternalID, &b.DiscrepancyID, &b.EvaluatedAt, &b.CreatedAt); err != nil {
 		return domain.SettlementBatch{}, err
 	}
 	b.Status = domain.BatchStatus(status)
@@ -711,10 +711,10 @@ func scanBatch(row pgx.Row) (domain.SettlementBatch, error) {
 func (t *txStore) InsertSettlementBatch(ctx context.Context, b domain.SettlementBatch) error {
 	_, err := t.tx.Exec(ctx, `
 		INSERT INTO settlement_batches
-			(id, tenant_id, source_id, batch_ref, account_id, metadata_key, asset, gross, fees, status, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+			(id, tenant_id, source_id, batch_ref, account_id, metadata_key, asset, gross, fees, chargebacks, refunds, status, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
 		b.ID, b.TenantID, b.SourceID, b.BatchRef, b.AccountID, b.MetadataKey, b.Asset, b.Gross, b.Fees,
-		string(b.Status), b.CreatedAt)
+		b.Chargebacks, b.Refunds, string(b.Status), b.CreatedAt)
 	if isUniqueViolation(err) {
 		return fmt.Errorf("%w: source already has a settlement batch %q", domain.ErrConflict, b.BatchRef)
 	}
@@ -773,9 +773,9 @@ func (t *txStore) OpenSettlementBatches(ctx context.Context, sourceID uuid.UUID)
 func (t *txStore) UpdateSettlementBatch(ctx context.Context, b domain.SettlementBatch) error {
 	_, err := t.tx.Exec(ctx, `
 		UPDATE settlement_batches
-		SET status = $2, captured = $3, payout_external_id = $4, discrepancy_id = $5, evaluated_at = $6
+		SET status = $2, captured = $3, reversed = $4, payout_external_id = $5, discrepancy_id = $6, evaluated_at = $7
 		WHERE id = $1`,
-		b.ID, string(b.Status), b.Captured, b.PayoutExternalID, b.DiscrepancyID, b.EvaluatedAt)
+		b.ID, string(b.Status), b.Captured, b.Reversed, b.PayoutExternalID, b.DiscrepancyID, b.EvaluatedAt)
 	if err != nil {
 		return fmt.Errorf("postgres: update settlement batch: %w", err)
 	}
@@ -792,6 +792,23 @@ func (t *txStore) BatchCaptured(ctx context.Context, b domain.SettlementBatch) (
 		b.AccountID, b.Asset, b.MetadataKey, b.BatchRef).Scan(&sum)
 	if err != nil {
 		return 0, fmt.Errorf("postgres: batch captured: %w", err)
+	}
+	return sum, nil
+}
+
+// BatchReversed sums the credit legs of linked reversals (chargebacks and
+// refunds of captures) tagged metadata[key] = ref on the clearing account in
+// the asset. The ledger's own payout booking has no reverses link, so it
+// never counts.
+func (t *txStore) BatchReversed(ctx context.Context, b domain.SettlementBatch) (int64, error) {
+	var sum int64
+	err := t.tx.QueryRow(ctx, `
+		SELECT COALESCE(SUM(amount), 0) FROM ledger_entries_mirror
+		WHERE account_id = $1 AND asset = $2 AND direction = 'CREDIT' AND reverses_id IS NOT NULL
+		  AND metadata ->> $3 = $4`,
+		b.AccountID, b.Asset, b.MetadataKey, b.BatchRef).Scan(&sum)
+	if err != nil {
+		return 0, fmt.Errorf("postgres: batch reversed: %w", err)
 	}
 	return sum, nil
 }
