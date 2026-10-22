@@ -2991,7 +2991,7 @@ paths:
                 value: { expires_at: '2026-08-07T00:00:00Z' }
       responses:
         '200':
-          description: Hold extended (or already at that expiry, with `X-Idempotent-Replay: true`).
+          description: Hold extended, or already at that expiry (header `X-Idempotent-Replay` true).
           content:
             application/json:
               schema:
