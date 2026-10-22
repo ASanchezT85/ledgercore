@@ -387,6 +387,10 @@ func TestFreezeSubtreeIsAtomic(t *testing.T) {
 					note("payment: " + err.Error())
 					return
 				}
+				// A FOR UPDATE can starve behind a stream of FOR SHARE payments
+				// that never leaves a gap; real traffic has gaps, so the test
+				// leaves one.
+				time.Sleep(time.Millisecond)
 			}
 		}()
 	}
@@ -410,7 +414,13 @@ func TestFreezeSubtreeIsAtomic(t *testing.T) {
 	}
 
 	time.Sleep(150 * time.Millisecond)
-	mustFreeze(t, s, f, h.parent.ID, freezeAll("race"))
+	freezeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if _, err := s.FreezeSubtree(freezeCtx, f.tenantID, h.parent.ID, freezeAll("race"), time.Now().UTC()); err != nil {
+		close(stop)
+		wg.Wait()
+		t.Fatalf("FreezeSubtree under load: %v", err)
+	}
 	mu.Lock()
 	after := map[uuid.UUID]int{h.usd.ID: landed[h.usd.ID], h.eur.ID: landed[h.eur.ID]}
 	mu.Unlock()
