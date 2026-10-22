@@ -18,6 +18,14 @@ breaking change; each one is listed here explicitly.
   Both are idempotent (201 when something was created, 200 otherwise; an
   existing account of another shape is 409) and a new provider adds nothing
   per holder.
+
+- **Hot-account benchmark** (ledger-core, roadmap 6.28). `cmd/bench` gains
+  `-scenarios` and `-shards` plus the `provider-hot` and `provider-sharded`
+  scenarios; `scripts/bench-hot-account.sh` runs them against a throwaway
+  ledger-core and PostgreSQL in Docker. `docs/benchmark.md` records the
+  measurement, the bottleneck (the account row, then the journal lock) and how
+  to shard a provider account.
+
 - **Provider conventions as data** (ledger-core, roadmap 6.6, I-17). Accounts
   carry a stored `provider` (and `claim_provider` for a holder's frozen claim)
   instead of the code reading it from the name: `/provider-positions`,
