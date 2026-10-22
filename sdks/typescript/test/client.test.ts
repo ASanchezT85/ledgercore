@@ -914,6 +914,8 @@ describe("legacy lk_ keys", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     new LedgerCore({ apiKey: AK, apiSecret: SECRET });
     expect(warn).not.toHaveBeenCalled();
+  });
+});
 
 describe("movements", () => {
   const movement = { id: "m1", ledger_id: "l1", type: "remittance", reference: "order-1", status: "open", fx_quote_id: null, closed_at: null, metadata: {} };
