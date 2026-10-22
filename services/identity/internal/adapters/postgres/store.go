@@ -45,6 +45,12 @@ func (s *Store) CreateTenant(ctx context.Context, t domain.Tenant) error {
 		); err != nil {
 			return err
 		}
+		// Created through the admin API: trusted, so already approved.
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO tenant_accounts (tenant_id, status, created_at) VALUES ($1, 'approved', $2)`,
+			t.ID, t.CreatedAt); err != nil {
+			return err
+		}
 		return audit.Record(ctx, tx, audit.Event{
 			TenantID: t.ID, Action: "tenant.create", ResourceType: "tenant", ResourceID: t.ID.String(),
 			After: map[string]any{"name": t.Name, "slug": t.Slug, "status": t.Status},

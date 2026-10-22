@@ -172,6 +172,9 @@ services:
       LEDGERCORE_AUTH_DISABLED: "true"
       # Bootstrap token for system-level endpoints (create tenants/API keys).
       LEDGERCORE_ADMIN_TOKEN: "dev-admin-token"
+      # Public account signup (7.4). Codes are written to this service's log
+      # (docker compose logs identity) until SMTP/SMS providers exist.
+      LEDGERCORE_ONBOARDING: "${LEDGERCORE_ONBOARDING:-true}"
       # ADR-023: the other services call identity's /internal routes with this
       # token to verify request signatures. Not routed by the gateway. Dev
       # default only; the sandbox overlay requires a real one.
