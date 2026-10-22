@@ -99,6 +99,93 @@ sistema, como `api_keys`).
 Las pruebas `TestAuditLogIsAppendOnly` de cada servicio lo comprueban con el
 rol de runtime y con un superusuario.
 
+## Cadena de hashes
+
+Desde la 6.35 cada tenant tiene en cada servicio una **cadena** sobre su
+`audit_log`, como la del journal ([ledger-hash-chain.md](ledger-hash-chain.md)):
+`chain_seq` (posición sin huecos: 1, 2, 3…), `prev_hash` (el `entry_hash` de la
+fila anterior; 32 bytes en cero en la primera) y `entry_hash` (SHA-256 de la
+forma canónica). Borrar, editar, insertar o reordenar una fila rompe la cadena
+en ese eslabón, aunque quien lo hizo pueda apagar el trigger de solo-agregar:
+eso es justo lo que el trigger no puede impedir a un superusuario.
+
+El eslabón lo pone un trigger `BEFORE INSERT` (`audit_log_chain`) bajo un lock
+advisory por tenant que dura hasta el COMMIT: dos acciones auditadas del mismo
+tenant se serializan (la fila de auditoría se escribe al final de la
+transacción de la acción, así que la espera es corta); otros tenants no
+esperan. `UNIQUE (tenant_id, chain_seq)` respalda la numeración.
+
+### Forma canónica, versión 1
+
+Texto UTF-8, una línea por campo, **cada línea termina en `\n`**:
+
+```text
+ledgercore.audit.v1
+tenant=<uuid>
+chain_seq=<decimal, sin relleno>
+prev_hash=<64 hex>
+id=<id de la fila, decimal>
+occurred_at=<UTC, YYYY-MM-DDTHH:MM:SS.ffffffZ, siempre 6 decimales>
+actor=<hex de los bytes UTF-8>
+action=<hex>
+resource_type=<hex>
+resource_id=<hex>
+before=<hex del texto jsonb, o vacío si es NULL>
+after=<hex del texto jsonb, o vacío si es NULL>
+request_id=<hex, o vacío si es NULL>
+```
+
+`entry_hash = SHA-256(forma canónica)`. El JSON entra como el texto que
+PostgreSQL da para el `jsonb` (`before::text`: claves ordenadas, un espacio
+tras `:` y `,`), así que no hay reglas de escape que acordar; un cambio de
+formato es una versión nueva (`ledgercore.audit.v2`), nunca una edición de la
+v1. `audit_entry_canonical(fila, chain_seq, prev_hash)` lo produce en la base y
+`TestAuditChainLinksRowsInOrder` lo reconstruye en Go desde esta página.
+
+### Migración sobre filas existentes
+
+La migración `audit_log_hash_chain` de cada servicio (ledger-core `0033`,
+identity `0012`, webhooks `0006`, reconciliation `0010`) agrega las tres
+columnas, encadena las filas que ya hay por tenant en orden `(occurred_at, id)`
+dentro de la misma transacción (levanta solo ahí el trigger de solo-agregar y
+FORCE RLS, como la 0014 con el journal) y recién entonces las vuelve
+`NOT NULL`. No hace falta ningún paso posterior: corre `audit-verify` como
+prueba de humo y toma el primer ancla. Las filas viejas se encadenan en el
+orden `(occurred_at, id)`, no en el de su commit exacto (no se guardó); desde la
+migración el orden es el del lock.
+
+### Verificar y anclar
+
+```bash
+docker compose exec ledger-core /ledger-core audit-verify -tenant <uuid>
+docker compose exec -T ledger-core /ledger-core audit-heads -tenant <uuid>[,<uuid>...] > audit-anchor.jsonl
+docker compose exec -T ledger-core /ledger-core audit-verify -tenant <uuid> -anchor - < audit-anchor.jsonl
+```
+
+`audit-verify` recalcula la cadena (`verify_audit_chain`), imprime una línea
+JSON por problema y un resumen con `head`, `breaks` y `first_break`; sale con
+`1` si hay rupturas o, con `-anchor`, si el hash publicado ya no está en esa
+posición. Problemas: `seq_gap` (falta una fila o se reescribieron los
+números), `prev_hash` (no enlaza con la anterior) y `entry_hash` (el contenido
+ya no da el hash guardado). Existen en los cuatro servicios (`ledger-core`,
+`identity`, `webhooks`, `reconciliation`), cada uno con su rol y su esquema.
+
+`audit-heads` imprime la cabeza de cada tenant (formato
+`ledgercore.anchor.audit.v1`: `service`, `tenant_id`, `chain_seq`,
+`entry_hash`, `head_occurred_at`, `anchored_at`; los campos no cambian bajo ese
+nombre). En ledger-core, `anchor-heads` ya la incluye entre las líneas del
+journal, así que el ancla diaria de la demo (`infra/host/ledgercore-anchor`) la
+publica sin cambios; `verify-chain -anchor` ignora esas líneas y
+`audit-verify -anchor` ignora las del journal. Para identity, webhooks y
+reconciliation hay que correr `audit-heads` en su contenedor y publicar la
+salida igual (pendiente de sumarlo al script de la demo). Un ancla prueba todo
+lo anterior a su `chain_seq`; verifica contra la más vieja que aún confíes.
+
+El límite es el de la cadena del journal: quien pueda saltarse las guardas
+puede reescribir una fila y re-hashear todo lo que sigue; solo un ancla
+publicada fuera de la base lo delata. Una cola borrada también: sin ancla, la
+cadena que queda es consistente.
+
 ## Consultar
 
 Subcomando operativo, en el contenedor del servicio, con su propio rol:
@@ -109,7 +196,24 @@ docker compose exec ledger-core /ledger-core audit-log -tenant <uuid> -from 2026
 
 Lo mismo con `identity`, `webhooks` y `reconciliation` (cada uno lee su
 esquema). `-from` por defecto es 30 días atrás y `-to` ahora; el intervalo es
-`[from, to)`. Imprime una fila JSON por línea, de la más vieja a la más nueva.
-No hay endpoint: no agrega superficie de red ni credenciales. Para cruzar
-servicios o hacer reportes, el rol lector (`docs/postgres-reader-role.md`) puede
-leer los cuatro `audit_log`.
+`[from, to)`. Imprime una fila JSON por línea, en orden de cadena, cada una con
+su `chain_seq`, `prev_hash` y `entry_hash`.
+
+### Endpoint (ledger-core)
+
+Solo lectura, scope `ledger:read`, siempre del tenant del token:
+
+- `GET /v1/audit-log` con filtros `from`, `to` (RFC 3339, `[from, to)`),
+  `action`, `resource_type` y `resource_id` (exactos), `limit` (1–200, 50 por
+  defecto) y `cursor`. Orden de cadena; el cursor es la posición del último
+  elemento, no el `(created_at, id)` de las demás listas. Es la auditoría **de
+  ledger-core**: las de identity, webhooks y reconciliation se leen con el
+  subcomando o con el rol lector (sus rutas HTTP quedan para cuando las pida la
+  consola, 7.11).
+- `GET /v1/audit-log/verify` recalcula la cadena entera del tenant y responde
+  `{ok, head, breaks}`. Cuesta lo que el rastro del tenant (lee todas sus
+  filas) y, como el subcomando, solo ve el estado de la base: compara `head`
+  con el ancla publicada.
+
+Para cruzar servicios o hacer reportes, el rol lector
+(`docs/postgres-reader-role.md`) puede leer los cuatro `audit_log`.
