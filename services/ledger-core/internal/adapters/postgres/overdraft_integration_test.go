@@ -128,7 +128,7 @@ func TestOverdraftPolicyOnDraftPostAndReverse(t *testing.T) {
 	if _, _, err := s.CreateTransaction(ctx, move(f, domain.TransactionPosted, f.wallet, f.cash, 9000)); err != nil {
 		t.Fatalf("spend: %v", err)
 	}
-	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, fund.ID, "", "", "", nil, time.Now().UTC()); !errors.Is(err, domain.ErrOverdraft) {
+	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, fund.ID, "", "", "", nil, nil, time.Now().UTC()); !errors.Is(err, domain.ErrOverdraft) {
 		t.Fatalf("reverse into overdraft = %v, want ErrOverdraft", err)
 	}
 	if got, _ := s.GetTransaction(ctx, f.tenantID, fund.ID); got.Status != domain.TransactionPosted {
@@ -248,7 +248,7 @@ func TestPaymentSettlesItsHold(t *testing.T) {
 	if _, _, err := s.CreateTransaction(ctx, again); !errors.Is(err, app.ErrInvalidState) {
 		t.Errorf("second settlement = %v, want ErrInvalidState", err)
 	}
-	if _, err := s.CaptureHold(ctx, f.tenantID, hold.ID, nil, nil, time.Now().UTC()); !errors.Is(err, app.ErrInvalidState) {
+	if _, err := s.CaptureHold(ctx, f.tenantID, hold.ID, nil, nil, nil, time.Now().UTC()); !errors.Is(err, app.ErrInvalidState) {
 		t.Errorf("capture after settlement = %v, want ErrInvalidState", err)
 	}
 }
@@ -276,7 +276,7 @@ func TestInactiveAccountsRejectMovements(t *testing.T) {
 			_, _, cases["create posted"] = s.CreateTransaction(ctx, move(f, domain.TransactionPosted, f.wallet, f.cash, 1))
 			_, _, cases["create draft"] = s.CreateTransaction(ctx, move(f, domain.TransactionDraft, f.cash, f.wallet, 1))
 			_, cases["post draft"] = s.PostTransaction(ctx, f.tenantID, draft.ID, now)
-			_, _, cases["reverse"] = s.ReverseTransaction(ctx, f.tenantID, fund.ID, "", "", "", nil, now)
+			_, _, cases["reverse"] = s.ReverseTransaction(ctx, f.tenantID, fund.ID, "", "", "", nil, nil, now)
 			_, _, cases["hold"] = s.CreateHold(ctx, domain.Hold{
 				ID: uuid.New(), TenantID: f.tenantID, AccountID: f.wallet.ID, IdempotencyKey: "h-" + status,
 				Amount: money.Amount{Asset: "USD", Units: 1}, Status: domain.HoldActive,

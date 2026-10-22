@@ -82,7 +82,8 @@ func mapErr(err error) error {
 }
 
 // checkSentinels maps the check_violation constraints raised by the period
-// guards (migration 0016) and the maker-checker guards (0018) onto the domain
+// guards (migration 0016), the maker-checker guards (0018) and the transit
+// attribution guard (0030) onto the domain
 // errors the application raises for the same rules, so a writer that slips
 // past the domain check gets the same typed answer.
 var checkSentinels = map[string]error{
@@ -99,6 +100,7 @@ var checkSentinels = map[string]error{
 	"ledger_transfer_eliminates":        domain.ErrTransferUnbalanced,
 	"ledger_transfer_pair":              domain.ErrInvalidTransfer,
 	"ledger_transfers_two_ledgers":      domain.ErrInvalidTransfer,
+	"movement_required":                 domain.ErrMovementRequired,
 }
 
 func isUniqueViolation(err error) bool {
@@ -860,6 +862,11 @@ func captureHoldForTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, acco
 	if h.LedgerID != t.LedgerID {
 		return domain.Hold{}, fmt.Errorf("%w: hold %s belongs to another ledger", app.ErrValidation, h.ID)
 	}
+	// A hold of a movement is settled inside that movement, never outside it or
+	// in another one (ADR-019).
+	if err := checkHoldMovement(h, t.Movement); err != nil {
+		return domain.Hold{}, err
+	}
 	var decrease int64
 	for _, d := range domain.BalanceDeltas(t.Postings) {
 		if d.AccountID == h.AccountID && d.Asset == h.Amount.Asset {
@@ -904,17 +911,32 @@ func captureHoldForTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, acco
 	return h, nil
 }
 
+// checkHoldMovement refuses to settle a hold that belongs to a movement unless
+// the write names that same movement. A hold with no movement can be settled by
+// any write.
+func checkHoldMovement(h domain.Hold, ref *domain.MovementRef) error {
+	if h.Movement == nil || (ref != nil && ref.ID == h.Movement.ID) {
+		return nil
+	}
+	return fmt.Errorf("%w: hold %s belongs to movement %s; the write must name it", app.ErrValidation, h.ID, h.Movement.ID)
+}
+
 // ---- transactions ----------------------------------------------------------------
 
 const transactionColumns = `id, tenant_id, ledger_id, reference, description, idempotency_key,
-	status, effective_at, posted_at, reversed_by_id, reverses_id, adjusts_period_id, posting_group_id, posting_rule_id, transfer_id, metadata, created_at`
+	status, effective_at, posted_at, reversed_by_id, reverses_id, adjusts_period_id, posting_group_id, posting_rule_id, transfer_id,
+	movement_id, movement_stage, metadata, created_at`
 
 func scanTransaction(row pgx.Row) (domain.Transaction, error) {
 	var t domain.Transaction
 	var status string
+	var movementID *uuid.UUID
+	var movementStage *string
 	err := row.Scan(&t.ID, &t.TenantID, &t.LedgerID, &t.Reference, &t.Description, &t.IdempotencyKey,
-		&status, &t.EffectiveAt, &t.PostedAt, &t.ReversedByID, &t.ReversesID, &t.AdjustsPeriodID, &t.PostingGroupID, &t.PostingRuleID, &t.TransferID, &t.Metadata, &t.CreatedAt)
+		&status, &t.EffectiveAt, &t.PostedAt, &t.ReversedByID, &t.ReversesID, &t.AdjustsPeriodID, &t.PostingGroupID, &t.PostingRuleID, &t.TransferID,
+		&movementID, &movementStage, &t.Metadata, &t.CreatedAt)
 	t.Status = domain.TransactionStatus(status)
+	t.Movement = movementRef(movementID, movementStage)
 	return t, err
 }
 
@@ -967,11 +989,12 @@ func loadTransactionTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, forUpdate b
 func insertTransactionTx(ctx context.Context, tx pgx.Tx, t domain.Transaction) error {
 	_, err := tx.Exec(ctx, `
 		INSERT INTO transactions (id, tenant_id, ledger_id, reference, description, idempotency_key,
-			status, effective_at, posted_at, reversed_by_id, reverses_id, adjusts_period_id, posting_group_id, posting_rule_id, transfer_id, metadata, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+			status, effective_at, posted_at, reversed_by_id, reverses_id, adjusts_period_id, posting_group_id, posting_rule_id, transfer_id,
+			movement_id, movement_stage, metadata, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
 		t.ID, t.TenantID, t.LedgerID, t.Reference, t.Description, t.IdempotencyKey,
 		string(t.Status), t.EffectiveAt, t.PostedAt, t.ReversedByID, t.ReversesID, t.AdjustsPeriodID, t.PostingGroupID, t.PostingRuleID, t.TransferID,
-		meta(t.Metadata), t.CreatedAt)
+		movementIDOf(t.Movement), movementStageOf(t.Movement), meta(t.Metadata), t.CreatedAt)
 	if err != nil {
 		return err
 	}
@@ -1135,7 +1158,10 @@ func transactionFingerprint(t domain.Transaction) []byte {
 		PostingRuleID   *uuid.UUID `json:"posting_rule_id,omitempty"`
 		TransferID      *uuid.UUID `json:"transfer_id,omitempty"`
 		FrozenOverride  string     `json:"frozen_override,omitempty"`
+		// Absent when untagged, for the same reason (ADR-019).
+		Movement *domain.MovementRef `json:"movement,omitempty"`
 	}{
+		Movement:        t.Movement,
 		FrozenOverride:  t.FrozenOverrideReason,
 		HoldID:          t.HoldID,
 		AdjustsPeriodID: t.AdjustsPeriodID,
@@ -1200,12 +1226,15 @@ func holdFingerprint(h domain.Hold) []byte {
 		Units     int64             `json:"units"`
 		ExpiresAt *string           `json:"expires_at"` // null when the client omitted it
 		Metadata  map[string]string `json:"metadata"`
+		// Absent when the hold names no movement, so older fingerprints still match.
+		Movement *domain.MovementRef `json:"movement,omitempty"`
 	}{
 		AccountID: h.AccountID.String(),
 		Asset:     h.Amount.Asset,
 		Units:     h.Amount.Units,
 		ExpiresAt: expiresAt,
 		Metadata:  meta(h.Metadata),
+		Movement:  h.Movement,
 	}
 	body, _ := json.Marshal(canon)
 	sum := sha256.Sum256(body)
@@ -1250,7 +1279,17 @@ func lookupIdempotentTx(ctx context.Context, tx pgx.Tx, key string) (domain.Tran
 // enforceFX applies the ledger's require_fx_quote to the transaction. Only the
 // raw API path sets it: posting groups, transfers, rules and adjustments judge
 // (or are exempt from) conversions in their own way (ADR-018).
-func createTransactionTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, fingerprint []byte, enforceFX bool) (domain.Transaction, bool, error) {
+//
+// A transaction that names a movement (ADR-019) takes the movement's row lock
+// first, is judged against its status, and ends with the no-overdraw check on
+// the movement's transit; a group of members does that last check once, for
+// all of them (deferTransitCheck).
+type txOpts struct {
+	enforceFX         bool
+	deferTransitCheck bool
+}
+
+func createTransactionTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, fingerprint []byte, opts txOpts) (domain.Transaction, bool, error) {
 	// 1. Idempotency first: an existing key returns the stored response,
 	// but only when the request payload matches its fingerprint; a reused
 	// key with a different payload is a conflict (LC-006).
@@ -1264,7 +1303,15 @@ func createTransactionTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, f
 		}
 		return stored, true, nil
 	}
-	// 2. Referential checks. The ledger lock comes first so the accounts
+	// 2. The movement, when there is one: its row is locked before anything
+	// else, so the stages of one movement serialize and the status is judged
+	// in this same database transaction. A replay above never gets here.
+	if t.Movement != nil {
+		if _, err := enterMovementTx(ctx, tx, t.Movement, t.LedgerID, t.CreatedAt); err != nil {
+			return domain.Transaction{}, false, err
+		}
+	}
+	// Referential checks. The ledger lock comes next so the accounts
 	// read next see every committed child (see lockLedger). The metadata
 	// allowlist is judged before the row is written, so what the hash
 	// chain covers is what passed it.
@@ -1275,7 +1322,7 @@ func createTransactionTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, f
 	if err := domain.CheckAllowedKeys(t.Metadata, policy.TransactionKeys); err != nil {
 		return domain.Transaction{}, false, err
 	}
-	if enforceFX && domain.MovesSeveralAssets(t) {
+	if opts.enforceFX && domain.MovesSeveralAssets(t) {
 		require, err := requiresFXQuote(ctx, tx, t.LedgerID)
 		if err != nil {
 			return domain.Transaction{}, false, err
@@ -1314,6 +1361,11 @@ func createTransactionTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, f
 		if err := postBalances(ctx, tx, t.TenantID, accounts, t.Postings, settled); err != nil {
 			return domain.Transaction{}, false, err
 		}
+		if t.Movement != nil && !opts.deferTransitCheck {
+			if err := checkMovementTransitTx(ctx, tx, t.Movement.ID); err != nil {
+				return domain.Transaction{}, false, err
+			}
+		}
 		postedAt := t.CreatedAt
 		if t.PostedAt != nil {
 			postedAt = *t.PostedAt
@@ -1346,7 +1398,7 @@ func (s *Store) CreateTransaction(ctx context.Context, t domain.Transaction) (do
 	replayed := false
 	err := pgxutil.WithTenantTx(ctx, s.pool, t.TenantID, func(tx pgx.Tx) error {
 		var err error
-		out, replayed, err = createTransactionTx(ctx, tx, t, fingerprint, true)
+		out, replayed, err = createTransactionTx(ctx, tx, t, fingerprint, txOpts{enforceFX: true})
 		return err
 	})
 	if err != nil {
@@ -1548,7 +1600,7 @@ func negate(deltas []domain.BalanceDelta) []domain.BalanceDelta {
 // which transaction is being reversed and with what reason. Reusing a reversal
 // idempotency key with a different target or reason is a conflict (409), while
 // a genuine retry of the same reversal replays the stored result.
-func reverseFingerprint(originalID uuid.UUID, reason, frozenOverride string, metadata map[string]string) []byte {
+func reverseFingerprint(originalID uuid.UUID, reason, frozenOverride string, metadata map[string]string, movement *domain.MovementRef) []byte {
 	canon := struct {
 		ReversesID     string `json:"reverses_id"`
 		Reason         string `json:"reason"`
@@ -1556,11 +1608,14 @@ func reverseFingerprint(originalID uuid.UUID, reason, frozenOverride string, met
 		// omitempty keeps the fingerprint of reversals without metadata what it
 		// was before the field existed, so stored replays still match.
 		Metadata map[string]string `json:"metadata,omitempty"`
+		// Same for the movement the reversal is written under (ADR-019).
+		Movement *domain.MovementRef `json:"movement,omitempty"`
 	}{
 		ReversesID:     originalID.String(),
 		Reason:         reason,
 		FrozenOverride: frozenOverride,
 		Metadata:       metadata,
+		Movement:       movement,
 	}
 	body, _ := json.Marshal(canon)
 	sum := sha256.Sum256(body)
@@ -1573,13 +1628,13 @@ func reverseFingerprint(originalID uuid.UUID, reason, frozenOverride string, met
 // the same (target, reason) replays the stored reversal; a reused key with a
 // different target/reason is an idempotency conflict. The bool result reports a
 // replay.
-func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, idempotencyKey, reason, frozenOverride string, metadata map[string]string, now time.Time) (domain.Transaction, bool, error) {
+func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, idempotencyKey, reason, frozenOverride string, metadata map[string]string, movement *domain.MovementRef, now time.Time) (domain.Transaction, bool, error) {
 	// The effective key matches domain.Reverse's default when none is supplied.
 	effectiveKey := idempotencyKey
 	if effectiveKey == "" {
 		effectiveKey = domain.ReversalReferencePrefix + id.String()
 	}
-	fingerprint := reverseFingerprint(id, reason, frozenOverride, metadata)
+	fingerprint := reverseFingerprint(id, reason, frozenOverride, metadata, movement)
 
 	var out domain.Transaction
 	replayed := false
@@ -1625,6 +1680,13 @@ func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, 
 		}
 		rev.FrozenOverrideReason = frozenOverride
 		rev.Metadata = metadata
+		rev.Movement = movement
+		// The movement, when named, comes first (see createTransactionTx).
+		if movement != nil {
+			if _, err := enterMovementTx(ctx, tx, movement, original.LedgerID, now); err != nil {
+				return err
+			}
+		}
 		// The allowlist is judged before the row is written, as for any
 		// transaction (see createTransactionTx).
 		policy, err := lockLedgerPolicy(ctx, tx, original.LedgerID, "KEY SHARE")
@@ -1650,6 +1712,11 @@ func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, 
 		if _, err := tx.Exec(ctx, `
 			UPDATE transactions SET status = 'reversed', reversed_by_id = $2 WHERE id = $1`, id, rev.ID); err != nil {
 			return err
+		}
+		if movement != nil {
+			if err := checkMovementTransitTx(ctx, tx, movement.ID); err != nil {
+				return err
+			}
 		}
 		if err := storeIdempotentResponse(ctx, tx, rev.TenantID, rev.IdempotencyKey, 201, rev, fingerprint); err != nil {
 			return err
@@ -1703,16 +1770,19 @@ func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, 
 // ---- holds --------------------------------------------------------------------
 
 const holdColumns = `id, tenant_id, ledger_id, account_id, idempotency_key, asset, amount,
-	status, expires_at, captured_transaction_id, metadata, created_at`
+	status, expires_at, captured_transaction_id, movement_id, movement_stage, metadata, created_at`
 
 func scanHold(row pgx.Row) (domain.Hold, error) {
 	var h domain.Hold
 	var status, asset string
 	var units int64
+	var movementID *uuid.UUID
+	var movementStage *string
 	err := row.Scan(&h.ID, &h.TenantID, &h.LedgerID, &h.AccountID, &h.IdempotencyKey, &asset, &units,
-		&status, &h.ExpiresAt, &h.CapturedTransactionID, &h.Metadata, &h.CreatedAt)
+		&status, &h.ExpiresAt, &h.CapturedTransactionID, &movementID, &movementStage, &h.Metadata, &h.CreatedAt)
 	h.Status = domain.HoldStatus(status)
 	h.Amount = money.Amount{Asset: asset, Units: units}
+	h.Movement = movementRef(movementID, movementStage)
 	return h, err
 }
 
@@ -1723,15 +1793,18 @@ func lookupHoldTx(ctx context.Context, tx pgx.Tx, key string) (domain.Hold, []by
 	var status, asset string
 	var units int64
 	var hash []byte
+	var movementID *uuid.UUID
+	var movementStage *string
 	err := tx.QueryRow(ctx,
 		`SELECT `+holdColumns+`, request_hash FROM holds WHERE idempotency_key = $1`, key).
 		Scan(&h.ID, &h.TenantID, &h.LedgerID, &h.AccountID, &h.IdempotencyKey, &asset, &units,
-			&status, &h.ExpiresAt, &h.CapturedTransactionID, &h.Metadata, &h.CreatedAt, &hash)
+			&status, &h.ExpiresAt, &h.CapturedTransactionID, &movementID, &movementStage, &h.Metadata, &h.CreatedAt, &hash)
 	if err != nil {
 		return domain.Hold{}, nil, err
 	}
 	h.Status = domain.HoldStatus(status)
 	h.Amount = money.Amount{Asset: asset, Units: units}
+	h.Movement = movementRef(movementID, movementStage)
 	return h, hash, nil
 }
 
@@ -1779,6 +1852,12 @@ func (s *Store) CreateHold(ctx context.Context, h domain.Hold) (domain.Hold, boo
 			return fmt.Errorf("%w: account %s belongs to another ledger", app.ErrValidation, h.AccountID)
 		}
 		h.LedgerID = account.LedgerID
+		// The movement, when named, comes first (see createTransactionTx).
+		if h.Movement != nil {
+			if _, err := enterMovementTx(ctx, tx, h.Movement, h.LedgerID, h.CreatedAt); err != nil {
+				return err
+			}
+		}
 		// Lock the ledger, then re-read the account so Postable reflects every
 		// child committed before the lock (see lockLedger). The re-read is FOR
 		// SHARE, like a posting's: a concurrent freeze or close waits for this
@@ -1820,10 +1899,11 @@ func (s *Store) CreateHold(ctx context.Context, h domain.Hold) (domain.Hold, boo
 
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO holds (id, tenant_id, ledger_id, account_id, idempotency_key, asset, amount,
-				status, expires_at, metadata, created_at, updated_at, request_hash)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12)`,
+				status, expires_at, metadata, created_at, updated_at, request_hash, movement_id, movement_stage)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12, $13, $14)`,
 			h.ID, h.TenantID, h.LedgerID, h.AccountID, h.IdempotencyKey, h.Amount.Asset, h.Amount.Units,
-			string(h.Status), h.ExpiresAt, meta(h.Metadata), h.CreatedAt, fingerprint); err != nil {
+			string(h.Status), h.ExpiresAt, meta(h.Metadata), h.CreatedAt, fingerprint,
+			movementIDOf(h.Movement), movementStageOf(h.Movement)); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
@@ -1902,10 +1982,14 @@ func releaseHeld(ctx context.Context, tx pgx.Tx, h domain.Hold) error {
 // CaptureHold frees the held funds and marks the hold captured, optionally
 // linking the posted transaction that moved the money. Partial captures
 // release the remainder (reflected in the event payload).
-func (s *Store) CaptureHold(ctx context.Context, tenantID, id uuid.UUID, amount *money.Amount, transactionID *uuid.UUID, now time.Time) (domain.Hold, error) {
+func (s *Store) CaptureHold(ctx context.Context, tenantID, id uuid.UUID, amount *money.Amount, transactionID *uuid.UUID, movement *domain.MovementRef, now time.Time) (domain.Hold, error) {
 	var out domain.Hold
 	var expired error
 	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		mv, err := lockHoldMovement(ctx, tx, movement)
+		if err != nil {
+			return err
+		}
 		h, err := getHoldTx(ctx, tx, id, true)
 		if err != nil {
 			return err
@@ -1915,6 +1999,9 @@ func (s *Store) CaptureHold(ctx context.Context, tenantID, id uuid.UUID, amount 
 			return expireHoldTx(ctx, tx, h, now)
 		}
 		if err := checkHoldSettleable(h, now); err != nil {
+			return err
+		}
+		if err := admitHoldMovement(ctx, tx, h, mv, movement, now); err != nil {
 			return err
 		}
 		captured := h.Amount
@@ -1982,10 +2069,14 @@ func (s *Store) CaptureHold(ctx context.Context, tenantID, id uuid.UUID, amount 
 }
 
 // ReleaseHold frees the reserved funds without moving money.
-func (s *Store) ReleaseHold(ctx context.Context, tenantID, id uuid.UUID, now time.Time) (domain.Hold, error) {
+func (s *Store) ReleaseHold(ctx context.Context, tenantID, id uuid.UUID, movement *domain.MovementRef, now time.Time) (domain.Hold, error) {
 	var out domain.Hold
 	var expired error
 	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		mv, err := lockHoldMovement(ctx, tx, movement)
+		if err != nil {
+			return err
+		}
 		h, err := getHoldTx(ctx, tx, id, true)
 		if err != nil {
 			return err
@@ -1995,6 +2086,9 @@ func (s *Store) ReleaseHold(ctx context.Context, tenantID, id uuid.UUID, now tim
 			return expireHoldTx(ctx, tx, h, now)
 		}
 		if err := checkHoldSettleable(h, now); err != nil {
+			return err
+		}
+		if err := admitHoldMovement(ctx, tx, h, mv, movement, now); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
@@ -2030,6 +2124,31 @@ func (s *Store) ReleaseHold(ctx context.Context, tenantID, id uuid.UUID, now tim
 		return domain.Hold{}, expired
 	}
 	return out, mapErr(err)
+}
+
+// lockHoldMovement takes the row lock of the movement a capture or release
+// names before the hold's own, the order a tagged transaction that settles a
+// hold uses too (movement, then hold), so the two never wait on each other. The
+// hold's ledger is not known yet; admitHoldMovement checks it.
+func lockHoldMovement(ctx context.Context, tx pgx.Tx, ref *domain.MovementRef) (domain.Movement, error) {
+	if ref == nil {
+		return domain.Movement{}, nil
+	}
+	return lockMovementTx(ctx, tx, ref.ID, uuid.Nil)
+}
+
+// admitHoldMovement judges a capture or release against the locked movement,
+// once the hold is known to be settleable (a hold that expired, or is already
+// settled, moves nothing). The hold must belong to the movement it names; that
+// also puts the movement in the hold's ledger.
+func admitHoldMovement(ctx context.Context, tx pgx.Tx, h domain.Hold, mv domain.Movement, ref *domain.MovementRef, at time.Time) error {
+	if ref == nil {
+		return nil
+	}
+	if h.Movement == nil || h.Movement.ID != ref.ID {
+		return fmt.Errorf("%w: hold %s does not belong to movement %s", app.ErrValidation, h.ID, ref.ID)
+	}
+	return admitMovementTx(ctx, tx, mv, ref.Stage, at)
 }
 
 // checkHoldSettleable is the state check shared by every capture and release:

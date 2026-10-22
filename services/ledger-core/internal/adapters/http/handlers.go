@@ -91,6 +91,14 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, "a resource with those unique attributes already exists")
 	case errors.Is(err, domain.ErrHoldExpired):
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeHoldExpired, err.Error())
+	case errors.Is(err, domain.ErrMovementStageInvalid):
+		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeMovementStageInvalid, err.Error())
+	case errors.Is(err, domain.ErrMovementClosed):
+		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeMovementClosed, err.Error())
+	case errors.Is(err, domain.ErrMovementRequired):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeMovementRequired, err.Error())
+	case errors.Is(err, domain.ErrMovementTransitOverdrawn):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, httpx.CodeMovementTransitOverdrawn, err.Error())
 	case errors.Is(err, app.ErrInvalidState):
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, trimSentinel(err.Error()))
 	case errors.Is(err, domain.ErrAccountClosed), errors.Is(err, domain.ErrAccountNotEmpty),
@@ -685,6 +693,9 @@ type createTransactionRequest struct {
 	Metadata       metadataBody     `json:"metadata"`
 	Postings       []postingRequest `json:"postings"`
 	HoldID         *uuid.UUID       `json:"hold_id"`
+	// Movement tags the transaction with a staged movement and the stage it is
+	// written in (ADR-019).
+	Movement *domain.MovementRef `json:"movement"`
 	// AdjustsPeriodID makes the transaction an adjustment of that closed
 	// accounting period.
 	AdjustsPeriodID *uuid.UUID `json:"adjusts_period_id"`
@@ -746,6 +757,7 @@ func (h *handler) createTransaction(w http.ResponseWriter, r *http.Request) {
 		Metadata:        md,
 		Postings:        make([]app.PostingInput, len(req.Postings)),
 		HoldID:          req.HoldID,
+		Movement:        req.Movement,
 		AdjustsPeriodID: req.AdjustsPeriodID,
 	}
 	for i, p := range req.Postings {
@@ -868,6 +880,7 @@ type reverseTransactionRequest struct {
 	Reason         string              `json:"reason"`
 	FrozenOverride *frozenOverrideBody `json:"frozen_override"`
 	Metadata       metadataBody        `json:"metadata"`
+	Movement       *domain.MovementRef `json:"movement"`
 }
 
 func (h *handler) reverseTransaction(w http.ResponseWriter, r *http.Request) {
@@ -904,6 +917,7 @@ func (h *handler) reverseTransaction(w http.ResponseWriter, r *http.Request) {
 		Reason:         req.Reason,
 		FrozenOverride: override,
 		Metadata:       md,
+		Movement:       req.Movement,
 	})
 	if err != nil {
 		writeErr(w, r, err)
@@ -926,6 +940,9 @@ type createHoldRequest struct {
 	Amount         moneyBody    `json:"amount"`
 	ExpiresAt      *time.Time   `json:"expires_at"`
 	Metadata       metadataBody `json:"metadata"`
+	// Movement tags the hold with a staged movement and the stage it is created
+	// in (ADR-019).
+	Movement *domain.MovementRef `json:"movement"`
 }
 
 func (h *handler) createHold(w http.ResponseWriter, r *http.Request) {
@@ -954,6 +971,7 @@ func (h *handler) createHold(w http.ResponseWriter, r *http.Request) {
 		Amount:         amount,
 		ExpiresAt:      req.ExpiresAt,
 		Metadata:       md,
+		Movement:       req.Movement,
 	}
 	if req.LedgerID != nil {
 		in.LedgerID = *req.LedgerID
@@ -991,6 +1009,8 @@ func (h *handler) getHold(w http.ResponseWriter, r *http.Request) {
 type captureHoldRequest struct {
 	Amount        *moneyBody `json:"amount"`
 	TransactionID *uuid.UUID `json:"transaction_id"`
+	// Movement is the movement the hold belongs to and the stage of the capture.
+	Movement *domain.MovementRef `json:"movement"`
 }
 
 func (h *handler) captureHold(w http.ResponseWriter, r *http.Request) {
@@ -1009,7 +1029,7 @@ func (h *handler) captureHold(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	in := app.CaptureHoldInput{TransactionID: req.TransactionID}
+	in := app.CaptureHoldInput{TransactionID: req.TransactionID, Movement: req.Movement}
 	if req.Amount != nil {
 		amount, err := req.Amount.toAmount()
 		if err != nil {
@@ -1026,6 +1046,11 @@ func (h *handler) captureHold(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, newHoldView(hold))
 }
 
+type releaseHoldRequest struct {
+	// Movement is the movement the hold belongs to and the stage of the release.
+	Movement *domain.MovementRef `json:"movement"`
+}
+
 func (h *handler) releaseHold(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := h.tenant(w, r)
 	if !ok {
@@ -1035,7 +1060,14 @@ func (h *handler) releaseHold(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	hold, err := h.svc.ReleaseHold(r.Context(), tenantID, id)
+	var req releaseHoldRequest
+	if r.ContentLength != 0 {
+		if err := httpx.DecodeJSON(w, r, &req); err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+			return
+		}
+	}
+	hold, err := h.svc.ReleaseHold(r.Context(), tenantID, id, req.Movement)
 	if err != nil {
 		writeErr(w, r, err)
 		return
@@ -1468,13 +1500,15 @@ type groupTransactionRequest struct {
 }
 
 type createPostingGroupRequest struct {
-	LedgerID       uuid.UUID                 `json:"ledger_id"`
-	IdempotencyKey string                    `json:"idempotency_key"`
-	Reference      string                    `json:"reference"`
-	Description    string                    `json:"description"`
-	EffectiveAt    *time.Time                `json:"effective_at"`
-	FX             *domain.GroupFX           `json:"fx"`
-	Transactions   []groupTransactionRequest `json:"transactions"`
+	LedgerID       uuid.UUID       `json:"ledger_id"`
+	IdempotencyKey string          `json:"idempotency_key"`
+	Reference      string          `json:"reference"`
+	Description    string          `json:"description"`
+	EffectiveAt    *time.Time      `json:"effective_at"`
+	FX             *domain.GroupFX `json:"fx"`
+	// Movement tags every member with the movement and stage (ADR-019).
+	Movement     *domain.MovementRef       `json:"movement"`
+	Transactions []groupTransactionRequest `json:"transactions"`
 }
 
 func (h *handler) createPostingGroup(w http.ResponseWriter, r *http.Request) {
@@ -1492,7 +1526,7 @@ func (h *handler) createPostingGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	in := app.CreatePostingGroupInput{
 		LedgerID: req.LedgerID, IdempotencyKey: req.IdempotencyKey, Reference: req.Reference,
-		Description: req.Description, EffectiveAt: req.EffectiveAt, FX: req.FX,
+		Description: req.Description, EffectiveAt: req.EffectiveAt, FX: req.FX, Movement: req.Movement,
 		Transactions: make([]app.GroupTransactionInput, len(req.Transactions)),
 	}
 	for i, m := range req.Transactions {
@@ -1640,6 +1674,8 @@ type createPostingEventRequest struct {
 	Amounts        map[string]string    `json:"amounts"`
 	Accounts       map[string]uuid.UUID `json:"accounts"`
 	HoldID         *uuid.UUID           `json:"hold_id"`
+	// Movement books the event under a staged movement (ADR-019).
+	Movement *domain.MovementRef `json:"movement"`
 }
 
 func (h *handler) createPostingEvent(w http.ResponseWriter, r *http.Request) {
@@ -1673,7 +1709,7 @@ func (h *handler) createPostingEvent(w http.ResponseWriter, r *http.Request) {
 	ev, t, replayed, err := h.svc.CreatePostingEvent(r.Context(), tenantID, app.CreatePostingEventInput{
 		LedgerID: req.LedgerID, EventType: req.EventType, IdempotencyKey: req.IdempotencyKey,
 		RuleVersion: req.RuleVersion, Reference: req.Reference, Description: req.Description,
-		EffectiveAt: req.EffectiveAt, Metadata: md, HoldID: req.HoldID,
+		EffectiveAt: req.EffectiveAt, Metadata: md, HoldID: req.HoldID, Movement: req.Movement,
 		Params: domain.EventParams{Asset: req.Asset, Amounts: amounts, Accounts: req.Accounts},
 	})
 	if err != nil {

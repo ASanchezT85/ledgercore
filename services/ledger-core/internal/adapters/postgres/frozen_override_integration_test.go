@@ -124,10 +124,10 @@ func TestFrozenOverrideReversesOntoFrozenAccount(t *testing.T) {
 	setAccountStatus(t, pool, f, f.wallet, domain.AccountFrozen)
 
 	now := time.Now().UTC()
-	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, dep.ID, "", "chargeback", "", nil, now); !errors.Is(err, domain.ErrAccountInactive) {
+	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, dep.ID, "", "chargeback", "", nil, nil, now); !errors.Is(err, domain.ErrAccountInactive) {
 		t.Fatalf("reverse on frozen wallet without override = %v, want ErrAccountInactive", err)
 	}
-	rev, replayed, err := s.ReverseTransaction(ctx, f.tenantID, dep.ID, "", "chargeback", "PSP deducted chargeback 7", nil, now)
+	rev, replayed, err := s.ReverseTransaction(ctx, f.tenantID, dep.ID, "", "chargeback", "PSP deducted chargeback 7", nil, nil, now)
 	if err != nil || replayed {
 		t.Fatalf("reverse with override = (%v, replayed=%v), want recorded", err, replayed)
 	}
@@ -145,7 +145,7 @@ func TestFrozenOverrideReversesOntoFrozenAccount(t *testing.T) {
 	}
 
 	// The same key with another override reason is a different request.
-	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, dep.ID, "", "chargeback", "another reason", nil, now); !errors.Is(err, app.ErrIdempotencyConflict) {
+	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, dep.ID, "", "chargeback", "another reason", nil, nil, now); !errors.Is(err, app.ErrIdempotencyConflict) {
 		t.Errorf("replay with another override reason = %v, want ErrIdempotencyConflict", err)
 	}
 }

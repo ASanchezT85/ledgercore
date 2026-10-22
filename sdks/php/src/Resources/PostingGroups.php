@@ -22,7 +22,8 @@ final class PostingGroups
      * chars): pass your own to make retries safe, or the SDK generates a
      * UUID v4.
      *
-     * @param array{ledger_id: string, transactions: list<array{postings: list<array{account_id: string, direction: string, amount: array{asset: string, amount: string}}>, reference?: string, description?: string, metadata?: array<string, string|int|float|bool>}>, idempotency_key?: string, reference?: string, description?: string, effective_at?: string, fx?: array{quote_id: string, account_id: string}} $params
+     * @param array{ledger_id: string, transactions: list<array{postings: list<array{account_id: string, direction: string, amount: array{asset: string, amount: string}}>, reference?: string, description?: string, metadata?: array<string, string|int|float|bool>}>, idempotency_key?: string, reference?: string, description?: string, effective_at?: string, fx?: array{quote_id: string, account_id: string}, movement?: array{id: string, stage: string}} $params
+     *        `movement` writes every member under the movement and stage.
      *
      * @return array<string, mixed> The group with its member transactions.
      */

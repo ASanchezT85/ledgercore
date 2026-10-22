@@ -84,16 +84,16 @@ func (fakeStore) PostTransaction(context.Context, uuid.UUID, uuid.UUID, time.Tim
 func (fakeStore) DiscardTransaction(context.Context, uuid.UUID, uuid.UUID, time.Time) (domain.Transaction, error) {
 	return domain.Transaction{}, nil
 }
-func (fakeStore) ReverseTransaction(context.Context, uuid.UUID, uuid.UUID, string, string, string, map[string]string, time.Time) (domain.Transaction, bool, error) {
+func (fakeStore) ReverseTransaction(context.Context, uuid.UUID, uuid.UUID, string, string, string, map[string]string, *domain.MovementRef, time.Time) (domain.Transaction, bool, error) {
 	return domain.Transaction{}, false, nil
 }
 func (fakeStore) CreateHold(context.Context, domain.Hold) (domain.Hold, bool, error) {
 	return domain.Hold{}, false, nil
 }
-func (fakeStore) CaptureHold(context.Context, uuid.UUID, uuid.UUID, *money.Amount, *uuid.UUID, time.Time) (domain.Hold, error) {
+func (fakeStore) CaptureHold(context.Context, uuid.UUID, uuid.UUID, *money.Amount, *uuid.UUID, *domain.MovementRef, time.Time) (domain.Hold, error) {
 	return domain.Hold{}, nil
 }
-func (fakeStore) ReleaseHold(context.Context, uuid.UUID, uuid.UUID, time.Time) (domain.Hold, error) {
+func (fakeStore) ReleaseHold(context.Context, uuid.UUID, uuid.UUID, *domain.MovementRef, time.Time) (domain.Hold, error) {
 	return domain.Hold{}, nil
 }
 func (fakeStore) GetHold(context.Context, uuid.UUID, uuid.UUID) (domain.Hold, error) {

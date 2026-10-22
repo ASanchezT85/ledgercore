@@ -339,10 +339,10 @@ func TestFreezeModesWithFrozenOverride(t *testing.T) {
 		t.Fatalf("deposit: %v", err)
 	}
 	mustFreeze(t, s, f, h.parent.ID, domain.FreezeChange{Mode: domain.FreezeDebits, Reason: "r"})
-	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, dep.ID, "", "chargeback", "", nil, time.Now().UTC()); !errors.Is(err, domain.ErrAccountInactive) {
+	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, dep.ID, "", "chargeback", "", nil, nil, time.Now().UTC()); !errors.Is(err, domain.ErrAccountInactive) {
 		t.Errorf("reversal of a deposit under a debits freeze = %v, want ErrAccountInactive", err)
 	}
-	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, dep.ID, "", "chargeback", "bank deducted it", nil, time.Now().UTC()); err != nil {
+	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, dep.ID, "", "chargeback", "bank deducted it", nil, nil, time.Now().UTC()); err != nil {
 		t.Errorf("reversal with override: %v", err)
 	}
 }

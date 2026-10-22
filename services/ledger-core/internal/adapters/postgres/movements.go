@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -206,4 +208,111 @@ func (s *Store) ListMovements(ctx context.Context, tenantID uuid.UUID, f app.Mov
 		return rows.Err()
 	})
 	return out, mapErr(err)
+}
+
+// ---- tagged writes (ADR-019 §1-3) -------------------------------------------------
+
+// movementRef rebuilds the reference stored on a transaction or hold; nil when
+// the write names no movement.
+func movementRef(id *uuid.UUID, stage *string) *domain.MovementRef {
+	if id == nil || stage == nil {
+		return nil
+	}
+	return &domain.MovementRef{ID: *id, Stage: domain.MovementStage(*stage)}
+}
+
+func movementIDOf(ref *domain.MovementRef) *uuid.UUID {
+	if ref == nil {
+		return nil
+	}
+	return &ref.ID
+}
+
+func movementStageOf(ref *domain.MovementRef) *string {
+	if ref == nil {
+		return nil
+	}
+	s := string(ref.Stage)
+	return &s
+}
+
+// lockMovementTx reads a movement FOR UPDATE: the stages of one movement
+// serialize on this row, and two movements never wait on each other. A movement
+// of another ledger than the write's is a validation error, so the composite
+// foreign key never has to say it; a nil ledgerID skips that check, for the
+// callers that know the ledger only after they have the lock.
+func lockMovementTx(ctx context.Context, tx pgx.Tx, id, ledgerID uuid.UUID) (domain.Movement, error) {
+	m, err := scanMovement(tx.QueryRow(ctx, `SELECT `+movementColumns+` FROM movements WHERE id = $1 FOR UPDATE`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Movement{}, fmt.Errorf("movement %s: %w", id, app.ErrNotFound)
+	}
+	if err != nil {
+		return domain.Movement{}, err
+	}
+	if ledgerID != uuid.Nil && m.LedgerID != ledgerID {
+		return domain.Movement{}, fmt.Errorf("%w: movement %s belongs to another ledger", app.ErrValidation, id)
+	}
+	return m, nil
+}
+
+// admitMovementTx judges a write at stage against the locked movement and, when
+// accepted, moves its status forward (an ordered stage) and stamps last_stage_at.
+func admitMovementTx(ctx context.Context, tx pgx.Tx, m domain.Movement, stage domain.MovementStage, at time.Time) error {
+	next, err := m.Admit(stage)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE movements SET status = $2, last_stage_at = GREATEST(last_stage_at, $3) WHERE id = $1`,
+		m.ID, string(next), at)
+	return err
+}
+
+// enterMovementTx locks the movement a write names and admits the write to it.
+// It returns the movement as it was before the write.
+func enterMovementTx(ctx context.Context, tx pgx.Tx, ref *domain.MovementRef, ledgerID uuid.UUID, at time.Time) (domain.Movement, error) {
+	m, err := lockMovementTx(ctx, tx, ref.ID, ledgerID)
+	if err != nil {
+		return domain.Movement{}, err
+	}
+	return m, admitMovementTx(ctx, tx, m, ref.Stage, at)
+}
+
+// checkMovementTransitTx is the no-overdraw rule (ADR-019 §3): at the end of a
+// tagged write, the movement's transit in every asset must not have gone below
+// zero. The transit of a movement is derived, never stored: the net of the
+// postings on transit accounts of its posted (or since reversed) transactions,
+// each account signed by its normal balance. The caller holds the movement's
+// row lock, so the figure cannot move under it.
+func checkMovementTransitTx(ctx context.Context, tx pgx.Tx, movementID uuid.UUID) error {
+	rows, err := tx.Query(ctx, `
+		SELECT p.asset,
+		       sum(CASE WHEN (a.normal_balance = 'debit') = (p.direction = 'DEBIT') THEN p.amount ELSE -p.amount END) AS net
+		FROM transactions t
+		JOIN postings p ON p.transaction_id = t.id
+		JOIN accounts a ON a.id = p.account_id AND a.transit
+		WHERE t.movement_id = $1 AND t.status IN ('posted', 'reversed')
+		GROUP BY p.asset
+		HAVING sum(CASE WHEN (a.normal_balance = 'debit') = (p.direction = 'DEBIT') THEN p.amount ELSE -p.amount END) < 0
+		ORDER BY p.asset`, movementID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var overdrawn []string
+	for rows.Next() {
+		var asset string
+		var net int64
+		if err := rows.Scan(&asset, &net); err != nil {
+			return err
+		}
+		overdrawn = append(overdrawn, fmt.Sprintf("%d %s", -net, asset))
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(overdrawn) > 0 {
+		return fmt.Errorf("%w: movement %s would pay out or book %s more than it captured", domain.ErrMovementTransitOverdrawn, movementID, strings.Join(overdrawn, ", "))
+	}
+	return nil
 }

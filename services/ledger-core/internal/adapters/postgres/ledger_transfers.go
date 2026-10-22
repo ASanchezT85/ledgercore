@@ -158,7 +158,7 @@ func (s *Store) CreateLedgerTransfer(ctx context.Context, t domain.LedgerTransfe
 			return err
 		}
 		for _, side := range sides {
-			_, dup, err := createTransactionTx(ctx, tx, side, transactionFingerprint(side), false)
+			_, dup, err := createTransactionTx(ctx, tx, side, transactionFingerprint(side), txOpts{})
 			if err != nil {
 				return err
 			}

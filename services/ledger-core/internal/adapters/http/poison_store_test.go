@@ -30,61 +30,168 @@ var errPoison = errors.New(`ERROR: relation "ledger.accounts" does not exist (SQ
 type poisonStore struct{}
 
 func (poisonStore) CreateLedger(context.Context, domain.Ledger) error { return errPoison }
-func (poisonStore) GetLedger(context.Context, uuid.UUID, uuid.UUID) (r0 domain.Ledger, err error) { return r0, errPoison }
-func (poisonStore) ListLedgers(context.Context, uuid.UUID, app.Page) (r0 []domain.Ledger, err error) { return r0, errPoison }
-func (poisonStore) CreateAccount(_ context.Context, a domain.Account) (r0 domain.Account, err error) { return r0, errPoison }
-func (poisonStore) GetAccount(context.Context, uuid.UUID, uuid.UUID) (r0 domain.Account, err error) { return r0, errPoison }
-func (poisonStore) ListAccounts(context.Context, uuid.UUID, app.AccountFilter, app.Page) (r0 []domain.Account, err error) { return r0, errPoison }
-func (poisonStore) UpdateAccount(context.Context, uuid.UUID, uuid.UUID, domain.AccountUpdate, time.Time) (r0 domain.Account, err error) { return r0, errPoison }
-func (poisonStore) FreezeSubtree(context.Context, uuid.UUID, uuid.UUID, domain.FreezeChange, time.Time) (r0 []domain.Account, err error) { return r0, errPoison }
-func (poisonStore) GetBalances(context.Context, uuid.UUID, uuid.UUID) (r0 domain.Account, r1 []domain.Balance, err error) { return r0, r1, errPoison }
-func (poisonStore) ListEntries(context.Context, uuid.UUID, uuid.UUID, string, app.Page) (r0 []domain.Entry, err error) { return r0, errPoison }
-func (poisonStore) CreateTransaction(context.Context, domain.Transaction) (r0 domain.Transaction, r1 bool, err error) { return r0, r1, errPoison }
-func (poisonStore) GetTransaction(context.Context, uuid.UUID, uuid.UUID) (r0 domain.Transaction, err error) { return r0, errPoison }
-func (poisonStore) ListTransactions(context.Context, uuid.UUID, app.TransactionFilter, app.Page) (r0 []domain.Transaction, err error) { return r0, errPoison }
-func (poisonStore) PostTransaction(context.Context, uuid.UUID, uuid.UUID, time.Time) (r0 domain.Transaction, err error) { return r0, errPoison }
-func (poisonStore) DiscardTransaction(context.Context, uuid.UUID, uuid.UUID, time.Time) (r0 domain.Transaction, err error) { return r0, errPoison }
-func (poisonStore) ReverseTransaction(context.Context, uuid.UUID, uuid.UUID, string, string, string, map[string]string, time.Time) (r0 domain.Transaction, r1 bool, err error) { return r0, r1, errPoison }
-func (poisonStore) CreateHold(context.Context, domain.Hold) (r0 domain.Hold, r1 bool, err error) { return r0, r1, errPoison }
-func (poisonStore) CaptureHold(context.Context, uuid.UUID, uuid.UUID, *money.Amount, *uuid.UUID, time.Time) (r0 domain.Hold, err error) { return r0, errPoison }
-func (poisonStore) ReleaseHold(context.Context, uuid.UUID, uuid.UUID, time.Time) (r0 domain.Hold, err error) { return r0, errPoison }
-func (poisonStore) GetHold(context.Context, uuid.UUID, uuid.UUID) (r0 domain.Hold, err error) { return r0, errPoison }
-func (poisonStore) DueHolds(context.Context, time.Time, int) (r0 []app.HoldRef, err error) { return r0, errPoison }
-func (poisonStore) ExpireHold(context.Context, uuid.UUID, uuid.UUID, time.Time) (r0 bool, err error) { return r0, errPoison }
-func (poisonStore) TrialBalance(context.Context, uuid.UUID, uuid.UUID, *time.Time, *time.Time) (r0 domain.TrialBalance, err error) { return r0, errPoison }
-func (poisonStore) Statement(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time, app.Page) (r0 domain.Statement, err error) { return r0, errPoison }
-func (poisonStore) ProviderAccountBalances(context.Context, uuid.UUID) (r0 []domain.ProviderAccountBalance, err error) { return r0, errPoison }
-func (poisonStore) VerifyBalances(context.Context, uuid.UUID, uuid.UUID) (r0 []domain.BalanceDiscrepancy, err error) { return r0, errPoison }
-func (poisonStore) CreatePeriod(_ context.Context, p domain.AccountingPeriod) (r0 domain.AccountingPeriod, err error) { return r0, errPoison }
-func (poisonStore) ListPeriods(context.Context, uuid.UUID, uuid.UUID, app.Page) (r0 []domain.AccountingPeriod, err error) { return r0, errPoison }
-func (poisonStore) TransitionPeriod(context.Context, uuid.UUID, uuid.UUID, domain.PeriodStatus, time.Time) (r0 domain.AccountingPeriod, err error) { return r0, errPoison }
-func (poisonStore) SetMetadataPolicy(context.Context, uuid.UUID, uuid.UUID, domain.MetadataPolicy) (r0 domain.Ledger, err error) { return r0, errPoison }
-func (poisonStore) SetFXPolicy(context.Context, uuid.UUID, uuid.UUID, bool) (r0 domain.Ledger, err error) { return r0, errPoison }
-func (poisonStore) Coverage(context.Context, uuid.UUID, uuid.UUID, *time.Time) (r0 []domain.CoverageRow, err error) { return r0, errPoison }
-func (poisonStore) CreateCoverageSnapshot(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time) (r0 domain.CoverageSnapshot, err error) { return r0, errPoison }
-func (poisonStore) GetCoverageSnapshot(context.Context, uuid.UUID, uuid.UUID) (r0 domain.CoverageSnapshot, err error) { return r0, errPoison }
-func (poisonStore) ListCoverageSnapshots(context.Context, uuid.UUID, uuid.UUID, app.Page) (r0 []domain.CoverageSnapshot, err error) { return r0, errPoison }
-func (poisonStore) CreateAdjustmentRequest(_ context.Context, r domain.AdjustmentRequest) (r0 domain.AdjustmentRequest, r1 bool, err error) { return r0, r1, errPoison }
-func (poisonStore) GetAdjustmentRequest(context.Context, uuid.UUID, uuid.UUID) (r0 domain.AdjustmentRequest, err error) { return r0, errPoison }
-func (poisonStore) ListAdjustmentRequests(context.Context, uuid.UUID, uuid.UUID, *domain.AdjustmentStatus, app.Page) (r0 []domain.AdjustmentRequest, err error) { return r0, errPoison }
-func (poisonStore) ApproveAdjustmentRequest(context.Context, uuid.UUID, uuid.UUID, string, []byte, time.Time) (r0 domain.AdjustmentRequest, err error) { return r0, errPoison }
-func (poisonStore) CloseAdjustmentRequest(context.Context, uuid.UUID, uuid.UUID, domain.AdjustmentStatus, time.Time) (r0 domain.AdjustmentRequest, err error) { return r0, errPoison }
-func (poisonStore) ExecuteAdjustmentRequest(context.Context, uuid.UUID, uuid.UUID, time.Time) (r0 domain.Transaction, r1 bool, err error) { return r0, r1, errPoison }
-func (poisonStore) CreateFXQuote(_ context.Context, q domain.FXQuote) (r0 domain.FXQuote, err error) { return r0, errPoison }
-func (poisonStore) GetFXQuote(context.Context, uuid.UUID, uuid.UUID) (r0 domain.FXQuote, err error) { return r0, errPoison }
-func (poisonStore) CreatePostingGroup(_ context.Context, g domain.PostingGroup) (r0 domain.PostingGroup, r1 bool, err error) { return r0, r1, errPoison }
-func (poisonStore) GetPostingGroup(context.Context, uuid.UUID, uuid.UUID) (r0 domain.PostingGroup, err error) { return r0, errPoison }
-func (poisonStore) CreatePostingRule(_ context.Context, r domain.PostingRule) (r0 domain.PostingRule, err error) { return r0, errPoison }
-func (poisonStore) GetPostingRule(context.Context, uuid.UUID, uuid.UUID) (r0 domain.PostingRule, err error) { return r0, errPoison }
-func (poisonStore) ListPostingRules(context.Context, uuid.UUID, uuid.UUID, string, app.Page) (r0 []domain.PostingRule, err error) { return r0, errPoison }
-func (poisonStore) BookPostingEvent(_ context.Context, ev domain.PostingEvent, _ int, t domain.Transaction) (r0 domain.PostingEvent, r1 domain.Transaction, r2 bool, err error) { return r0, r1, r2, errPoison }
-func (poisonStore) GetPostingEvent(context.Context, uuid.UUID, uuid.UUID) (r0 domain.PostingEvent, r1 domain.Transaction, err error) { return r0, r1, errPoison }
-func (poisonStore) CreateLedgerTransfer(_ context.Context, t domain.LedgerTransfer) (r0 domain.LedgerTransfer, r1 bool, err error) { return r0, r1, errPoison }
-func (poisonStore) GetLedgerTransfer(context.Context, uuid.UUID, uuid.UUID) (r0 domain.LedgerTransfer, err error) { return r0, errPoison }
-func (poisonStore) OpenMovement(_ context.Context, m domain.Movement) (r0 domain.Movement, r1 bool, err error) { return r0, r1, errPoison }
-func (poisonStore) GetMovement(context.Context, uuid.UUID, uuid.UUID) (r0 domain.Movement, err error) { return r0, errPoison }
-func (poisonStore) ListMovements(context.Context, uuid.UUID, app.MovementFilter, app.Page) (r0 []domain.Movement, err error) { return r0, errPoison }
-
+func (poisonStore) GetLedger(context.Context, uuid.UUID, uuid.UUID) (r0 domain.Ledger, err error) {
+	return r0, errPoison
+}
+func (poisonStore) ListLedgers(context.Context, uuid.UUID, app.Page) (r0 []domain.Ledger, err error) {
+	return r0, errPoison
+}
+func (poisonStore) CreateAccount(_ context.Context, a domain.Account) (r0 domain.Account, err error) {
+	return r0, errPoison
+}
+func (poisonStore) GetAccount(context.Context, uuid.UUID, uuid.UUID) (r0 domain.Account, err error) {
+	return r0, errPoison
+}
+func (poisonStore) ListAccounts(context.Context, uuid.UUID, app.AccountFilter, app.Page) (r0 []domain.Account, err error) {
+	return r0, errPoison
+}
+func (poisonStore) UpdateAccount(context.Context, uuid.UUID, uuid.UUID, domain.AccountUpdate, time.Time) (r0 domain.Account, err error) {
+	return r0, errPoison
+}
+func (poisonStore) FreezeSubtree(context.Context, uuid.UUID, uuid.UUID, domain.FreezeChange, time.Time) (r0 []domain.Account, err error) {
+	return r0, errPoison
+}
+func (poisonStore) GetBalances(context.Context, uuid.UUID, uuid.UUID) (r0 domain.Account, r1 []domain.Balance, err error) {
+	return r0, r1, errPoison
+}
+func (poisonStore) ListEntries(context.Context, uuid.UUID, uuid.UUID, string, app.Page) (r0 []domain.Entry, err error) {
+	return r0, errPoison
+}
+func (poisonStore) CreateTransaction(context.Context, domain.Transaction) (r0 domain.Transaction, r1 bool, err error) {
+	return r0, r1, errPoison
+}
+func (poisonStore) GetTransaction(context.Context, uuid.UUID, uuid.UUID) (r0 domain.Transaction, err error) {
+	return r0, errPoison
+}
+func (poisonStore) ListTransactions(context.Context, uuid.UUID, app.TransactionFilter, app.Page) (r0 []domain.Transaction, err error) {
+	return r0, errPoison
+}
+func (poisonStore) PostTransaction(context.Context, uuid.UUID, uuid.UUID, time.Time) (r0 domain.Transaction, err error) {
+	return r0, errPoison
+}
+func (poisonStore) DiscardTransaction(context.Context, uuid.UUID, uuid.UUID, time.Time) (r0 domain.Transaction, err error) {
+	return r0, errPoison
+}
+func (poisonStore) ReverseTransaction(context.Context, uuid.UUID, uuid.UUID, string, string, string, map[string]string, *domain.MovementRef, time.Time) (r0 domain.Transaction, r1 bool, err error) {
+	return r0, r1, errPoison
+}
+func (poisonStore) CreateHold(context.Context, domain.Hold) (r0 domain.Hold, r1 bool, err error) {
+	return r0, r1, errPoison
+}
+func (poisonStore) CaptureHold(context.Context, uuid.UUID, uuid.UUID, *money.Amount, *uuid.UUID, *domain.MovementRef, time.Time) (r0 domain.Hold, err error) {
+	return r0, errPoison
+}
+func (poisonStore) ReleaseHold(context.Context, uuid.UUID, uuid.UUID, *domain.MovementRef, time.Time) (r0 domain.Hold, err error) {
+	return r0, errPoison
+}
+func (poisonStore) GetHold(context.Context, uuid.UUID, uuid.UUID) (r0 domain.Hold, err error) {
+	return r0, errPoison
+}
+func (poisonStore) DueHolds(context.Context, time.Time, int) (r0 []app.HoldRef, err error) {
+	return r0, errPoison
+}
+func (poisonStore) ExpireHold(context.Context, uuid.UUID, uuid.UUID, time.Time) (r0 bool, err error) {
+	return r0, errPoison
+}
+func (poisonStore) TrialBalance(context.Context, uuid.UUID, uuid.UUID, *time.Time, *time.Time) (r0 domain.TrialBalance, err error) {
+	return r0, errPoison
+}
+func (poisonStore) Statement(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time, app.Page) (r0 domain.Statement, err error) {
+	return r0, errPoison
+}
+func (poisonStore) ProviderAccountBalances(context.Context, uuid.UUID) (r0 []domain.ProviderAccountBalance, err error) {
+	return r0, errPoison
+}
+func (poisonStore) VerifyBalances(context.Context, uuid.UUID, uuid.UUID) (r0 []domain.BalanceDiscrepancy, err error) {
+	return r0, errPoison
+}
+func (poisonStore) CreatePeriod(_ context.Context, p domain.AccountingPeriod) (r0 domain.AccountingPeriod, err error) {
+	return r0, errPoison
+}
+func (poisonStore) ListPeriods(context.Context, uuid.UUID, uuid.UUID, app.Page) (r0 []domain.AccountingPeriod, err error) {
+	return r0, errPoison
+}
+func (poisonStore) TransitionPeriod(context.Context, uuid.UUID, uuid.UUID, domain.PeriodStatus, time.Time) (r0 domain.AccountingPeriod, err error) {
+	return r0, errPoison
+}
+func (poisonStore) SetMetadataPolicy(context.Context, uuid.UUID, uuid.UUID, domain.MetadataPolicy) (r0 domain.Ledger, err error) {
+	return r0, errPoison
+}
+func (poisonStore) SetFXPolicy(context.Context, uuid.UUID, uuid.UUID, bool) (r0 domain.Ledger, err error) {
+	return r0, errPoison
+}
+func (poisonStore) Coverage(context.Context, uuid.UUID, uuid.UUID, *time.Time) (r0 []domain.CoverageRow, err error) {
+	return r0, errPoison
+}
+func (poisonStore) CreateCoverageSnapshot(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time) (r0 domain.CoverageSnapshot, err error) {
+	return r0, errPoison
+}
+func (poisonStore) GetCoverageSnapshot(context.Context, uuid.UUID, uuid.UUID) (r0 domain.CoverageSnapshot, err error) {
+	return r0, errPoison
+}
+func (poisonStore) ListCoverageSnapshots(context.Context, uuid.UUID, uuid.UUID, app.Page) (r0 []domain.CoverageSnapshot, err error) {
+	return r0, errPoison
+}
+func (poisonStore) CreateAdjustmentRequest(_ context.Context, r domain.AdjustmentRequest) (r0 domain.AdjustmentRequest, r1 bool, err error) {
+	return r0, r1, errPoison
+}
+func (poisonStore) GetAdjustmentRequest(context.Context, uuid.UUID, uuid.UUID) (r0 domain.AdjustmentRequest, err error) {
+	return r0, errPoison
+}
+func (poisonStore) ListAdjustmentRequests(context.Context, uuid.UUID, uuid.UUID, *domain.AdjustmentStatus, app.Page) (r0 []domain.AdjustmentRequest, err error) {
+	return r0, errPoison
+}
+func (poisonStore) ApproveAdjustmentRequest(context.Context, uuid.UUID, uuid.UUID, string, []byte, time.Time) (r0 domain.AdjustmentRequest, err error) {
+	return r0, errPoison
+}
+func (poisonStore) CloseAdjustmentRequest(context.Context, uuid.UUID, uuid.UUID, domain.AdjustmentStatus, time.Time) (r0 domain.AdjustmentRequest, err error) {
+	return r0, errPoison
+}
+func (poisonStore) ExecuteAdjustmentRequest(context.Context, uuid.UUID, uuid.UUID, time.Time) (r0 domain.Transaction, r1 bool, err error) {
+	return r0, r1, errPoison
+}
+func (poisonStore) CreateFXQuote(_ context.Context, q domain.FXQuote) (r0 domain.FXQuote, err error) {
+	return r0, errPoison
+}
+func (poisonStore) GetFXQuote(context.Context, uuid.UUID, uuid.UUID) (r0 domain.FXQuote, err error) {
+	return r0, errPoison
+}
+func (poisonStore) CreatePostingGroup(_ context.Context, g domain.PostingGroup) (r0 domain.PostingGroup, r1 bool, err error) {
+	return r0, r1, errPoison
+}
+func (poisonStore) GetPostingGroup(context.Context, uuid.UUID, uuid.UUID) (r0 domain.PostingGroup, err error) {
+	return r0, errPoison
+}
+func (poisonStore) CreatePostingRule(_ context.Context, r domain.PostingRule) (r0 domain.PostingRule, err error) {
+	return r0, errPoison
+}
+func (poisonStore) GetPostingRule(context.Context, uuid.UUID, uuid.UUID) (r0 domain.PostingRule, err error) {
+	return r0, errPoison
+}
+func (poisonStore) ListPostingRules(context.Context, uuid.UUID, uuid.UUID, string, app.Page) (r0 []domain.PostingRule, err error) {
+	return r0, errPoison
+}
+func (poisonStore) BookPostingEvent(_ context.Context, ev domain.PostingEvent, _ int, t domain.Transaction) (r0 domain.PostingEvent, r1 domain.Transaction, r2 bool, err error) {
+	return r0, r1, r2, errPoison
+}
+func (poisonStore) GetPostingEvent(context.Context, uuid.UUID, uuid.UUID) (r0 domain.PostingEvent, r1 domain.Transaction, err error) {
+	return r0, r1, errPoison
+}
+func (poisonStore) CreateLedgerTransfer(_ context.Context, t domain.LedgerTransfer) (r0 domain.LedgerTransfer, r1 bool, err error) {
+	return r0, r1, errPoison
+}
+func (poisonStore) GetLedgerTransfer(context.Context, uuid.UUID, uuid.UUID) (r0 domain.LedgerTransfer, err error) {
+	return r0, errPoison
+}
+func (poisonStore) OpenMovement(_ context.Context, m domain.Movement) (r0 domain.Movement, r1 bool, err error) {
+	return r0, r1, errPoison
+}
+func (poisonStore) GetMovement(context.Context, uuid.UUID, uuid.UUID) (r0 domain.Movement, err error) {
+	return r0, errPoison
+}
+func (poisonStore) ListMovements(context.Context, uuid.UUID, app.MovementFilter, app.Page) (r0 []domain.Movement, err error) {
+	return r0, errPoison
+}
 
 // TestNoInternalDetailsInErrors drives every read route over a store that
 // fails with a driver-looking error and checks that the response is the

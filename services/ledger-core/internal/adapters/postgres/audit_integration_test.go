@@ -88,14 +88,14 @@ func TestPrivilegedActionsLeaveAuditRows(t *testing.T) {
 	if _, replayed, err := s.CreateHold(ctx, h1); err != nil || !replayed {
 		t.Fatalf("replay hold = (%v, %v), want a replay", replayed, err)
 	}
-	if _, err := s.CaptureHold(ctx, f.tenantID, h1.ID, nil, nil, time.Now().UTC()); err != nil {
+	if _, err := s.CaptureHold(ctx, f.tenantID, h1.ID, nil, nil, nil, time.Now().UTC()); err != nil {
 		t.Fatalf("capture: %v", err)
 	}
 	h2 := newHold(f, f.wallet, 50)
 	if _, _, err := s.CreateHold(ctx, h2); err != nil {
 		t.Fatalf("create hold 2: %v", err)
 	}
-	if _, err := s.ReleaseHold(ctx, f.tenantID, h2.ID, time.Now().UTC()); err != nil {
+	if _, err := s.ReleaseHold(ctx, f.tenantID, h2.ID, nil, time.Now().UTC()); err != nil {
 		t.Fatalf("release: %v", err)
 	}
 
