@@ -16,7 +16,7 @@ flowchart TB
 
   subgraph services[Go services]
     L["ledger-core :8081<br/>ledgers · accounts · transactions<br/>postings · holds · reports"]
-    I["identity :8082<br/>tenants · API keys<br/>token exchange · JWKS"]
+    I["identity :8082<br/>tenants · API credentials<br/>signature check · JWKS"]
     R["reconciliation :8083<br/>external imports · matching"]
     W["webhooks :8084<br/>subscriptions · signed delivery"]
   end
@@ -214,26 +214,41 @@ meaning of the request and ignores the ones that do not, which is what
 
 ## Authentication
 
+Integrations sign every request with an API credential
+([ADR-023](adr/ADR-023-signed-requests-with-api-credentials.md)); people in the
+console use a JWT minted from their session
+([ADR-021](adr/ADR-021-console-users-and-sessions.md)).
+
 ```mermaid
 sequenceDiagram
   participant C as Client
-  participant I as identity
   participant L as ledger-core
+  participant I as identity
 
-  C->>I: POST /v1/auth/token (lk_live_...)
-  I->>I: SHA-256 lookup, tenant + scopes
-  I-->>C: EdDSA JWT (15 min) {tid, env, scope}
-  C->>L: POST /v1/transactions (Bearer JWT)
-  L->>I: GET /.well-known/jwks.json (cached)
-  L->>L: verify signature, audience, scope
+  C->>L: POST /v1/transactions + X-Api-Key, X-Timestamp, X-Nonce, X-Signature
+  L->>L: hash the body (bounded), keep it for the handler
+  L->>I: POST /internal/v1/signatures/verify (signature material + body hash)
+  I->>I: credential lookup (revocation, expiry), HMAC, window, environment, nonce INSERT
+  I-->>L: tenant, environment, scopes
+  L->>L: scope check, handler
   L-->>C: 201
 ```
 
-API key secrets are stored only as hashes and shown once. The token is short
-enough that revocation takes effect without a per-request lookup, and the other
-services never read identity's tables — they verify a signature against a cached
-public key. Signing keys are encrypted at rest with a master key from the
-environment; rotation means publishing a new `kid` in the JWKS.
+The `api_secret` is shown once and stored **encrypted** with the master key
+(the server has to recompute the HMAC), and only identity ever decrypts it, only
+for the length of a verification. The price of that is one internal hop per
+request and identity on the critical path of the three data services; if
+identity cannot be reached the request is refused (503), never accepted. There
+is no verification cache: revocation, expiry and the one-use nonce are read from
+the database every time, and the nonce's primary key makes a replay fail across
+services and replicas alike. The services never read identity's tables.
+
+The console's 15-minute EdDSA JWT is validated the other way: the service
+checks the signature against identity's cached JWKS, with no per-request round
+trip. Signing keys are encrypted at rest with the same master key; rotation
+means publishing a new `kid` in the JWKS. The old `lk_` API keys (token
+exchange, [ADR-006](adr/ADR-006-auth-by-token-exchange.md)) are accepted with a
+deprecation notice until 2027-02-01.
 
 For local development, `LEDGERCORE_AUTH_DISABLED=true` takes the tenant from an
 `X-Tenant-Id` header. The hardened compose overlay refuses to start with it.

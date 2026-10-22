@@ -258,6 +258,26 @@ type AuthConfig struct {
 	// ClockSkew bounds tolerated drift for exp/iat/nbf. Zero uses
 	// DefaultClockSkew.
 	ClockSkew time.Duration
+
+	// Signed requests (ADR-023). A request carrying X-Api-Key, X-Timestamp,
+	// X-Nonce and X-Signature is verified by identity instead of being read as
+	// a bearer JWT. The zero values are the production defaults.
+	//
+	// IdentityURL is identity's base URL; empty derives it from JWKSURL.
+	IdentityURL string
+	// InternalToken authenticates this service to identity; empty reads
+	// LEDGERCORE_INTERNAL_TOKEN. Without one, signed requests get 503.
+	InternalToken string
+	// Environment is "sandbox" or "live"; empty reads LEDGERCORE_API_ENVIRONMENT
+	// and, if that is empty too, accepts credentials of either environment.
+	Environment string
+	// MaxSignedBodyBytes bounds the body buffered to hash it; zero uses
+	// httpx.MaxBodyBytes (1 MiB).
+	MaxSignedBodyBytes int64
+	// HTTPClient calls identity; nil builds one with a 3 s timeout.
+	HTTPClient *http.Client
+	// Now is the clock for the legacy-key sunset; nil uses time.Now.
+	Now func() time.Time
 }
 
 // RequireAuth returns the default authentication middleware: validates the
@@ -286,6 +306,12 @@ func RequireAuth(jwksURL string, authDisabled bool) func(http.Handler) http.Hand
 func RequireAuthConfig(cfg AuthConfig) func(http.Handler) http.Handler {
 	cache := newJWKSCache(cfg.JWKSURL)
 	authDisabled := cfg.AuthDisabled
+	signed := newSignatureVerifier(cfg)
+	var legacy legacyWarner
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
+	}
 	skew := cfg.ClockSkew
 	if skew <= 0 {
 		skew = DefaultClockSkew
@@ -326,10 +352,22 @@ func RequireAuthConfig(cfg AuthConfig) func(http.Handler) http.Handler {
 				return
 			}
 
+			// A signed request (ADR-023) is verified by identity; the bearer
+			// token path below is for console users and, until the sunset
+			// date, tokens exchanged from the old API keys.
+			if hasSignatureHeaders(r) {
+				claims, ok := signed.authenticate(w, r)
+				if !ok {
+					return
+				}
+				next.ServeHTTP(w, r.WithContext(ContextWithClaims(r.Context(), claims)))
+				return
+			}
+
 			authz := r.Header.Get("Authorization")
 			const prefix = "Bearer "
 			if !strings.HasPrefix(authz, prefix) {
-				writeAuthError(w, r, http.StatusUnauthorized, "unauthorized", "Authorization: Bearer token is required")
+				writeAuthError(w, r, http.StatusUnauthorized, "unauthorized", "sign the request with an API credential (X-Api-Key, X-Timestamp, X-Nonce, X-Signature) or send Authorization: Bearer <token>")
 				return
 			}
 			tokenString := strings.TrimSpace(authz[len(prefix):])
@@ -362,6 +400,19 @@ func RequireAuthConfig(cfg AuthConfig) func(http.Handler) http.Handler {
 			if tc.Environment != EnvSandbox && tc.Environment != EnvLive {
 				writeAuthError(w, r, http.StatusUnauthorized, "unauthorized", "token env claim must be sandbox or live")
 				return
+			}
+
+			// A token minted from an old API key (sub "api_key:<id>") is on a
+			// sunset clock: refused after LegacySunset, accepted with a
+			// deprecation notice before.
+			if strings.HasPrefix(tc.Subject, "api_key:") {
+				if LegacyRetired(now()) {
+					writeAuthError(w, r, http.StatusUnauthorized, httpx.CodeLegacyCredentialRetired,
+						"tokens from the old API keys were retired; use an API credential (key + secret) and sign each request")
+					return
+				}
+				MarkLegacy(w)
+				legacy.warn(r, tc.Subject, now())
 			}
 
 			claims := Claims{

@@ -266,9 +266,13 @@ flowchart LR
   I -. JWKS .-> L
 ```
 
-A client exchanges an API key for a 15-minute Ed25519 JWT at `identity`; the
-other services validate it against identity's JWKS, so no service ever reads
-another service's tables.
+An integration signs every request with an API credential (key + secret,
+HMAC-SHA256 over method, host, path, query and body); the other services ask
+`identity` to verify the signature, so the secret lives in exactly one process
+and no service ever reads another service's tables
+([ADR-023](docs/adr/ADR-023-signed-requests-with-api-credentials.md)). People in
+the console use a 15-minute Ed25519 JWT that the services validate against
+identity's JWKS. The old `lk_` API keys keep working until 2027-02-01.
 
 Detail: [`docs/architecture.md`](docs/architecture.md) ·
 [`docs/invariants.md`](docs/invariants.md) ·

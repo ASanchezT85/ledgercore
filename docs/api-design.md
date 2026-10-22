@@ -184,9 +184,61 @@ Ids are stable and never reused. External references belong in `reference` or
 
 ## Authentication
 
-`Authorization: Bearer <jwt>`, where the JWT is obtained by exchanging an API key
-at `POST /v1/auth/token` and lives 15 minutes. Services verify it against
-identity's JWKS. See [ADR-006](adr/ADR-006-auth-by-token-exchange.md).
+Integrations authenticate with an **API credential** (`api_key` + `api_secret`)
+and **sign every request** ([ADR-023](adr/ADR-023-signed-requests-with-api-credentials.md)).
+The secret is shown once, never travels, and a token alone is not enough: a copied
+request, log line or token is useless for any other request.
+
+| Header | Value |
+| --- | --- |
+| `X-Api-Key` | the public key id, `ak_<env>_<20 chars>` |
+| `X-Timestamp` | unix seconds; the server accepts ±300 s |
+| `X-Nonce` | 16–64 chars of `[A-Za-z0-9_-]`, new on every request (remembered 600 s) |
+| `X-Signature` | `hex(HMAC-SHA256(api_secret, canonical))` |
+
+```
+canonical = "LC1-HMAC-SHA256"  \n METHOD  \n host  \n path  \n query  \n api_key
+            \n timestamp  \n nonce  \n idempotency_key  \n hex(sha256(body))
+```
+
+- `host` is the lower-cased `Host` the client connects to (the gateway must keep
+  it; a proxy that rewrites it breaks the signature). It ties a signature to the
+  deployment it was made for.
+- `path` is re-encoded segment by segment and `query` is decoded, sorted by key
+  then value and re-encoded, both with RFC 3986 unreserved characters only. **The
+  query is signed**: changing `?limit=` or `?status=` after signing is
+  `signature_invalid`.
+- `idempotency_key` is the `Idempotency-Key` header, or empty.
+- `body` is the exact bytes sent; the hash of the empty string when there is none.
+- The normative examples are `contracts/test-vectors/request-signatures.json`;
+  the Go, TypeScript and PHP implementations all pass that file. The SDKs sign
+  automatically when configured with a key and a secret.
+
+What the server guarantees: the key id decides the tenant, the environment and
+the scopes (closed by default; a credential is created with the list it needs);
+a `sandbox` credential is refused by production and the other way round
+(`environment_mismatch`); revocation and expiry are read from the database on
+every request; a nonce is accepted once per credential, across every service and
+replica; if identity cannot be reached the request is refused with `503`, never
+accepted unverified. A retry after a timeout is a **new** request: new nonce, new
+timestamp, same `Idempotency-Key` for operations that move money. Rotate with
+`POST /v1/api-credentials/{id}/rotate`: the old pair keeps working during an
+overlap window (24 h by default). Errors: `signature_missing`, `signature_invalid`,
+`timestamp_skew`, `nonce_reused`, `credential_expired`, `credential_revoked`,
+`environment_mismatch` ([catalog](errores-api.md)).
+
+Console users (people) do not sign: they sign in with email and password and the
+console uses a 15-minute JWT minted from their session
+([ADR-021](adr/ADR-021-console-users-and-sessions.md)). Services validate it
+against identity's JWKS.
+
+**The old `lk_…` API keys** (exchanged for a bearer token at `POST /v1/auth/token`,
+[ADR-006](adr/ADR-006-auth-by-token-exchange.md)) are deprecated: until
+**2027-02-01** they keep working and every response made on their behalf carries
+`Deprecation: true` and `Sunset: Mon, 01 Feb 2027 00:00:00 GMT`; after that date
+(or earlier with `LEDGERCORE_LEGACY_API_KEYS=deny`) they answer
+`401 legacy_credential_retired`. To migrate: create a credential, give the SDK
+`apiKey` + `apiSecret`, remove the token exchange.
 
 Development mode (`LEDGERCORE_AUTH_DISABLED=true`) accepts `X-Tenant-Id`
 instead. The hardened compose overlay refuses to start with it.
