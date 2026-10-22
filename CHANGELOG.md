@@ -7,6 +7,17 @@ breaking change; each one is listed here explicitly.
 
 ## [Unreleased]
 
+### Security (7.10)
+
+- **Webhook endpoints are checked at creation and at connect time** (7.10 step 3).
+  A subscription URL with credentials, `localhost`, an internal name or a
+  private, loopback, link-local, CGNAT or reserved IP (also wrapped in IPv6:
+  mapped, NAT64, 6to4, Teredo) is now `400 validation_failed`. The dispatcher
+  already vetted the resolved IP at connect time (DNS rebinding); it now covers
+  those wrapped and reserved ranges too and follows redirects only within the
+  same host, never from https to http. A sandbox subscription to `localhost`
+  used to be accepted but could never be delivered; it is now rejected.
+
 ### Changed — BREAKING
 
 - **Two-factor authentication (TOTP) is mandatory for every console user** (7.3,
