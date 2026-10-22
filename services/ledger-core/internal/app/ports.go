@@ -197,7 +197,10 @@ type Store interface {
 
 	// ProviderAccountBalances returns the account/asset aggregates of every
 	// asset- or liability-type account, read from account_balances.
-	ProviderAccountBalances(ctx context.Context, tenantID uuid.UUID) ([]domain.ProviderAccountBalance, error)
+	ProviderAccountBalances(ctx context.Context, tenantID, ledgerID uuid.UUID) ([]domain.ProviderAccountBalance, error)
+	// IntercompanyDueAccounts lists the due accounts of every ledger transfer
+	// of the tenant.
+	IntercompanyDueAccounts(ctx context.Context, tenantID uuid.UUID) ([]uuid.UUID, error)
 
 	// VerifyBalances recomputes balances from postings and returns the rows
 	// where the derived account_balances table drifts from that source.

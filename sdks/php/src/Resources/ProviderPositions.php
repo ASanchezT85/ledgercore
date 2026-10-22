@@ -16,12 +16,13 @@ final class ProviderPositions
     }
 
     /**
-     * Net position against every counterparty (provider), per asset.
+     * Net position against every counterparty (provider), per asset. With
+     * $ledgerId, that ledger only; without it, consolidated over the tenant.
      *
      * @return array<string, mixed> ['data' => [...], 'hint'?: string]
      */
-    public function get(): array
+    public function get(?string $ledgerId = null): array
     {
-        return $this->client->request('GET', '/v1/provider-positions');
+        return $this->client->request('GET', '/v1/provider-positions', ['ledger_id' => $ledgerId]);
     }
 }

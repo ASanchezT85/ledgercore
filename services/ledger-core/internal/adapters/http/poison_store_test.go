@@ -124,7 +124,10 @@ func (poisonStore) TrialBalance(context.Context, uuid.UUID, uuid.UUID, *time.Tim
 func (poisonStore) Statement(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time, *app.MetadataMatch, app.Page) (r0 domain.Statement, err error) {
 	return r0, errPoison
 }
-func (poisonStore) ProviderAccountBalances(context.Context, uuid.UUID) (r0 []domain.ProviderAccountBalance, err error) {
+func (poisonStore) IntercompanyDueAccounts(context.Context, uuid.UUID) (r0 []uuid.UUID, err error) {
+	return r0, errPoison
+}
+func (poisonStore) ProviderAccountBalances(context.Context, uuid.UUID, uuid.UUID) (r0 []domain.ProviderAccountBalance, err error) {
 	return r0, errPoison
 }
 func (poisonStore) VerifyBalances(context.Context, uuid.UUID, uuid.UUID) (r0 []domain.BalanceDiscrepancy, err error) {

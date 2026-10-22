@@ -1158,8 +1158,16 @@ func (s *Service) Statement(ctx context.Context, tenantID, accountID uuid.UUID, 
 // following the naming convention <type>:provider:<name>:... (or the
 // metadata.provider override) over asset- and liability-type accounts. The
 // aggregation source is account_balances, not postings.
-func (s *Service) ProviderPositions(ctx context.Context, tenantID uuid.UUID) ([]domain.ProviderPosition, error) {
-	rows, err := s.store.ProviderAccountBalances(ctx, tenantID)
+//
+// With a ledgerID the report covers that ledger only (404 when it does not
+// exist); uuid.Nil is the consolidated view of every ledger of the tenant.
+func (s *Service) ProviderPositions(ctx context.Context, tenantID, ledgerID uuid.UUID) ([]domain.ProviderPosition, error) {
+	if ledgerID != uuid.Nil {
+		if _, err := s.store.GetLedger(ctx, tenantID, ledgerID); err != nil {
+			return nil, err
+		}
+	}
+	rows, err := s.store.ProviderAccountBalances(ctx, tenantID, ledgerID)
 	if err != nil {
 		return nil, err
 	}
@@ -1195,6 +1203,65 @@ func (s *Service) ProviderPositions(ctx context.Context, tenantID uuid.UUID) ([]
 			p.Positions = append(p.Positions, *nets[key{provider, asset}])
 		}
 		out = append(out, p)
+	}
+	return out, nil
+}
+
+// MaxConsolidatedLedgers bounds the ledgers of one consolidated trial balance.
+const MaxConsolidatedLedgers = 20
+
+// ConsolidatedTrialBalance adds the trial balances of the given ledgers and
+// takes out the due accounts of the tenant's ledger transfers (ADR-015): what
+// one ledger owes another is not owed to anyone outside. Rows are tagged with
+// their ledger; the taken-out rows are reported apart. A transfer whose other
+// side is not among the ledgers leaves the totals unbalanced, which says so.
+func (s *Service) ConsolidatedTrialBalance(ctx context.Context, tenantID uuid.UUID, ledgerIDs []uuid.UUID, from, asOf *time.Time) (domain.ConsolidatedTrialBalance, error) {
+	seen := map[uuid.UUID]bool{}
+	for _, id := range ledgerIDs {
+		seen[id] = true
+	}
+	if len(ledgerIDs) < 2 || len(seen) != len(ledgerIDs) || len(ledgerIDs) > MaxConsolidatedLedgers {
+		return domain.ConsolidatedTrialBalance{}, fmt.Errorf("%w: ledger_id must name 2 to %d different ledgers", ErrValidation, MaxConsolidatedLedgers)
+	}
+	due, err := s.store.IntercompanyDueAccounts(ctx, tenantID)
+	if err != nil {
+		return domain.ConsolidatedTrialBalance{}, err
+	}
+	isDue := make(map[uuid.UUID]bool, len(due))
+	for _, id := range due {
+		isDue[id] = true
+	}
+	out := domain.ConsolidatedTrialBalance{LedgerIDs: ledgerIDs}
+	totals := map[string]*domain.TrialBalanceTotal{}
+	var assets []string
+	for _, id := range ledgerIDs {
+		tb, err := s.TrialBalance(ctx, tenantID, id, from, asOf)
+		if err != nil {
+			return domain.ConsolidatedTrialBalance{}, err
+		}
+		out.From, out.AsOf = tb.From, tb.AsOf
+		for _, r := range tb.Rows {
+			row := domain.ConsolidatedRow{LedgerID: id, TrialBalanceRow: r}
+			if isDue[r.AccountID] {
+				out.Eliminated = append(out.Eliminated, row)
+				continue
+			}
+			out.Rows = append(out.Rows, row)
+			t, ok := totals[r.Asset]
+			if !ok {
+				t = &domain.TrialBalanceTotal{Asset: r.Asset}
+				totals[r.Asset] = t
+				assets = append(assets, r.Asset)
+			}
+			t.Debits += r.Debits
+			t.Credits += r.Credits
+		}
+	}
+	sort.Strings(assets)
+	for _, a := range assets {
+		t := *totals[a]
+		t.Balanced = t.Debits == t.Credits
+		out.Totals = append(out.Totals, t)
 	}
 	return out, nil
 }

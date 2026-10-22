@@ -549,6 +549,24 @@ type TrialBalance struct {
 	Totals   []TrialBalanceTotal
 }
 
+// ConsolidatedRow is a trial balance row tagged with its ledger.
+type ConsolidatedRow struct {
+	LedgerID uuid.UUID
+	TrialBalanceRow
+}
+
+// ConsolidatedTrialBalance is the trial balance of several ledgers of a
+// tenant added together with the due accounts of their ledger transfers taken
+// out (6.23): Eliminated lists those rows, and Totals sum the rest.
+type ConsolidatedTrialBalance struct {
+	LedgerIDs  []uuid.UUID
+	From       *time.Time
+	AsOf       time.Time
+	Rows       []ConsolidatedRow
+	Eliminated []ConsolidatedRow
+	Totals     []TrialBalanceTotal
+}
+
 // BalanceDiscrepancy is one (account, asset) where the derived
 // account_balances row disagrees with the totals recomputed from postings
 // and active holds.

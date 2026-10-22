@@ -132,7 +132,10 @@ func (fakeStore) TrialBalance(context.Context, uuid.UUID, uuid.UUID, *time.Time,
 func (fakeStore) Statement(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time, *app.MetadataMatch, app.Page) (domain.Statement, error) {
 	return domain.Statement{}, nil
 }
-func (fakeStore) ProviderAccountBalances(context.Context, uuid.UUID) ([]domain.ProviderAccountBalance, error) {
+func (fakeStore) IntercompanyDueAccounts(context.Context, uuid.UUID) ([]uuid.UUID, error) {
+	return nil, nil
+}
+func (fakeStore) ProviderAccountBalances(context.Context, uuid.UUID, uuid.UUID) ([]domain.ProviderAccountBalance, error) {
 	return nil, nil
 }
 func (fakeStore) VerifyBalances(context.Context, uuid.UUID, uuid.UUID) ([]domain.BalanceDiscrepancy, error) {

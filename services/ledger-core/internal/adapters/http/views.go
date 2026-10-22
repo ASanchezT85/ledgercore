@@ -476,6 +476,35 @@ func newTrialBalanceView(tb domain.TrialBalance) trialBalanceView {
 	return out
 }
 
+type consolidatedRowView struct {
+	LedgerID uuid.UUID `json:"ledger_id"`
+	trialBalanceRowView
+}
+
+type consolidatedTrialBalanceView struct {
+	LedgerIDs  []uuid.UUID             `json:"ledger_ids"`
+	From       *time.Time              `json:"from,omitempty"`
+	AsOf       time.Time               `json:"as_of"`
+	Rows       []consolidatedRowView   `json:"rows"`
+	Eliminated []consolidatedRowView   `json:"eliminated"`
+	Totals     []trialBalanceTotalView `json:"totals"`
+}
+
+func newConsolidatedTrialBalanceView(tb domain.ConsolidatedTrialBalance) consolidatedTrialBalanceView {
+	rowViews := func(in []domain.ConsolidatedRow) []consolidatedRowView {
+		out := make([]consolidatedRowView, len(in))
+		for i, r := range in {
+			out[i] = consolidatedRowView{LedgerID: r.LedgerID, trialBalanceRowView: newTrialBalanceView(domain.TrialBalance{Rows: []domain.TrialBalanceRow{r.TrialBalanceRow}}).Rows[0]}
+		}
+		return out
+	}
+	v := newTrialBalanceView(domain.TrialBalance{Totals: tb.Totals})
+	return consolidatedTrialBalanceView{
+		LedgerIDs: tb.LedgerIDs, From: tb.From, AsOf: tb.AsOf,
+		Rows: rowViews(tb.Rows), Eliminated: rowViews(tb.Eliminated), Totals: v.Totals,
+	}
+}
+
 // ---- statements ----------------------------------------------------------------
 
 type assetBalanceView struct {

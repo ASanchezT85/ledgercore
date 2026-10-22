@@ -20,6 +20,15 @@ breaking change; each one is listed here explicitly.
   trap is gone. Migration 0043 backfilled existing accounts once from their
   names. The `fund_class` default (liabilities born `customer`) is kept and
   documented as the trap it is: create a non-customer liability `own`.
+- **Provider positions per ledger and consolidated trial balance** (ledger-core,
+  roadmap 6.23). `GET /v1/provider-positions` accepts `ledger_id` (404 when the
+  ledger does not exist); without it the position is consolidated over every
+  ledger of the tenant, as before, so a provider with accounts in two ledgers
+  is no longer unseparable. New `GET /v1/trial-balance/consolidated` adds the
+  trial balances of 2 to 20 ledgers (repeat `ledger_id`) and takes out the due
+  accounts of the tenant's ledger transfers, reported apart in `eliminated`.
+  The TypeScript and PHP SDKs take the `ledger_id` filter.
+
 - **Period close checklist** (ledger-core + reconciliation, roadmap 6.19,
   ADR-029). `GET /v1/periods/{id}/close-checklist` lists what is still open
   for a period, each line with its count, the date and age of the oldest and

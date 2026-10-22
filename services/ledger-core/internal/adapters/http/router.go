@@ -121,6 +121,7 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 
 	// Reports.
 	api.Handle("GET /v1/trial-balance", read(http.HandlerFunc(h.trialBalance)))
+	api.Handle("GET /v1/trial-balance/consolidated", read(http.HandlerFunc(h.consolidatedTrialBalance)))
 	api.Handle("GET /v1/statements", read(http.HandlerFunc(h.statement)))
 	api.Handle("GET /v1/provider-positions", read(http.HandlerFunc(h.providerPositions)))
 
@@ -142,6 +143,8 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 		"GET /v1/movements":                       httpx.WithPage("ledger_id", "status", "type", "reference", "opened_before", "opened_after"),
 		"GET /v1/movements/summary":               {"ledger_id", "from", "to"},
 		"GET /v1/trial-balance":                   {"ledger_id", "from", "as_of"},
+		"GET /v1/trial-balance/consolidated":      {"ledger_id", "from", "as_of"},
+		"GET /v1/provider-positions":              {"ledger_id"},
 		"GET /v1/statements":                      httpx.WithPage("account_id", "from", "to", "metadata_key", "metadata_value"),
 	})
 
