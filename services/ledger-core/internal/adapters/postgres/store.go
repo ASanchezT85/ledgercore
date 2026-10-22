@@ -2331,6 +2331,35 @@ func (s *Store) DueHolds(ctx context.Context, now time.Time, limit int) ([]app.H
 	})
 }
 
+// ProviderLedgers lists the ledgers that have an account naming a provider,
+// across tenants, through the maint-owned provider_ledgers() (accounts are
+// FORCE RLS). It returns ids only.
+func (s *Store) ProviderLedgers(ctx context.Context) ([]app.LedgerRef, error) {
+	rows, err := s.pool.Query(ctx, `SELECT tenant_id, ledger_id FROM provider_ledgers()`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (app.LedgerRef, error) {
+		var r app.LedgerRef
+		return r, row.Scan(&r.TenantID, &r.ID)
+	})
+}
+
+// PublishBackingBreaks writes one ledger.provider_backing.broken event per
+// break to the outbox, in the ledger's tenant.
+func (s *Store) PublishBackingBreaks(ctx context.Context, tenantID, ledgerID uuid.UUID, breaks []domain.BackingBreak, now time.Time) error {
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		for _, b := range breaks {
+			if err := insertOutbox(ctx, tx, events.TopicProviderBackingBroken, tenantID,
+				app.NewProviderBackingBrokenEvent(ledgerID, b, now)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return mapErr(err)
+}
+
 // ExpireHold expires one hold in its tenant if it is still due at now. It
 // reports false when a capture, release or another sweeper got there first.
 func (s *Store) ExpireHold(ctx context.Context, tenantID, id uuid.UUID, now time.Time) (bool, error) {

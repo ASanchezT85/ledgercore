@@ -89,6 +89,9 @@ const (
 	// KindSettlementMismatch: a settlement batch's payout or captures do not
 	// add up.
 	KindSettlementMismatch DiscrepancyKind = "settlement_mismatch"
+	// KindProviderBackingBreak: the ledger reports customer funds that no
+	// provider backs (ADR-020). Opened by ledger.provider_backing.broken.
+	KindProviderBackingBreak DiscrepancyKind = "provider_backing_break"
 )
 
 // DiscrepancyStatus is the triage state of a discrepancy.
@@ -237,7 +240,7 @@ func SLA(s Severity) time.Duration {
 // missing counterpart is medium (it is often only a timing difference).
 func DefaultSeverity(k DiscrepancyKind) Severity {
 	switch k {
-	case KindBalanceMismatch:
+	case KindBalanceMismatch, KindProviderBackingBreak:
 		return SeverityCritical
 	case KindAmountMismatch, KindDuplicate, KindSettlementMismatch:
 		return SeverityHigh

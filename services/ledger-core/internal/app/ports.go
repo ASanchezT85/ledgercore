@@ -23,6 +23,12 @@ type Page struct {
 	Limit  int
 }
 
+// LedgerRef names a ledger across tenants.
+type LedgerRef struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
 // HoldRef names a hold across tenants (the hold sweeper's work list).
 type HoldRef struct {
 	TenantID uuid.UUID
@@ -118,6 +124,12 @@ type Store interface {
 	GetHold(ctx context.Context, tenantID, id uuid.UUID) (domain.Hold, error)
 	// DueHolds lists active holds past expires_at at now, across tenants.
 	DueHolds(ctx context.Context, now time.Time, limit int) ([]HoldRef, error)
+	// ProviderLedgers lists, across tenants, the ledgers that have accounts
+	// naming a provider: the backing sweeper's work list.
+	ProviderLedgers(ctx context.Context) ([]LedgerRef, error)
+	// PublishBackingBreaks writes one ledger.provider_backing.broken event
+	// per break to the outbox, in one tenant transaction.
+	PublishBackingBreaks(ctx context.Context, tenantID, ledgerID uuid.UUID, breaks []domain.BackingBreak, now time.Time) error
 	// ExpireHold moves one due hold to expired; false when it is no longer due.
 	ExpireHold(ctx context.Context, tenantID, id uuid.UUID, now time.Time) (bool, error)
 

@@ -50,6 +50,9 @@ type config struct {
 	Env          string // LEDGERCORE_ENV: dev (default) or sandbox-public
 	// HoldSweepInterval: how often expired holds are swept (ADR-016).
 	HoldSweepInterval time.Duration
+	// BackingCheckInterval: how often every ledger with provider accounts is
+	// checked for unbacked customer funds (ADR-020).
+	BackingCheckInterval time.Duration
 }
 
 func loadConfig() (config, error) {
@@ -72,6 +75,14 @@ func loadConfig() (config, error) {
 			return config{}, fmt.Errorf("LEDGERCORE_HOLD_SWEEP_INTERVAL must be a positive duration (e.g. 1m), got %q", v)
 		}
 		cfg.HoldSweepInterval = d
+	}
+	cfg.BackingCheckInterval = 5 * time.Minute
+	if v := os.Getenv("LEDGERCORE_BACKING_CHECK_INTERVAL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			return config{}, fmt.Errorf("LEDGERCORE_BACKING_CHECK_INTERVAL must be a positive duration (e.g. 5m), got %q", v)
+		}
+		cfg.BackingCheckInterval = d
 	}
 	// Fail closed on public sandbox deployments: disabled auth must never
 	// reach an internet-facing environment.
@@ -147,6 +158,7 @@ func run() error {
 	store := postgres.NewStore(pool)
 	svc := app.NewService(store)
 	go svc.RunHoldSweeper(ctx, cfg.HoldSweepInterval)
+	go svc.RunBackingSweeper(ctx, cfg.BackingCheckInterval)
 
 	// Outbox poller: only when NATS is configured. Without it the service
 	// still works; events accumulate in the outbox until a poller drains them.

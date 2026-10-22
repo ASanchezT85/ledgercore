@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ledgercore.dev/events/ledger.provider_backing.broken.schema.json",
+  "title": "LedgerProviderBackingBroken",
+  "description": "Payload of ledger.provider_backing.broken: customer funds are not backed (ADR-020 section 2). The ledger checks every ledger with provider accounts on an interval (LEDGERCORE_BACKING_CHECK_INTERVAL) and sends one event per break on every check while the break lasts; reconciliation opens one provider_backing_break exception per break and ignores the repeats.",
+  "type": "object",
+  "required": ["ledger_id", "kind", "asset", "amount", "detected_at"],
+  "properties": {
+    "ledger_id": { "type": "string", "format": "uuid" },
+    "kind": {
+      "type": "string",
+      "enum": ["ledger_shortfall", "negative_custody"],
+      "description": "ledger_shortfall: the customer assets of the asset do not reach the customer liabilities (the /coverage shortfall). negative_custody: the provider's customer custody is below zero."
+    },
+    "provider": {
+      "type": "string",
+      "description": "The provider with negative custody. Absent for ledger_shortfall."
+    },
+    "asset": { "type": "string" },
+    "amount": {
+      "type": "string",
+      "description": "What is missing, in minor units, string-encoded, always positive."
+    },
+    "detected_at": { "type": "string", "format": "date-time" }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "ledger_id": "1f0a6a2e-9c1b-7f2e-8a11-3c5d7e9f0b21",
+      "kind": "negative_custody",
+      "provider": "bank_x",
+      "asset": "USD",
+      "amount": "100",
+      "detected_at": "2026-10-22T10:00:00Z"
+    }
+  ]
+}

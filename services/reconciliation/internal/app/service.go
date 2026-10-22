@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -34,6 +35,9 @@ func invalid(format string, args ...any) error {
 // TxStore is the storage port scoped to one open tenant transaction.
 type TxStore interface {
 	InsertSource(ctx context.Context, s domain.Source) error
+	// EnsureSource returns the tenant's source with that name, creating it
+	// (with the kind) when there is none.
+	EnsureSource(ctx context.Context, s domain.Source) (domain.Source, error)
 	ListSources(ctx context.Context, limit int, cursor httpx.Cursor) ([]domain.Source, error)
 	GetSource(ctx context.Context, id uuid.UUID) (domain.Source, error)
 
@@ -85,6 +89,9 @@ type TxStore interface {
 	GetRun(ctx context.Context, id uuid.UUID) (domain.Run, error)
 
 	InsertDiscrepancy(ctx context.Context, d domain.Discrepancy) error
+	// HasOpenDiscrepancy reports whether an unresolved discrepancy of the kind
+	// carries that details.key.
+	HasOpenDiscrepancy(ctx context.Context, kind domain.DiscrepancyKind, key string) (bool, error)
 	ListDiscrepancies(ctx context.Context, f domain.DiscrepancyFilter, limit int, cursor httpx.Cursor) ([]domain.Discrepancy, error)
 	// GetDiscrepancy locks the row (FOR UPDATE) until the transaction ends.
 	GetDiscrepancy(ctx context.Context, id uuid.UUID) (domain.Discrepancy, error)
@@ -504,6 +511,55 @@ func evaluateBatch(ctx context.Context, tx TxStore, b domain.SettlementBatch, ru
 		b.DiscrepancyID = &d.ID
 	}
 	return b, tx.UpdateSettlementBatch(ctx, b)
+}
+
+// BackingSourceName is the system source that owns the exceptions raised by the
+// ledger itself (no bank statement is involved), one per tenant.
+const BackingSourceName = "ledger:provider-backing"
+
+// ProviderBackingBreak is one ledger.provider_backing.broken event.
+type ProviderBackingBreak struct {
+	LedgerID   uuid.UUID
+	Kind       string
+	Provider   string
+	Asset      string
+	Amount     string
+	DetectedAt time.Time
+}
+
+// RecordProviderBackingBreak opens a critical provider_backing_break exception
+// for a break the ledger reported (ADR-020 section 2). The ledger repeats the
+// event on every check while the break lasts, so a break that already has an
+// unresolved exception opens nothing; once that one is resolved and the break
+// is still there, the next event opens a new one. Reports whether it opened one.
+func (s *Service) RecordProviderBackingBreak(ctx context.Context, tenantID uuid.UUID, b ProviderBackingBreak) (bool, error) {
+	if b.LedgerID == uuid.Nil || b.Kind == "" || b.Asset == "" {
+		return false, invalid("ledger_id, kind and asset are required")
+	}
+	key := strings.Join([]string{b.LedgerID.String(), b.Kind, b.Provider, b.Asset}, "|")
+	opened := false
+	err := s.store.Within(ctx, tenantID, func(tx TxStore) error {
+		open, err := tx.HasOpenDiscrepancy(ctx, domain.KindProviderBackingBreak, key)
+		if err != nil || open {
+			return err
+		}
+		src, err := tx.EnsureSource(ctx, domain.Source{ID: newID(), TenantID: tenantID, Name: BackingSourceName,
+			Kind: domain.SourceManual, CreatedAt: time.Now().UTC()})
+		if err != nil {
+			return err
+		}
+		detail := fmt.Sprintf("customer funds are not backed (%s) in %s on ledger %s: %s missing", b.Kind, b.Asset, b.LedgerID, b.Amount)
+		if b.Provider != "" {
+			detail = fmt.Sprintf("customer funds are not backed (%s) at provider %s in %s on ledger %s: %s missing", b.Kind, b.Provider, b.Asset, b.LedgerID, b.Amount)
+		}
+		d := newDiscrepancy(tenantID, src.ID, nil, domain.KindProviderBackingBreak, map[string]any{
+			"key": key, "ledger_id": b.LedgerID.String(), "break_kind": b.Kind, "provider": b.Provider,
+			"asset": b.Asset, "amount": b.Amount, "detected_at": b.DetectedAt, "detail": detail,
+		})
+		opened = true
+		return tx.InsertDiscrepancy(ctx, d)
+	})
+	return opened && err == nil, err
 }
 
 // newDiscrepancy builds an open exception with the default severity of its

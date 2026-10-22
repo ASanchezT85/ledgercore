@@ -69,6 +69,24 @@ func NewTransactionPostedEvent(t domain.Transaction, postedAt time.Time) Transac
 	}
 }
 
+// ProviderBackingBrokenEvent is the payload of ledger.provider_backing.broken:
+// customer funds are not backed (ADR-020 section 2). Provider is empty for a
+// ledger-level shortfall. Amount is what is missing, string-encoded minor units.
+type ProviderBackingBrokenEvent struct {
+	LedgerID   uuid.UUID `json:"ledger_id"`
+	Kind       string    `json:"kind"`
+	Provider   string    `json:"provider,omitempty"`
+	Asset      string    `json:"asset"`
+	Amount     string    `json:"amount"`
+	DetectedAt time.Time `json:"detected_at"`
+}
+
+// NewProviderBackingBrokenEvent builds the payload from a break.
+func NewProviderBackingBrokenEvent(ledgerID uuid.UUID, b domain.BackingBreak, at time.Time) ProviderBackingBrokenEvent {
+	return ProviderBackingBrokenEvent{LedgerID: ledgerID, Kind: b.Kind, Provider: b.Provider, Asset: b.Asset,
+		Amount: strconv.FormatInt(b.Amount, 10), DetectedAt: at}
+}
+
 // TransactionReversedEvent is the payload of ledger.transaction.reversed.
 type TransactionReversedEvent struct {
 	TransactionID         uuid.UUID         `json:"transaction_id"`
