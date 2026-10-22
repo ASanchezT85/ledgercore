@@ -278,6 +278,9 @@ type AuthConfig struct {
 	HTTPClient *http.Client
 	// Now is the clock for the legacy-key sunset; nil uses time.Now.
 	Now func() time.Time
+	// RateLimits tunes the per-address, per-failure and per-principal buckets
+	// (roadmap 7.10); zero values take the defaults, see ratelimit.go.
+	RateLimits RateLimits
 }
 
 // RequireAuth returns the default authentication middleware: validates the
@@ -329,7 +332,8 @@ func RequireAuthConfig(cfg AuthConfig) func(http.Handler) http.Handler {
 		parserOpts = append(parserOpts, jwt.WithAudience(cfg.ExpectedAudience))
 	}
 
-	return func(next http.Handler) http.Handler {
+	lim := newLimits(cfg.RateLimits, now)
+	authenticate := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if authDisabled {
 				raw := r.Header.Get("X-Tenant-Id")
@@ -424,6 +428,43 @@ func RequireAuthConfig(cfg AuthConfig) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(ContextWithClaims(r.Context(), claims)))
 		})
 	}
+
+	return func(next http.Handler) http.Handler {
+		if authDisabled {
+			return authenticate(next)
+		}
+		// Once a request has authenticated, its principal is rate limited.
+		admitted := authenticate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if st := outcomeFrom(r.Context()); st != nil {
+				st.passed = true
+			}
+			if c, ok := ClaimsFromContext(r.Context()); ok {
+				if allowed, wait := lim.key.take(c.Subject); !allowed {
+					writeRateLimited(w, r, wait)
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+		}))
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			addr := addrKey(limitClientAddr(r))
+			if allowed, wait := lim.ip.take(addr); !allowed {
+				writeRateLimited(w, r, wait)
+				return
+			}
+			// An address that keeps failing is refused before anything about the
+			// credential is looked at.
+			if allowed, wait := lim.fail.open(addr); !allowed {
+				writeRateLimited(w, r, wait)
+				return
+			}
+			st := &authOutcome{}
+			admitted.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), outcomeKey{}, st)))
+			if st.failed {
+				lim.fail.spend(addr)
+			}
+		})
+	}
 }
 
 // RequireScope returns a middleware that authorizes a request against a
@@ -451,5 +492,8 @@ func RequireScope(scope string) func(http.Handler) http.Handler {
 // writeAuthError emits the platform error contract via httpx so the shape
 // ({"error":{"code","message","request_id"}}) stays single-sourced.
 func writeAuthError(w http.ResponseWriter, r *http.Request, status int, code, msg string) {
+	if st := outcomeFrom(r.Context()); st != nil && !st.passed && (status == http.StatusUnauthorized || status == http.StatusForbidden) {
+		st.failed = true // a refusal of the caller's credentials, not an outage
+	}
 	httpx.WriteError(w, r, status, code, msg)
 }
