@@ -236,7 +236,7 @@ func (s *CredentialService) RunNonceSweeper(ctx context.Context, interval time.D
 // dummySecret keeps the cost of an unknown key id equal to a known one.
 const dummySecret = "as_sandbox_timing_equalizer_dummy_secret_not_a_credential"
 
-// Verify checks a signed request's material (ADR-022). The order matters:
+// Verify checks a signed request's material (ADR-023). The order matters:
 // everything that reveals the state of a credential (revoked, expired, wrong
 // environment, skew) is decided only after the HMAC proves the caller holds the
 // secret, and the nonce is consumed last so that an unauthenticated caller can
@@ -298,7 +298,7 @@ func (s *CredentialService) Verify(ctx context.Context, in reqsig.VerifyRequest)
 		return reqsig.VerifyResponse{}, fmt.Errorf("app: load tenant: %w", err)
 	}
 	if !tenant.Active() {
-		return reqsig.VerifyResponse{}, sigErr(http.StatusUnauthorized, httpx.CodeUnauthorized, "the tenant is not active")
+		return reqsig.VerifyResponse{}, sigErr(http.StatusForbidden, httpx.CodeForbidden, "the tenant is not active")
 	}
 	fresh, err := s.repo.ConsumeNonce(ctx, cred.ID, in.Nonce, now.Add(reqsig.NonceTTL))
 	if err != nil {

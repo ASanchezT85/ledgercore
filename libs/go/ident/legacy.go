@@ -10,7 +10,7 @@ import (
 )
 
 // LegacySunset is the date the old single-value API keys ("lk_…", exchanged for
-// a bearer JWT at POST /v1/auth/token) stop working (ADR-022). Until then they
+// a bearer JWT at POST /v1/auth/token) stop working (ADR-023). Until then they
 // are accepted with a deprecation warning.
 var LegacySunset = time.Date(2027, time.February, 1, 0, 0, 0, 0, time.UTC)
 

@@ -5,7 +5,7 @@ package postgres
 
 // End to end against the real database and the real role model (NOBYPASSRLS):
 // the credential store, the replay guard under concurrency, RLS on
-// api_credentials and the contents of the audit trail (ADR-022).
+// api_credentials and the contents of the audit trail (ADR-023).
 
 import (
 	"context"

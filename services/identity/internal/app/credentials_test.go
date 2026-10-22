@@ -384,7 +384,7 @@ func TestVerifyRefusesASuspendedTenant(t *testing.T) {
 	suspended.Status = domain.TenantStatusSuspended
 	ts.tenants[e.tenant.ID] = suspended
 	_, err := e.svc.Verify(context.Background(), e.signed(c, secret, nil))
-	wantSigErr(t, err, httpx.CodeUnauthorized, http.StatusUnauthorized)
+	wantSigErr(t, err, httpx.CodeForbidden, http.StatusForbidden)
 }
 
 func TestRotationOverlap(t *testing.T) {

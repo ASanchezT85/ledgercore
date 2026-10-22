@@ -24,7 +24,7 @@ validen tokens con `libs/go/ident.RequireAuth`. Decisión: [ADR-021](../../docs/
 | `POST /v1/auth/token` | Pública | **Deprecado (retiro 2027-02-01).** Intercambia una API key `lk_…` por un JWT EdDSA de 15 minutos. Responde `Deprecation` y `Sunset`. |
 | `GET/POST /v1/api-credentials` · `POST …/{id}/rotate` · `DELETE …/{id}` | Sesión (+ CSRF) | Credenciales llave + secreto: lista, crea (el `api_secret` sale una sola vez), rota con ventana de solapamiento y revoca. Solo `owner` y `admin`. |
 | `POST /v1/tenants/{id}/api-credentials` · `DELETE …/{credential_id}` | Admin | Crea / revoca credenciales sin pasar por la consola (bootstrap, incidentes). |
-| `POST /internal/v1/signatures/verify` | `X-Internal-Token` | Lo llaman los otros servicios para verificar la firma de cada petición (ADR-022). **No** lo publica el gateway. |
+| `POST /internal/v1/signatures/verify` | `X-Internal-Token` | Lo llaman los otros servicios para verificar la firma de cada petición (ADR-023). **No** lo publica el gateway. |
 | `POST /v1/tenants/{id}/owner-invitations` | Admin | Invita al primer `owner` del tenant `{email}`. |
 | `POST /v1/auth/login` | Consola | `{email, password}` → sesión (cookie `lc_session`) + `csrf_token`. |
 | `POST /v1/auth/logout` | Sesión + CSRF | Cierra la sesión. |
@@ -60,7 +60,7 @@ Los errores siguen el contrato de la plataforma:
 
 ## Credenciales de API (llave + secreto)
 
-Es la credencial de las integraciones ([ADR-022](../../docs/adr/ADR-022-signed-requests-with-api-credentials.md)):
+Es la credencial de las integraciones ([ADR-023](../../docs/adr/ADR-023-signed-requests-with-api-credentials.md)):
 
 - `api_key` pública (`ak_<env>_<20>`) y `api_secret` (`as_<env>_<48>`, ~286 bits).
   El secreto se devuelve **una sola vez** (`Cache-Control: no-store`) y se guarda

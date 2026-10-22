@@ -32,7 +32,7 @@ al cliente sólo le llega `internal`.
 | `invalid_cursor` | 400 | El `?cursor=` de paginación no es un cursor emitido por la API. Usa siempre el `next_cursor` literal de la página anterior. |
 | `unauthorized` | 401 | Credenciales ausentes o inválidas (token faltante/expirado, API key desconocida o revocada, tenant sin contexto, token de admin incorrecto). |
 | `forbidden` | 403 | Autenticado pero sin permiso para la operación (reservado; hoy los scopes se validan de forma binaria en el gateway). |
-| `signature_missing` | 401 | Una petición firmada (ADR-022) no trae las cuatro cabeceras `X-Api-Key`, `X-Timestamp`, `X-Nonce` y `X-Signature`. |
+| `signature_missing` | 401 | Una petición firmada (ADR-023) no trae las cuatro cabeceras `X-Api-Key`, `X-Timestamp`, `X-Nonce` y `X-Signature`. |
 | `signature_invalid` | 401 | La firma no corresponde: método, host, ruta, query, `Idempotency-Key` o cuerpo distintos de los firmados, llave desconocida, secreto equivocado, nonce con formato inválido o escape `%` malformado. El mensaje no dice cuál de ellos, a propósito. |
 | `timestamp_skew` | 401 | `X-Timestamp` está a más de 300 s del reloj del servidor (en cualquier sentido). Sincroniza el reloj del cliente (NTP) y vuelve a firmar. |
 | `nonce_reused` | 401 | Ese `X-Nonce` ya se usó con esa credencial en los últimos 600 s: es un replay, o el cliente reintenta con el mismo nonce. Cada intento lleva un nonce nuevo (y, si es una operación de dinero, la misma `Idempotency-Key`). |

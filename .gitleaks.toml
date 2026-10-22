@@ -38,7 +38,7 @@ paths = [
   '''apps/console/app/.*/quickstart-view\.tsx$''',
   '''apps/console/lib/mock-data\.ts$''',
   '''docs/.*\.md$''',
-  # Request-signature test vectors (ADR-022): fake keys and secrets, shared by
+  # Request-signature test vectors (ADR-023): fake keys and secrets, shared by
   # the Go, TypeScript and PHP suites.
   '''contracts/test-vectors/.*\.json$''',
   '''.*/README\.md$''',

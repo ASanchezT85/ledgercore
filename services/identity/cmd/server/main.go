@@ -197,7 +197,7 @@ func run() error {
 	}
 
 	svc := app.NewService(store, store, store, issuer)
-	// API credentials (ADR-022): key + secret, a signature on every request.
+	// API credentials (ADR-023): key + secret, a signature on every request.
 	// The secret is sealed with the master key, so without one they are off.
 	credSvc := app.NewCredentialService(store, store, masterCipher)
 	go credSvc.RunNonceSweeper(ctx, time.Minute)

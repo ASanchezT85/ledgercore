@@ -30,7 +30,7 @@ type CredentialPort interface {
 	Verify(ctx context.Context, in reqsig.VerifyRequest) (reqsig.VerifyResponse, error)
 }
 
-// WithCredentials enables API credentials (ADR-022). internalToken guards the
+// WithCredentials enables API credentials (ADR-023). internalToken guards the
 // verification route that the other services call; empty keeps that route
 // closed (503), so signed requests fail closed.
 func (s *Server) WithCredentials(c CredentialPort, internalToken string) *Server {

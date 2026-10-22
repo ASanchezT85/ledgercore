@@ -103,7 +103,7 @@ breaking change; each one is listed here explicitly.
 ### Added
 
 - **API credentials: key + secret, and a signature on every request — identity
-  side** (roadmap 7.6, [ADR-022](docs/adr/ADR-022-signed-requests-with-api-credentials.md)).
+  side** (roadmap 7.6, [ADR-023](docs/adr/ADR-023-signed-requests-with-api-credentials.md)).
   An `api_key` (public, `ak_<env>_…`) and an `api_secret` (`as_<env>_…`, shown
   once; stored **encrypted** with `LEDGERCORE_MASTER_KEY`, because the server
   has to recompute the HMAC). Created by an owner or admin from a console

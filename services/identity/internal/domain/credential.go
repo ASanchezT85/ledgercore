@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// API credential lifetimes (ADR-022).
+// API credential lifetimes (ADR-023).
 const (
 	CredentialDefaultTTL = 180 * 24 * time.Hour
 	CredentialMaxTTL     = 365 * 24 * time.Hour

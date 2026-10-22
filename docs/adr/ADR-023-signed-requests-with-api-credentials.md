@@ -1,4 +1,4 @@
-# ADR-022 — API credentials (key + secret) and a signature on every request
+# ADR-023 — API credentials (key + secret) and a signature on every request
 
 **Status:** accepted · **Date:** 2026-10-21 · **Amends:** [ADR-006](ADR-006-auth-by-token-exchange.md)
 

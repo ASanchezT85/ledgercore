@@ -13,7 +13,7 @@
 #                           recon callback secrets at rest (AES-256-GCM)
 #   LEDGERCORE_INTERNAL_TOKEN  strong random token (openssl rand -hex 32); how
 #                           the services authenticate to identity to verify
-#                           request signatures (ADR-022)
+#                           request signatures (ADR-023)
 #   LEDGERCORE_ACME_EMAIL   email for Let's Encrypt registration
 # Optional (observability, off by default):
 #   LEDGERCORE_OBS=1        update-demo.sh also starts the `obs` profile
@@ -95,6 +95,10 @@ services:
     environment:
       LEDGERCORE_ENV: "sandbox-public"
       LEDGERCORE_AUTH_DISABLED: "false"
+      # ADR-023: this deployment serves the sandbox environment only; a live
+      # credential is refused here and a sandbox one is refused in production.
+      LEDGERCORE_API_ENVIRONMENT: "sandbox"
+      LEDGERCORE_INTERNAL_TOKEN: "${LEDGERCORE_INTERNAL_TOKEN:?set the internal token (openssl rand -hex 32)}"
       OTEL_EXPORTER_OTLP_ENDPOINT: "${LEDGERCORE_OTEL_ENDPOINT:-}"
     ports: !override []
 
@@ -122,6 +126,10 @@ services:
     environment:
       LEDGERCORE_ENV: "sandbox-public"
       LEDGERCORE_AUTH_DISABLED: "false"
+      # ADR-023: this deployment serves the sandbox environment only; a live
+      # credential is refused here and a sandbox one is refused in production.
+      LEDGERCORE_API_ENVIRONMENT: "sandbox"
+      LEDGERCORE_INTERNAL_TOKEN: "${LEDGERCORE_INTERNAL_TOKEN:?set the internal token (openssl rand -hex 32)}"
       # ADR-017: recon refuses to start in sandbox-public without a master key
       # (it encrypts per-source callback signing secrets at rest).
       LEDGERCORE_MASTER_KEY: "${LEDGERCORE_MASTER_KEY:?set the signing-key master key (openssl rand -hex 32)}"
@@ -133,6 +141,10 @@ services:
     environment:
       LEDGERCORE_ENV: "sandbox-public"
       LEDGERCORE_AUTH_DISABLED: "false"
+      # ADR-023: this deployment serves the sandbox environment only; a live
+      # credential is refused here and a sandbox one is refused in production.
+      LEDGERCORE_API_ENVIRONMENT: "sandbox"
+      LEDGERCORE_INTERNAL_TOKEN: "${LEDGERCORE_INTERNAL_TOKEN:?set the internal token (openssl rand -hex 32)}"
       # R-002: webhooks refuses to start in sandbox-public without a master key
       # (it encrypts subscription secrets at rest). REQUIRED here, same as
       # identity, so the base dev default can never reach a public host.

@@ -248,7 +248,7 @@ func (s *Server) handleIssueToken(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "api_key is required")
 		return
 	}
-	// ADR-022: the old single-value keys are on a sunset clock.
+	// ADR-023: the old single-value keys are on a sunset clock.
 	if ident.LegacyRetired(time.Now()) {
 		httpx.WriteError(w, r, http.StatusUnauthorized, httpx.CodeLegacyCredentialRetired,
 			"api keys exchanged for a token were retired; create an API credential (key + secret) and sign each request")

@@ -53,7 +53,7 @@ type Server struct {
 	auth       AuthPort // nil disables the console-user endpoints
 	trustXFF   bool
 
-	creds         CredentialPort // nil disables API credentials (ADR-022)
+	creds         CredentialPort // nil disables API credentials (ADR-023)
 	internalToken string         // X-Internal-Token of the service-to-service routes
 }
 

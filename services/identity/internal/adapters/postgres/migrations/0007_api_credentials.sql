@@ -2,7 +2,7 @@
 -- SPDX-License-Identifier: FSL-1.1-ALv2
 
 -- +goose Up
--- API credentials (roadmap 7.6, ADR-022): a public key id plus a secret that
+-- API credentials (roadmap 7.6, ADR-023): a public key id plus a secret that
 -- never travels, used to sign every request. They live next to api_keys (the
 -- old "lk_" keys keep working until their sunset date) and follow the same RLS
 -- model (0003): FORCE ROW LEVEL SECURITY, tenant_isolation for connections with

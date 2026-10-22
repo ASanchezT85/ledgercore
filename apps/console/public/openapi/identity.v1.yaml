@@ -23,7 +23,7 @@ info:
     **API credentials (key + secret).** Integrations authenticate with an
     `api_key` (public) and an `api_secret` (shown once, stored encrypted) and
     sign every request with `X-Api-Key`, `X-Timestamp`, `X-Nonce` and
-    `X-Signature` (see ADR-022 and `docs/api-design.md`). The signature is
+    `X-Signature` (see ADR-023 and `docs/api-design.md`). The signature is
     verified by identity on behalf of the other services; this API only issues,
     rotates and revokes the credentials. The old single-value `lk_` keys keep
     working until **2027-02-01** and answer with `Deprecation` / `Sunset`
@@ -378,7 +378,7 @@ paths:
       summary: Exchange an old API key for a JWT (deprecated)
       description: |
         **Deprecated, retired on 2027-02-01.** Replace it with an API
-        credential (key + secret) and sign every request (ADR-022). Until the
+        credential (key + secret) and sign every request (ADR-023). Until the
         sunset date every response carries `Deprecation: true` and
         `Sunset: Mon, 01 Feb 2027 00:00:00 GMT`; from that date, or earlier
         when the operator sets `LEDGERCORE_LEGACY_API_KEYS=deny`, this endpoint
