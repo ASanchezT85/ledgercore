@@ -142,6 +142,11 @@ type Store interface {
 	// one ledger.account.updated event per account that changed. It returns
 	// the subtree after the change.
 	FreezeSubtree(ctx context.Context, tenantID, id uuid.UUID, c domain.FreezeChange, now time.Time) ([]domain.Account, error)
+	// OnboardAccounts creates the accounts of specs (in order, parents first) that
+	// the ledger does not have yet, in one transaction. One that exists with the
+	// same shape is returned as is; with another shape it is ErrInvalidState and
+	// nothing is created.
+	OnboardAccounts(ctx context.Context, tenantID, ledgerID uuid.UUID, specs []domain.Account) ([]OnboardedAccount, error)
 	// FreezeProvider applies c to every asset and liability account of the
 	// ledger that identifies the provider (accounts.provider), under the same
 	// locks and with the same audit and events as FreezeSubtree (6.26). A
