@@ -5664,7 +5664,7 @@ components:
           description: Adjustment requests `pending` or `approved` dated in the period, aged from their creation.
         suspense:
           type: array
-          description: Suspense accounts (`suspense: true`) with a balance at the period end.
+          description: "Suspense accounts (`suspense: true`) with a balance at the period end."
           items:
             $ref: '#/components/schemas/SuspenseBalance'
         uncovered:
