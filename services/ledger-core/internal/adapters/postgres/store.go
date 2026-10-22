@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -46,20 +47,23 @@ func NewStore(pool *pgxpool.Pool) *Store {
 
 // ---- shared helpers -----------------------------------------------------------
 
-// mapErr converts PostgreSQL error classes into application sentinels.
+// mapErr converts PostgreSQL error classes into application sentinels. The
+// driver's message and constraint name stay in the log: they name tables and
+// columns, so nothing from them is put into the error that reaches a client.
 func mapErr(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code {
 		case "23505": // unique_violation
-			return fmt.Errorf("%w: %s", app.ErrConflict, pgErr.ConstraintName)
+			return fmt.Errorf("%w", app.ErrConflict)
 		case "23503": // foreign_key_violation
-			return fmt.Errorf("%w: %s", app.ErrNotFound, pgErr.ConstraintName)
+			return fmt.Errorf("%w", app.ErrNotFound)
 		case "23514": // check_violation
 			if sentinel, ok := checkSentinels[pgErr.ConstraintName]; ok {
-				return fmt.Errorf("%w: %s", sentinel, pgErr.Message)
+				return fmt.Errorf("%w", sentinel)
 			}
-			return fmt.Errorf("%w: %s", app.ErrValidation, pgErr.ConstraintName)
+			slog.Warn("database check constraint rejected a request", "constraint", pgErr.ConstraintName)
+			return fmt.Errorf("%w: the request breaks a data rule", app.ErrValidation)
 		}
 	}
 	return err
