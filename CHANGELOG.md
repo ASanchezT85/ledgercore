@@ -17,9 +17,23 @@ breaking change; each one is listed here explicitly.
   `POST /v1/accounts` takes `provider` (a lower-cased string; `""` for none; a
   transit account cannot name one) and still infers it from the name when it is
   omitted, except for a transit account, so the transit-versus-`provider`-segment
-  trap is gone. Migration 0043 backfilled existing accounts once from their
+  trap is gone. Migration 0044 backfilled existing accounts once from their
   names. The `fund_class` default (liabilities born `customer`) is kept and
   documented as the trap it is: create a non-customer liability `own`.
+
+- **Value-dated reconciliation items in a soft-closed period** (ledger-core +
+  identity, roadmap 6.20, ADR-029 addendum). A ledger may opt in with
+  `PUT /v1/ledgers/{id}/adjustment-policy` `{auto_approve_reconciliation}`.
+  Then an adjustment request that names its reconciliation `origin`
+  (`{source_id, external_ref}`) and is dated in the soft-closed period it
+  adjusts is approved by the rule (`system:reconciliation_rule`, audited as
+  `adjustment_request.auto_approve`) and executed in the same call, keeping
+  the statement's value date as `effective_at`. Only a key with the new scope
+  `ledger:reconciliation_source` may send `origin`; one live request per
+  statement line and ledger. Everything else still takes two checkers, and a
+  hard-closed period takes nothing. Requests and ledgers gain `origin`,
+  `auto_approved` and `auto_approve_reconciliation` (ledger-core migration
+  `0043`).
 
 - **Country by IP, offline** (identity, roadmap 7.8). `internal/geoip` reads an
   IPinfo Lite MMDB from `LEDGERCORE_GEOIP_DB` (no call per request, cached,

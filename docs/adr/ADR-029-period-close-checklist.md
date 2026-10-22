@@ -1,6 +1,6 @@
 # ADR-029 — Period close checklist, and what blocks a hard close
 
-**Status:** accepted · **Date:** 2026-10-22 · **Scope:** `services/ledger-core`, `services/reconciliation`
+**Status:** accepted, with an addendum for 6.20 · **Date:** 2026-10-22 · **Scope:** `services/ledger-core`, `services/reconciliation`
 
 ## Context
 
@@ -86,3 +86,68 @@ ledgers (its sources are per tenant).
 - (−) The suspense age is FIFO: it assumes what left the account was the
   oldest money. With partial identifications in another order the age may be
   younger than the real oldest deposit; it is never older.
+
+## Addendum (2026-10-22) — value-dated reconciliation items in a soft-closed period (6.20)
+
+### Context
+
+A statement line whose value date falls in a soft-closed period answers
+`period_closed` as a transaction. It can only enter as an adjustment of that
+period, which takes a maker and two other checkers per line, and statement
+lines arrive daily. Dating it today instead breaks the cut against the
+statement: the custody balance at a cut-off (ADR-011) compares the
+provider's figure with the ledger's postings dated up to it. Roadmap 6.20
+left two options: a `value_date` apart from `effective_at`, or auto-approval
+by rule, during the soft close, of items that come from a reconciliation
+source.
+
+### Decision
+
+**Auto-approval by rule.** No second date:
+
+1. `effective_at` stays the one date that drives balances, statements, the
+   trial balance and the cut against custody (ADR-011). A second date would
+   make every one of those ask which date it means.
+2. The item still goes through maker-checker: it is an adjustment request of
+   the period, the system is the approver of record
+   (`system:reconciliation_rule`), and execution is the normal one (period
+   rules, allowlist, overdraft, hash chain, `adjusts_period_id`).
+3. **Opt-in per ledger**: `PUT /v1/ledgers/{id}/adjustment-policy`
+   `{auto_approve_reconciliation}`, audited as
+   `ledger.adjustment_policy.update`. Off by default.
+4. **Only reconciliation items.** The request carries `origin: {source_id,
+   external_ref}`, the statement line it books. The ledger cannot read
+   reconciliation's schema to check that line (architecture rule 1), so the
+   origin is vouched for by the credential: only a key with the new scope
+   `ledger:reconciliation_source` may send it (403 otherwise). The scope is
+   never in the defaults and never granted to a console user. One live request
+   per line and ledger (unique index), so a line cannot be booked twice.
+5. **Only soft-closed periods.** The request must be dated in the period it
+   adjusts, and that period must be `soft_closed`. An open period needs no
+   adjustment; a hard-closed one takes nothing, by rule or otherwise.
+6. **Audited and enforced twice.** The rule's approval writes
+   `adjustment_request.auto_approve` (with the origin) next to
+   `adjustment_request.create`, in the same transaction; execution writes
+   `adjustment_request.execute`. The database accepts the rule's approval row
+   only when the request has an origin, the ledger opted in and the request is
+   dated in the soft-closed period it adjusts (`adjustment_approvals_guard`,
+   migration `0043`), and then accepts it in place of the two human approvals
+   (`adjustment_requests_guard`). No actor may approve under the rule's name.
+
+`POST /v1/adjustment-requests` answers the executed request when the rule
+applies, so one call books the line. If the execution is refused (an
+overdraft, say) the request stays `approved`, as after two human approvals.
+
+### Consequences
+
+- (+) A late statement line keeps its value date with one call; the cut
+  against the statement stays exact.
+- (+) The checklist (point 3 above) is unaffected: a rule-approved request is
+  executed at once, so it is never pending at a hard close.
+- (−) The rule trusts a credential, not the line itself. Whoever holds a key
+  with `ledger:reconciliation_source` can book into a soft-closed period of
+  an opted-in ledger without a second person. That is the point of the rule;
+  it is why the scope is separate, explicit and audited, and why the ledger
+  opts in.
+- (−) The origin is outside `request_hash` (canonical form v1 is
+  unchanged); it is immutable and in the audit row instead.
