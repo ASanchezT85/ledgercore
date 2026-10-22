@@ -54,6 +54,7 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("POST /v1/accounts/{id}/unfreeze", write(h.changeFreeze((*app.Service).UnfreezeAccount)))
 	api.Handle("POST /v1/ledgers/{id}/providers/{provider}/freeze", write(h.changeProviderFreeze((*app.Service).FreezeProvider)))
 	api.Handle("POST /v1/ledgers/{id}/providers/{provider}/unfreeze", write(h.changeProviderFreeze((*app.Service).UnfreezeProvider)))
+	api.Handle("POST /v1/ledgers/{id}/providers/{provider}/holds", write(http.HandlerFunc(h.createProviderHold)))
 	api.Handle("GET /v1/accounts/{id}/balances", read(http.HandlerFunc(h.getBalances)))
 	api.Handle("GET /v1/accounts/{id}/entries", read(http.HandlerFunc(h.listEntries)))
 
@@ -100,6 +101,7 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("POST /v1/movements", write(http.HandlerFunc(h.openMovement)))
 	api.Handle("GET /v1/movements", read(http.HandlerFunc(h.listMovements)))
 	api.Handle("GET /v1/movements/{id}", read(http.HandlerFunc(h.getMovement)))
+	api.Handle("POST /v1/movements/{id}/close", write(http.HandlerFunc(h.closeMovement)))
 
 	// Holds.
 	api.Handle("POST /v1/holds", write(http.HandlerFunc(h.createHold)))

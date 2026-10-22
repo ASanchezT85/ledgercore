@@ -21,7 +21,7 @@ breaking change; each one is listed here explicitly.
   lines, `audit-verify -anchor` checks them). `GET /v1/audit-log` (filters
   `from`, `to`, `action`, `resource_type`, `resource_id`; paged in chain order)
   and `GET /v1/audit-log/verify` (`ledger:read`) expose ledger-core's trail;
-  `audit-log` rows gain the three chain fields. Migrations ledger-core `0033`,
+  `audit-log` rows gain the three chain fields. Migrations ledger-core `0034`,
   identity `0012`, webhooks `0006`, reconciliation `0010` chain existing rows in
   `(occurred_at, id)` order inside the migration. Audited actions of one tenant
   now serialize on a lock held to commit.
@@ -196,6 +196,40 @@ breaking change; each one is listed here explicitly.
   `first_break`. A healthy chain applies as before.
 
 ### Added
+
+- **Staged movements, step 3: close, transit residual and stage `correct`**
+  (ledger-core, roadmap 6.36, [ADR-019](docs/adr/ADR-019-staged-movements.md)).
+  `POST /v1/movements/{id}/close` with `outcome: completed | failed | cancelled`
+  ends a movement (`completed` needs it captured, else `409
+  movement_stage_invalid`); it is idempotent by outcome (another outcome is `409
+  movement_closed`). A tagged write can close its movement in the same call with
+  `movement.close`. The close releases the movement's active holds
+  (`ledger.hold.released` with the new reason `movement_closed`), and is never
+  refused for leftover transit: it records it as `transit_residual` on the
+  movement (now in `GET /v1/movements` and `/{id}`, `null` when none) and emits
+  the new event **`ledger.movement.closed`**. The only write a closed movement
+  accepts is one at the new stage **`correct`**, with `movement.reason`
+  (1-1024 chars, audited as `movement.correct`), while it holds a residual; the
+  one that brings it back to zero clears it and emits
+  **`ledger.movement.transit_cleared`**. New invariant **I-14**: a terminal
+  movement without a residual has zero transit. Hold writes take neither `close`
+  nor `correct`. Golden scenario: the remittance of the general flow (100 USD,
+  fee 3, spread 1.20, cost 1.50) ends with transit 0 and margin 2.70. Migration
+  `0033`. OpenAPI (both copies), event schemas, TypeScript and PHP SDKs
+  (`movements.close`). Go API note: the store port gains `CloseMovement`.
+  Not yet: reconciliation's `movement_transit_residual` exception (step 4).
+
+- **Liquidity hold on a provider's custody at dispatch** (ledger-core, roadmap
+  6.4, [ADR-020](docs/adr/ADR-020-one-wallet-provider-exposure.md) section 3).
+  `POST /v1/ledgers/{id}/providers/{provider}/holds` creates a hold on
+  `custody(P)`, the ledger's one leaf, customer-class, liquid `asset` account of
+  that provider, so a payout reserves the provider's liquidity atomically: 422
+  `insufficient_funds` when `P`'s available custody is short, 422
+  `account_inactive` while `P` is frozen (6.26), 404 for an unknown provider and
+  409 when it has several custody accounts (use `POST /v1/holds`). Same body as
+  `POST /v1/holds` without `account_id` and `ledger_id`, same idempotency,
+  expiry, events and `movement` tag. There is no per-holder split: choosing the
+  provider stays in the tenant's router (ADR-020 narrowed 6.4 to this).
 
 - **Provider backing check opens a reconciliation exception** (ledger-core +
   reconciliation, roadmap 6.3 step 2, [ADR-020](docs/adr/ADR-020-one-wallet-provider-exposure.md)).

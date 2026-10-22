@@ -15,7 +15,7 @@ import (
 )
 
 // ListAuditLog returns the tenant's audit entries matching f in chain order
-// (migration 0033; libs/go/audit).
+// (migration 0034; libs/go/audit).
 func (s *Store) ListAuditLog(ctx context.Context, tenantID uuid.UUID, f audit.Filter) ([]audit.Entry, error) {
 	var out []audit.Entry
 	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) (err error) {

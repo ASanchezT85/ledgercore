@@ -1055,6 +1055,17 @@ describe("movements", () => {
     expect((calls[2]!.body as { idempotency_key: string }).idempotency_key).toBe("order-1:open");
   });
 
+  it("close posts the outcome", async () => {
+    const closed = { ...movement, status: "failed", transit_residual: [{ asset: "USD", amount: "400" }] };
+    const { fetchMock, calls } = makeFetch([() => tokenResponse(), () => json(200, closed)]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const got = await lc.movements.close("m1", "failed");
+    expect(got.transit_residual).toEqual([{ asset: "USD", amount: "400" }]);
+    expect(calls[1]!.method).toBe("POST");
+    expect(calls[1]!.url).toBe("http://api.test/v1/movements/m1/close");
+    expect(calls[1]!.body).toEqual({ outcome: "failed" });
+  });
+
   it("get hits the right path", async () => {
     const { fetchMock, calls } = makeFetch([() => tokenResponse(), () => json(200, movement)]);
     const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });

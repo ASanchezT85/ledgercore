@@ -64,6 +64,9 @@ func (fakeStore) UpdateAccount(context.Context, uuid.UUID, uuid.UUID, domain.Acc
 func (fakeStore) FreezeSubtree(context.Context, uuid.UUID, uuid.UUID, domain.FreezeChange, time.Time) ([]domain.Account, error) {
 	return nil, nil
 }
+func (fakeStore) ProviderCustody(context.Context, uuid.UUID, uuid.UUID, string) (domain.Account, error) {
+	return domain.Account{}, nil
+}
 func (fakeStore) FreezeProvider(context.Context, uuid.UUID, uuid.UUID, string, domain.FreezeChange, time.Time) ([]domain.Account, error) {
 	return nil, nil
 }
@@ -221,6 +224,9 @@ func (fakeStore) GetMovement(context.Context, uuid.UUID, uuid.UUID) (domain.Move
 }
 func (fakeStore) ListMovements(context.Context, uuid.UUID, app.MovementFilter, app.Page) ([]domain.Movement, error) {
 	return nil, nil
+}
+func (fakeStore) CloseMovement(context.Context, uuid.UUID, uuid.UUID, domain.MovementStatus, time.Time) (domain.Movement, error) {
+	return domain.Movement{}, nil
 }
 
 func newAuthzHarness(t *testing.T) (http.Handler, func(scopes []string, aud []string) string) {

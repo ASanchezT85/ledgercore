@@ -10,12 +10,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
+	"github.com/ASanchezT85/ledgercore/libs/go/events"
+	"github.com/ASanchezT85/ledgercore/libs/go/money"
 	"github.com/ASanchezT85/ledgercore/libs/go/pgxutil"
 
 	"github.com/ASanchezT85/ledgercore/services/ledger-core/internal/app"
@@ -23,15 +27,56 @@ import (
 )
 
 const movementColumns = `id, tenant_id, ledger_id, idempotency_key, type, reference, status, fx_quote_id,
-	opened_at, last_stage_at, closed_at, metadata`
+	opened_at, last_stage_at, closed_at, metadata, transit_residual`
+
+// residualRow is one asset of movements.transit_residual, stored as
+// [{"asset": "USD", "amount": "400"}], the wire shape of event money.
+type residualRow struct {
+	Asset  string `json:"asset"`
+	Amount string `json:"amount"`
+}
+
+func residualJSON(amounts []money.Amount) []byte {
+	if len(amounts) == 0 {
+		return nil
+	}
+	rows := make([]residualRow, len(amounts))
+	for i, a := range amounts {
+		rows[i] = residualRow{a.Asset, strconv.FormatInt(a.Units, 10)}
+	}
+	body, _ := json.Marshal(rows)
+	return body
+}
+
+func eventMoneys(amounts []money.Amount) []app.EventMoney {
+	out := make([]app.EventMoney, len(amounts))
+	for i, a := range amounts {
+		out[i] = app.NewEventMoney(a)
+	}
+	return out
+}
 
 // scanMovement scans movementColumns; extra destinations, when given, take the
 // columns selected before them.
 func scanMovement(row pgx.Row, extra ...any) (domain.Movement, error) {
 	var m domain.Movement
 	var status string
+	var residual []byte
 	err := row.Scan(append(extra, &m.ID, &m.TenantID, &m.LedgerID, &m.IdempotencyKey, &m.Type, &m.Reference, &status, &m.FXQuoteID,
-		&m.OpenedAt, &m.LastStageAt, &m.ClosedAt, &m.Metadata)...)
+		&m.OpenedAt, &m.LastStageAt, &m.ClosedAt, &m.Metadata, &residual)...)
+	if err == nil && len(residual) > 0 {
+		var rows []residualRow
+		if err = json.Unmarshal(residual, &rows); err != nil {
+			return m, fmt.Errorf("movement %s: transit_residual: %w", m.ID, err)
+		}
+		for _, r := range rows {
+			units, perr := strconv.ParseInt(r.Amount, 10, 64)
+			if perr != nil {
+				return m, fmt.Errorf("movement %s: transit_residual: %w", m.ID, perr)
+			}
+			m.TransitResidual = append(m.TransitResidual, money.Amount{Asset: r.Asset, Units: units})
+		}
+	}
 	m.Status = domain.MovementStatus(status)
 	m.OpenedAt, m.LastStageAt = m.OpenedAt.UTC(), m.LastStageAt.UTC()
 	if m.ClosedAt != nil {
@@ -278,13 +323,12 @@ func enterMovementTx(ctx context.Context, tx pgx.Tx, ref *domain.MovementRef, le
 	return m, admitMovementTx(ctx, tx, m, ref.Stage, at)
 }
 
-// checkMovementTransitTx is the no-overdraw rule (ADR-019 §3): at the end of a
-// tagged write, the movement's transit in every asset must not have gone below
-// zero. The transit of a movement is derived, never stored: the net of the
+// movementTransitTx is the transit of a movement per asset, the assets where
+// it is not zero, in asset order. It is derived, never stored: the net of the
 // postings on transit accounts of its posted (or since reversed) transactions,
 // each account signed by its normal balance. The caller holds the movement's
 // row lock, so the figure cannot move under it.
-func checkMovementTransitTx(ctx context.Context, tx pgx.Tx, movementID uuid.UUID) error {
+func movementTransitTx(ctx context.Context, tx pgx.Tx, movementID uuid.UUID) ([]money.Amount, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT p.asset,
 		       sum(CASE WHEN (a.normal_balance = 'debit') = (p.direction = 'DEBIT') THEN p.amount ELSE -p.amount END) AS net
@@ -293,26 +337,153 @@ func checkMovementTransitTx(ctx context.Context, tx pgx.Tx, movementID uuid.UUID
 		JOIN accounts a ON a.id = p.account_id AND a.transit
 		WHERE t.movement_id = $1 AND t.status IN ('posted', 'reversed')
 		GROUP BY p.asset
-		HAVING sum(CASE WHEN (a.normal_balance = 'debit') = (p.direction = 'DEBIT') THEN p.amount ELSE -p.amount END) < 0
+		HAVING sum(CASE WHEN (a.normal_balance = 'debit') = (p.direction = 'DEBIT') THEN p.amount ELSE -p.amount END) <> 0
 		ORDER BY p.asset`, movementID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []money.Amount
+	for rows.Next() {
+		var a money.Amount
+		if err := rows.Scan(&a.Asset, &a.Units); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// finishMovementTx ends a tagged write, under the movement's row lock (ADR-019
+// §3, §4): the no-overdraw rule, then for a write at stage correct the new
+// residual (cleared, with ledger.movement.transit_cleared, once transit is back
+// to zero) and its audit row, then the close the write asked for, if any.
+// writeID is the transaction written, the last member for a posting group.
+func finishMovementTx(ctx context.Context, tx pgx.Tx, ref *domain.MovementRef, writeID uuid.UUID, now time.Time) error {
+	transit, err := movementTransitTx(ctx, tx, ref.ID)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
 	var overdrawn []string
-	for rows.Next() {
-		var asset string
-		var net int64
-		if err := rows.Scan(&asset, &net); err != nil {
-			return err
+	for _, a := range transit {
+		if a.Units < 0 {
+			overdrawn = append(overdrawn, fmt.Sprintf("%d %s", -a.Units, a.Asset))
 		}
-		overdrawn = append(overdrawn, fmt.Sprintf("%d %s", -net, asset))
-	}
-	if err := rows.Err(); err != nil {
-		return err
 	}
 	if len(overdrawn) > 0 {
-		return fmt.Errorf("%w: movement %s would pay out or book %s more than it captured", domain.ErrMovementTransitOverdrawn, movementID, strings.Join(overdrawn, ", "))
+		return fmt.Errorf("%w: movement %s would pay out or book %s more than it captured", domain.ErrMovementTransitOverdrawn, ref.ID, strings.Join(overdrawn, ", "))
+	}
+	if ref.Stage == domain.StageCorrect {
+		if err := correctMovementTx(ctx, tx, ref, transit, writeID, now); err != nil {
+			return err
+		}
+	}
+	if ref.Close != "" {
+		m, err := lockMovementTx(ctx, tx, ref.ID, uuid.Nil)
+		if err != nil {
+			return err
+		}
+		if _, err := closeMovementTx(ctx, tx, m, ref.Close, now); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// correctMovementTx records what a write at stage correct left: the closed
+// movement's residual becomes its transit now, and when that is zero the
+// residual is cleared and ledger.movement.transit_cleared emitted (I-14).
+func correctMovementTx(ctx context.Context, tx pgx.Tx, ref *domain.MovementRef, transit []money.Amount, writeID uuid.UUID, now time.Time) error {
+	m, err := lockMovementTx(ctx, tx, ref.ID, uuid.Nil)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE movements SET transit_residual = $2 WHERE id = $1`, m.ID, residualJSON(transit)); err != nil {
+		return err
+	}
+	if len(transit) == 0 {
+		if err := insertOutbox(ctx, tx, events.TopicMovementTransitCleared, m.TenantID, app.MovementTransitClearedEvent{
+			MovementID: m.ID, LedgerID: m.LedgerID, TransactionID: writeID, ClearedAt: now,
+		}); err != nil {
+			return err
+		}
+	}
+	return audit.Record(ctx, tx, audit.Event{
+		TenantID: m.TenantID, Action: "movement.correct", ResourceType: "movement", ResourceID: m.ID.String(),
+		Before: map[string]any{"transit_residual": eventMoneys(m.TransitResidual)},
+		After:  map[string]any{"transit_residual": eventMoneys(transit), "transaction_id": writeID, "reason": ref.Reason},
+	})
+}
+
+// closeMovementTx makes the locked movement terminal with outcome (ADR-019 §2,
+// §4): it releases the movement's active holds (reason movement_closed), sets
+// transit_residual to whatever transit is left, emits ledger.movement.closed
+// and writes the audit row. The close is never refused for a residual: the
+// outcome is a fact, and the residual is recorded instead. The same outcome
+// again returns the movement unchanged.
+func closeMovementTx(ctx context.Context, tx pgx.Tx, m domain.Movement, outcome domain.MovementStatus, now time.Time) (domain.Movement, error) {
+	replay, err := m.CloseTo(outcome)
+	if err != nil || replay {
+		return m, err
+	}
+	// Movement, then holds: the order every write of the movement takes.
+	rows, err := tx.Query(ctx, `SELECT `+holdColumns+` FROM holds
+		WHERE movement_id = $1 AND status = 'active' ORDER BY id FOR UPDATE`, m.ID)
+	if err != nil {
+		return m, err
+	}
+	var holds []domain.Hold
+	for rows.Next() {
+		h, err := scanHold(rows)
+		if err != nil {
+			rows.Close()
+			return m, err
+		}
+		holds = append(holds, h)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return m, err
+	}
+	for _, h := range holds {
+		if err := releaseHoldTx(ctx, tx, h, "movement_closed", now); err != nil {
+			return m, err
+		}
+	}
+	transit, err := movementTransitTx(ctx, tx, m.ID)
+	if err != nil {
+		return m, err
+	}
+	closed, err := scanMovement(tx.QueryRow(ctx, `
+		UPDATE movements SET status = $2, closed_at = $3, last_stage_at = GREATEST(last_stage_at, $3), transit_residual = $4
+		WHERE id = $1
+		RETURNING `+movementColumns, m.ID, string(outcome), now, residualJSON(transit)))
+	if err != nil {
+		return m, err
+	}
+	if err := insertOutbox(ctx, tx, events.TopicMovementClosed, m.TenantID, app.MovementClosedEvent{
+		MovementID: m.ID, LedgerID: m.LedgerID, Type: m.Type, Reference: m.Reference, Outcome: string(outcome),
+		TransitResidual: eventMoneys(transit), ClosedAt: now,
+	}); err != nil {
+		return m, err
+	}
+	return closed, audit.Record(ctx, tx, audit.Event{
+		TenantID: m.TenantID, Action: "movement.close", ResourceType: "movement", ResourceID: m.ID.String(),
+		Before: map[string]any{"status": m.Status},
+		After:  map[string]any{"status": outcome, "transit_residual": eventMoneys(transit), "holds_released": len(holds)},
+	})
+}
+
+// CloseMovement locks the movement and closes it (closeMovementTx).
+func (s *Store) CloseMovement(ctx context.Context, tenantID, id uuid.UUID, outcome domain.MovementStatus, now time.Time) (domain.Movement, error) {
+	var out domain.Movement
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		m, err := lockMovementTx(ctx, tx, id, uuid.Nil)
+		if err != nil {
+			return err
+		}
+		out, err = closeMovementTx(ctx, tx, m, outcome, now)
+		return err
+	})
+	return out, mapErr(err)
 }

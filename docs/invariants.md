@@ -180,8 +180,8 @@ rules make it exact:
   first).
 
 Writes under a movement are in the hash chain (`movement=` and
-`movement_stage=`, canonical form v6; I-2a). "A terminal movement leaves no
-transit" (I-14) arrives with the close, ADR-019 step 3.
+`movement_stage=`, canonical form v6; I-2a). What a terminal movement may leave
+in transit is I-14.
 
 **Enforced by:** DB + App. Migration `0030`: `BEFORE INSERT` trigger on
 `postings` (attribution, constraint `movement_required`), composite foreign keys
@@ -264,7 +264,7 @@ link under a per-tenant advisory lock held to COMMIT, so no insert path skips
 it; `UNIQUE (tenant_id, chain_seq)`; `NOT NULL` link columns. Verifier
 `verify_audit_chain` (operator command `audit-verify`, `GET /v1/audit-log/verify`
 in ledger-core). Migration `audit_log_hash_chain` of each service (ledger-core
-`0033`); format and runbook in [`audit-log.md`](audit-log.md).
+`0034`); format and runbook in [`audit-log.md`](audit-log.md).
 
 **Tests:**
 - `TestAuditChainLinksRowsInOrder` - rows are numbered from 1 and linked from
@@ -610,6 +610,22 @@ moves to a frozen `holder.provider_claim:<P>` in the same transaction (ADR-020
 §4, the next step of 6.26, which needs the movement walk of ADR-019 and the
 `loss_allocation` setting of 6.3).
 
+**Reserving a provider's liquidity (6.4).** A dispatch names the provider that
+pays, and the ledger checks that provider can: `POST
+/v1/ledgers/{id}/providers/{provider}/holds` is `POST /v1/holds` on
+`custody(P)`, the one leaf `asset` account of the ledger that identifies `P`
+(`domain.ProviderOf`) with `fund_class: customer` and `liquidity: liquid`, the
+accounts the exposure view counts as custody (ADR-020 §3). It adds no rule of
+its own: the hold's availability check (posted net minus active holds, under the
+balance row `FOR UPDATE`, whatever `allow_negative`) is what stops two
+concurrent dispatches from reserving the same liquidity, and the account checks
+of a hold refuse a frozen or closed custody, so a frozen provider (6.26)
+reserves nothing. No custody is 404, several are 409 (name the account with
+`POST /v1/holds`). Choosing `P` stays in the tenant's router; there is no
+per-holder split to decide. Tests: `TestProviderHoldReservesCustodyLiquidity`,
+`TestProviderHoldResolution`, `TestProviderHoldConcurrentDispatchesNeverOverReserve`,
+`TestProviderHoldRequestValidation`.
+
 **Frozen override.** Some facts must be recorded on a frozen account whatever
 the customer does: a payout the bank already paid, a chargeback the PSP already
 deducted, a seizure order. `POST /v1/transactions` and
@@ -871,6 +887,43 @@ and the webhooks `secret_crypt_test.go`.
 
 **Not guaranteed:** the master key itself is an environment variable, not a
 managed KMS. See the README's Limitations.
+
+## I-14 · A terminal movement leaves no transit, or says how much it left
+
+A staged movement ([ADR-019](adr/ADR-019-staged-movements.md) §4) that reaches
+`completed`, `failed` or `cancelled` with `transit_residual = NULL` has zero
+transit (I-1e) in every asset. Whatever entered the operation left it: to the
+destination, to revenue or to a cost.
+
+The close is never refused because transit is not zero: the outcome is an
+external fact. Instead, in the same database transaction as the status change,
+the close records the transit left, per asset, in `transit_residual` and emits
+`ledger.movement.closed` carrying it (I-12). After the close the only write the
+movement accepts is one at stage `correct`, with a reason, and only while a
+residual is recorded; each one rewrites the residual to the transit it leaves
+(never below zero, I-1e), clears it to `NULL` when that is zero, emitting
+`ledger.movement.transit_cleared`, and writes a `movement.correct` audit row. So
+the residual of a terminal movement always equals its transit, and "no residual"
+always means zero. The close also releases the movement's active holds (reason
+`movement_closed`): no reservation outlives its operation.
+
+The second half of the ADR's I-14, "a non-zero residual always has an open
+exception", is reconciliation's side of the events and arrives with ADR-019
+step 4.
+
+**Enforced by:** App + DB. `closeMovementTx` and `finishMovementTx` (the close,
+`movement.close` on a write and stage `correct`) compute the transit under the
+movement's `FOR UPDATE` row lock, so no write can move it between the figure and
+the status; `domain.Movement.Admit` / `CloseTo` refuse every other write after
+the close. Migrations `0027` and `0033`: a residual only on a closed movement, a
+terminal status that never changes back, and a residual that is `NULL` or a
+non-empty list (never `[]`).
+
+**Tests:** `TestRemittanceGoldenScenario` (the remittance of the general flow:
+100 USD, fee 3, spread 1.20, cost 1.50, closed by its last write with transit 0
+and margin 2.70), `TestCloseRecordsResidualAndCorrectClearsIt`,
+`TestCloseRules`, `TestMovementAdmit`, `TestMovementCloseTo`,
+`TestMovementGuards`, `TestCloseMovementEndpoint`.
 
 ---
 

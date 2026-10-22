@@ -144,7 +144,7 @@ v1. `audit_entry_canonical(fila, chain_seq, prev_hash)` lo produce en la base y
 
 ### Migración sobre filas existentes
 
-La migración `audit_log_hash_chain` de cada servicio (ledger-core `0033`,
+La migración `audit_log_hash_chain` de cada servicio (ledger-core `0034`,
 identity `0012`, webhooks `0006`, reconciliation `0010`) agrega las tres
 columnas, encadena las filas que ya hay por tenant en orden `(occurred_at, id)`
 dentro de la misma transacción (levanta solo ahí el trigger de solo-agregar y

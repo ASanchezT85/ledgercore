@@ -670,6 +670,49 @@ func (s *Store) FreezeProvider(ctx context.Context, tenantID, ledgerID uuid.UUID
 	return out, mapErr(err)
 }
 
+// ProviderCustody returns the one account that is P's custody in the ledger: a
+// leaf asset account that identifies P (domain.ProviderOf), is customer-class
+// and liquid, the same accounts ProviderExposures counts as custody (6.4). It is
+// ErrNotFound with none and ErrInvalidState with several. Status is not
+// filtered: a frozen custody is refused later, by the hold itself.
+func (s *Store) ProviderCustody(ctx context.Context, tenantID, ledgerID uuid.UUID, provider string) (domain.Account, error) {
+	var found []domain.Account
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT `+accountColumns+` FROM accounts
+			WHERE ledger_id = $1 AND type = 'asset'`, ledgerID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var cands []domain.Account
+		for rows.Next() {
+			a, err := scanAccount(rows)
+			if err != nil {
+				return err
+			}
+			if p, ok := domain.ProviderOf(a.Path, a.Metadata); ok && p == provider &&
+				a.FundClass == domain.FundCustomer && a.Liquidity == domain.LiquidityLiquid {
+				cands = append(cands, a)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		found = domain.Leaves(cands)
+		return nil
+	})
+	if err != nil {
+		return domain.Account{}, mapErr(err)
+	}
+	switch len(found) {
+	case 0:
+		return domain.Account{}, fmt.Errorf("provider %q has no custody account in ledger %s: %w", provider, ledgerID, app.ErrNotFound)
+	case 1:
+		return found[0], nil
+	}
+	return domain.Account{}, fmt.Errorf("provider %q has %d custody accounts in ledger %s; name the account with POST /v1/holds: %w", provider, len(found), ledgerID, app.ErrInvalidState)
+}
+
 // lockAccountsInOrder reads the accounts FOR UPDATE in id order, the lock
 // order every movement uses.
 func lockAccountsInOrder(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) ([]domain.Account, error) {
@@ -1484,7 +1527,7 @@ func createTransactionTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, f
 			return domain.Transaction{}, false, err
 		}
 		if t.Movement != nil && !opts.deferTransitCheck {
-			if err := checkMovementTransitTx(ctx, tx, t.Movement.ID); err != nil {
+			if err := finishMovementTx(ctx, tx, t.Movement, t.ID, t.CreatedAt); err != nil {
 				return domain.Transaction{}, false, err
 			}
 		}
@@ -1836,7 +1879,7 @@ func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, 
 			return err
 		}
 		if movement != nil {
-			if err := checkMovementTransitTx(ctx, tx, movement.ID); err != nil {
+			if err := finishMovementTx(ctx, tx, movement, rev.ID, now); err != nil {
 				return err
 			}
 		}
@@ -2213,29 +2256,7 @@ func (s *Store) ReleaseHold(ctx context.Context, tenantID, id uuid.UUID, movemen
 		if err := admitHoldMovement(ctx, tx, h, mv, movement, now); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE holds SET status = 'released', updated_at = $2 WHERE id = $1`, id, now); err != nil {
-			return err
-		}
-		if err := releaseHeld(ctx, tx, h); err != nil {
-			return err
-		}
-		payload := app.HoldReleasedEvent{
-			HoldID:     h.ID,
-			LedgerID:   h.LedgerID,
-			AccountID:  h.AccountID,
-			Amount:     app.NewEventMoney(h.Amount),
-			Reason:     "released",
-			ReleasedAt: now,
-		}
-		if err := insertOutbox(ctx, tx, events.TopicHoldReleased, h.TenantID, payload); err != nil {
-			return err
-		}
-		if err := audit.Record(ctx, tx, audit.Event{
-			TenantID: h.TenantID, Action: "hold.release", ResourceType: "hold", ResourceID: h.ID.String(),
-			Before: map[string]any{"status": h.Status},
-			After:  map[string]any{"status": domain.HoldReleased},
-		}); err != nil {
+		if err := releaseHoldTx(ctx, tx, h, "released", now); err != nil {
 			return err
 		}
 		h.Status = domain.HoldReleased
@@ -2246,6 +2267,38 @@ func (s *Store) ReleaseHold(ctx context.Context, tenantID, id uuid.UUID, movemen
 		return domain.Hold{}, expired
 	}
 	return out, mapErr(err)
+}
+
+// releaseHoldTx releases an active hold the caller has locked: an explicit
+// release (reason released) or the close of its movement (movement_closed).
+func releaseHoldTx(ctx context.Context, tx pgx.Tx, h domain.Hold, reason string, now time.Time) error {
+	if _, err := tx.Exec(ctx, `
+		UPDATE holds SET status = 'released', updated_at = $2 WHERE id = $1`, h.ID, now); err != nil {
+		return err
+	}
+	if err := releaseHeld(ctx, tx, h); err != nil {
+		return err
+	}
+	payload := app.HoldReleasedEvent{
+		HoldID:     h.ID,
+		LedgerID:   h.LedgerID,
+		AccountID:  h.AccountID,
+		Amount:     app.NewEventMoney(h.Amount),
+		Reason:     reason,
+		ReleasedAt: now,
+	}
+	if err := insertOutbox(ctx, tx, events.TopicHoldReleased, h.TenantID, payload); err != nil {
+		return err
+	}
+	after := map[string]any{"status": domain.HoldReleased}
+	if reason != "released" {
+		after["reason"] = reason
+	}
+	return audit.Record(ctx, tx, audit.Event{
+		TenantID: h.TenantID, Action: "hold.release", ResourceType: "hold", ResourceID: h.ID.String(),
+		Before: map[string]any{"status": h.Status},
+		After:  after,
+	})
 }
 
 // lockHoldMovement takes the row lock of the movement a capture or release

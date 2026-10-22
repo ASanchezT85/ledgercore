@@ -69,6 +69,29 @@ func NewTransactionPostedEvent(t domain.Transaction, postedAt time.Time) Transac
 	}
 }
 
+// MovementClosedEvent is the payload of ledger.movement.closed (ADR-019 §4).
+// TransitResidual lists, per asset, the transit the movement still held at the
+// close; empty when it held none (I-14).
+type MovementClosedEvent struct {
+	MovementID      uuid.UUID    `json:"movement_id"`
+	LedgerID        uuid.UUID    `json:"ledger_id"`
+	Type            string       `json:"type"`
+	Reference       string       `json:"reference"`
+	Outcome         string       `json:"outcome"`
+	TransitResidual []EventMoney `json:"transit_residual"`
+	ClosedAt        time.Time    `json:"closed_at"`
+}
+
+// MovementTransitClearedEvent is the payload of
+// ledger.movement.transit_cleared: a write at stage correct brought the
+// residual of a closed movement back to zero.
+type MovementTransitClearedEvent struct {
+	MovementID    uuid.UUID `json:"movement_id"`
+	LedgerID      uuid.UUID `json:"ledger_id"`
+	TransactionID uuid.UUID `json:"transaction_id"`
+	ClearedAt     time.Time `json:"cleared_at"`
+}
+
 // ProviderBackingBrokenEvent is the payload of ledger.provider_backing.broken:
 // customer funds are not backed (ADR-020 section 2). Provider is empty for a
 // ledger-level shortfall. Amount is what is missing, string-encoded minor units.
