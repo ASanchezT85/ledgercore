@@ -9,6 +9,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"math/big"
 	"sort"
 	"strings"
 	"time"
@@ -79,10 +80,13 @@ type TransactionStatus string
 // Transaction lifecycle: draft -> posted -> reversed, or draft -> discarded.
 // Only posted and reversed rows are financial facts (ADR-009).
 const (
-	TransactionDraft     TransactionStatus = "draft"
-	TransactionPosted    TransactionStatus = "posted"
-	TransactionReversed  TransactionStatus = "reversed"
-	TransactionDiscarded TransactionStatus = "discarded"
+	TransactionDraft    TransactionStatus = "draft"
+	TransactionPosted   TransactionStatus = "posted"
+	TransactionReversed TransactionStatus = "reversed"
+	// TransactionPartiallyReversed is never stored: it is an effective status
+	// (ReversalState) of a posted transaction with part of it reversed.
+	TransactionPartiallyReversed TransactionStatus = "partially_reversed"
+	TransactionDiscarded         TransactionStatus = "discarded"
 )
 
 // HoldStatus is the lifecycle state of a hold.
@@ -287,6 +291,9 @@ type Transaction struct {
 	HoldID       *uuid.UUID `json:"hold_id,omitempty"`
 	ReversedByID *uuid.UUID `json:"reversed_by,omitempty"` // set on the original when reversed
 	ReversesID   *uuid.UUID `json:"reverses,omitempty"`    // set on the reversal, points at the original
+	// Reversal is the effective reversal state, read on demand (6.12); nil
+	// when not read.
+	Reversal *ReversalState `json:"-"`
 	// AdjustsPeriodID marks an adjustment: the closed accounting period of
 	// the ledger it corrects (see CheckPeriod).
 	AdjustsPeriodID *uuid.UUID `json:"adjusts_period_id,omitempty"`
@@ -964,6 +971,145 @@ func ValidateBalanced(postings []Posting) error {
 		}
 	}
 	return nil
+}
+
+// ReversalScope narrows a reversal (6.12). The zero value is the full mirror.
+type ReversalScope struct {
+	// Amount, when set, reverses only that much of a single-asset original:
+	// each side's postings are scaled pro rata (largest remainder), so a
+	// deposit with a fee gives back the fee in the same proportion.
+	Amount *money.Amount `json:"amount,omitempty"`
+	// AccountOverrides moves a leg of the reversal onto another account
+	// (original account -> replacement), e.g. a chargeback charged to another
+	// account of the same holder. The ledger has no holder object (ADR-020), so
+	// "same holder" is the caller's claim; the replacement must be in the same
+	// ledger and movable like any posting.
+	AccountOverrides map[uuid.UUID]uuid.UUID `json:"account_overrides,omitempty"`
+}
+
+// ReversalState is how much of a transaction is reversed and still in force:
+// a reversal that was itself reversed (a dispute won) no longer counts. Status
+// keeps the stored lifecycle ("reversed" stays once set); EffectiveStatus is
+// posted, partially_reversed or reversed by the money.
+type ReversalState struct {
+	ReversedUnits   int64
+	EffectiveStatus TransactionStatus
+}
+
+// NewReversalState judges reversed against the transaction's PostingTotal.
+func NewReversalState(t Transaction, reversed int64) ReversalState {
+	_, total, _ := PostingTotal(t)
+	st := TransactionPartiallyReversed
+	switch {
+	case reversed <= 0:
+		st = TransactionPosted
+	case reversed >= total:
+		st = TransactionReversed
+	}
+	return ReversalState{ReversedUnits: reversed, EffectiveStatus: st}
+}
+
+// Reversal errors (6.12).
+var (
+	ErrReversalAmount        = errors.New("domain: invalid partial reversal amount")
+	ErrReversalExceedsRemain = errors.New("domain: reversal exceeds what is left to reverse")
+	ErrReversalOverride      = errors.New("domain: account override does not name an account of the original")
+)
+
+// PostingTotal is the sum of a transaction's debit postings: the "size" a
+// reversal is measured against. single reports one asset across all postings.
+func PostingTotal(t Transaction) (asset string, units int64, single bool) {
+	single = true
+	for i, p := range t.Postings {
+		if i == 0 {
+			asset = p.Amount.Asset
+		} else if p.Amount.Asset != asset {
+			single = false
+		}
+		if p.Direction == DirectionDebit {
+			units += p.Amount.Units
+		}
+	}
+	return asset, units, single
+}
+
+// ApplyReversalScope narrows rev, the full mirror of original built by
+// Reverse, to scope. reversed is how much of original is already reversed and
+// in force (see the store's effective reversal); full reports that, after rev,
+// nothing is left to reverse.
+func ApplyReversalScope(rev *Transaction, original Transaction, scope ReversalScope, reversed int64) (full bool, err error) {
+	asset, total, single := PostingTotal(original)
+	units := total
+	if scope.Amount != nil {
+		if original.ReversesID != nil {
+			return false, fmt.Errorf("%w: a reversal is only reversed in full", ErrReversalAmount)
+		}
+		if !single {
+			return false, fmt.Errorf("%w: only a single-asset transaction is reversed in part", ErrReversalAmount)
+		}
+		if scope.Amount.Asset != asset || scope.Amount.Units <= 0 {
+			return false, fmt.Errorf("%w: amount must be a positive %s amount", ErrReversalAmount, asset)
+		}
+		units = scope.Amount.Units
+	}
+	if units > total-reversed {
+		return false, fmt.Errorf("%w: %d left, %d asked", ErrReversalExceedsRemain, total-reversed, units)
+	}
+	if units < total {
+		rev.Postings = scalePostings(rev.Postings, units, total)
+	}
+	for from, to := range scope.AccountOverrides {
+		hit := false
+		for i := range rev.Postings {
+			if rev.Postings[i].AccountID == from {
+				rev.Postings[i].AccountID, hit = to, true
+			}
+		}
+		if !hit {
+			return false, fmt.Errorf("%w: %s", ErrReversalOverride, from)
+		}
+	}
+	return reversed+units == total, nil
+}
+
+// scalePostings scales each side of postings from total to units with the
+// largest-remainder method, so both sides still sum to units; legs that round
+// to zero are dropped.
+func scalePostings(postings []Posting, units, total int64) []Posting {
+	out := make([]Posting, len(postings))
+	copy(out, postings)
+	for _, side := range []Direction{DirectionDebit, DirectionCredit} {
+		var idx []int
+		rem := map[int]int64{}
+		left := units
+		for i, p := range out {
+			if p.Direction != side {
+				continue
+			}
+			q, r := mulDiv(p.Amount.Units, units, total)
+			out[i].Amount.Units, rem[i] = q, r
+			left -= q
+			idx = append(idx, i)
+		}
+		sort.SliceStable(idx, func(a, b int) bool { return rem[idx[a]] > rem[idx[b]] })
+		for k := 0; left > 0; k, left = k+1, left-1 {
+			out[idx[k]].Amount.Units++
+		}
+	}
+	kept := out[:0]
+	for _, p := range out {
+		if p.Amount.Units > 0 {
+			kept = append(kept, p)
+		}
+	}
+	return kept
+}
+
+// mulDiv returns a*b/c and its remainder without overflowing int64.
+func mulDiv(a, b, c int64) (int64, int64) {
+	n := new(big.Int).Mul(big.NewInt(a), big.NewInt(b))
+	q, r := new(big.Int).QuoRem(n, big.NewInt(c), new(big.Int))
+	return q.Int64(), r.Int64()
 }
 
 // ReversalReferencePrefix prefixes the reference and default idempotency key

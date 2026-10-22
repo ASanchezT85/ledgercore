@@ -299,9 +299,30 @@ type transactionView struct {
 	PostingRule    *uuid.UUID          `json:"posting_rule_id"`
 	Transfer       *uuid.UUID          `json:"transfer_id"`
 	Movement       *domain.MovementRef `json:"movement"`
+	Reversal       *reversalView       `json:"reversal,omitempty"`
 	EffectiveAt    time.Time           `json:"effective_at"`
 	CreatedAt      time.Time           `json:"created_at"`
 	PostedAt       *time.Time          `json:"posted_at"`
+}
+
+// reversalView is the effective reversal state of a transaction (6.12), read
+// only by GET /v1/transactions/{id}. reversed_amount is set for a single-asset
+// transaction.
+type reversalView struct {
+	EffectiveStatus string     `json:"effective_status"`
+	ReversedAmount  *moneyView `json:"reversed_amount,omitempty"`
+}
+
+func newReversalView(t domain.Transaction) *reversalView {
+	if t.Reversal == nil {
+		return nil
+	}
+	v := &reversalView{EffectiveStatus: string(t.Reversal.EffectiveStatus)}
+	if asset, _, single := domain.PostingTotal(t); single {
+		m := newMoneyView(money.Amount{Asset: asset, Units: t.Reversal.ReversedUnits})
+		v.ReversedAmount = &m
+	}
+	return v
 }
 
 func newTransactionView(t domain.Transaction) transactionView {
@@ -330,6 +351,7 @@ func newTransactionView(t domain.Transaction) transactionView {
 		PostingRule:    t.PostingRuleID,
 		Transfer:       t.TransferID,
 		Movement:       t.Movement,
+		Reversal:       newReversalView(t),
 		EffectiveAt:    t.EffectiveAt,
 		CreatedAt:      t.CreatedAt,
 		PostedAt:       t.PostedAt,

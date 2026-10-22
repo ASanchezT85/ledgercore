@@ -46,7 +46,7 @@ func (s *taggedStore) CreateTransaction(_ context.Context, t domain.Transaction)
 	return t, false, s.err
 }
 
-func (s *taggedStore) ReverseTransaction(_ context.Context, _, _ uuid.UUID, _, _, _ string, _ map[string]string, m *domain.MovementRef, _ time.Time) (domain.Transaction, bool, error) {
+func (s *taggedStore) ReverseTransaction(_ context.Context, _, _ uuid.UUID, _, _, _ string, _ map[string]string, m *domain.MovementRef, _ domain.ReversalScope, _ time.Time) (domain.Transaction, bool, error) {
 	s.saw("reverse", m)
 	return domain.Transaction{Movement: m}, false, s.err
 }

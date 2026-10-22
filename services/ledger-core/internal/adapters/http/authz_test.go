@@ -91,7 +91,7 @@ func (fakeStore) PostTransaction(context.Context, uuid.UUID, uuid.UUID, time.Tim
 func (fakeStore) DiscardTransaction(context.Context, uuid.UUID, uuid.UUID, time.Time) (domain.Transaction, error) {
 	return domain.Transaction{}, nil
 }
-func (fakeStore) ReverseTransaction(context.Context, uuid.UUID, uuid.UUID, string, string, string, map[string]string, *domain.MovementRef, time.Time) (domain.Transaction, bool, error) {
+func (fakeStore) ReverseTransaction(context.Context, uuid.UUID, uuid.UUID, string, string, string, map[string]string, *domain.MovementRef, domain.ReversalScope, time.Time) (domain.Transaction, bool, error) {
 	return domain.Transaction{}, false, nil
 }
 func (fakeStore) CreateHold(context.Context, domain.Hold) (domain.Hold, bool, error) {

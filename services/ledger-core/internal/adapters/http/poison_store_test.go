@@ -79,7 +79,7 @@ func (poisonStore) PostTransaction(context.Context, uuid.UUID, uuid.UUID, time.T
 func (poisonStore) DiscardTransaction(context.Context, uuid.UUID, uuid.UUID, time.Time) (r0 domain.Transaction, err error) {
 	return r0, errPoison
 }
-func (poisonStore) ReverseTransaction(context.Context, uuid.UUID, uuid.UUID, string, string, string, map[string]string, *domain.MovementRef, time.Time) (r0 domain.Transaction, r1 bool, err error) {
+func (poisonStore) ReverseTransaction(context.Context, uuid.UUID, uuid.UUID, string, string, string, map[string]string, *domain.MovementRef, domain.ReversalScope, time.Time) (r0 domain.Transaction, r1 bool, err error) {
 	return r0, r1, errPoison
 }
 func (poisonStore) CreateHold(context.Context, domain.Hold) (r0 domain.Hold, r1 bool, err error) {

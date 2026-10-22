@@ -9,7 +9,7 @@
     "transaction_id": {
       "type": "string",
       "format": "uuid",
-      "description": "The original transaction that is now reversed."
+      "description": "The original transaction that is now reversed (in part, when partial is set)."
     },
     "reversal_transaction_id": {
       "type": "string",
@@ -23,7 +23,17 @@
       "description": "Scalar metadata the reversal was posted with (e.g. the settlement_id of the batch the chargeback was deducted in).",
       "additionalProperties": { "type": "string" }
     },
-    "reversed_at": { "type": "string", "format": "date-time" }
+    "reversed_at": { "type": "string", "format": "date-time" },
+    "partial": {
+      "type": "boolean",
+      "description": "Set when the reversal undoes only part of the original (6.12); the original stays posted until the reversals in force cover all of it."
+    },
+    "asset": { "type": "string", "description": "Asset of a partial reversal." },
+    "amount": {
+      "type": "string",
+      "pattern": "^[0-9]+$",
+      "description": "Minor units a partial reversal undid."
+    }
   },
   "additionalProperties": false,
   "examples": [

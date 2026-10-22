@@ -136,6 +136,12 @@ type TransactionReversedEvent struct {
 	Reason                string            `json:"reason,omitempty"`
 	Metadata              map[string]string `json:"metadata,omitempty"`
 	ReversedAt            time.Time         `json:"reversed_at"`
+	// Partial is set when the reversal undoes only part of the original
+	// (6.12), with the amount it undid; the original stays posted until the
+	// reversals in force cover all of it.
+	Partial bool   `json:"partial,omitempty"`
+	Asset   string `json:"asset,omitempty"`
+	Amount  string `json:"amount,omitempty"`
 }
 
 // TransactionDiscardedEvent is the payload of ledger.transaction.discarded: a
