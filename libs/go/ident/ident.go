@@ -50,6 +50,11 @@ const (
 	// account (frozen_override). Never part of DefaultScopes: a key gets it
 	// only when it is asked for by name.
 	ScopeLedgerFrozenOverride = "ledger:frozen_override"
+	// ScopeLedgerReconSource marks a key as a reconciliation source: only it
+	// may give an adjustment request an origin, which the ledger's
+	// auto-approval rule can approve (6.20). Never part of DefaultScopes and
+	// never granted to a user.
+	ScopeLedgerReconSource = "ledger:reconciliation_source"
 	ScopeReconRead            = "reconciliation:read"
 	ScopeReconWrite           = "reconciliation:write"
 	ScopeWebhooksRead         = "webhooks:read"

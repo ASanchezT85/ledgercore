@@ -108,6 +108,9 @@ type Store interface {
 	// committed before it.
 	SetMetadataPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, p domain.MetadataPolicy) (domain.Ledger, error)
 	// SetFXPolicy sets require_fx_quote the same way (ADR-018).
+	// SetAdjustmentPolicy turns the reconciliation auto-approval rule on or
+	// off, audited (6.20).
+	SetAdjustmentPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, autoApprove bool) (domain.Ledger, error)
 	SetFXPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, require bool) (domain.Ledger, error)
 	// SetLossAllocation sets loss_allocation the same way (ADR-020 §6).
 	SetLossAllocation(ctx context.Context, tenantID, ledgerID uuid.UUID, rule domain.LossAllocation) (domain.Ledger, error)

@@ -221,7 +221,10 @@ type Ledger struct {
 	// StaleMovementAfter is how long a movement may stay open before the
 	// sweeper reports it stale (ADR-019 §8). Zero turns the check off.
 	StaleMovementAfter time.Duration `json:"stale_movement_after,omitempty"`
-	CreatedAt          time.Time     `json:"created_at"`
+	// AutoApproveReconciliation lets the reconciliation rule approve the
+	// adjustment requests it covers (AutoApproves, 6.20).
+	AutoApproveReconciliation bool      `json:"auto_approve_reconciliation"`
+	CreatedAt                 time.Time `json:"created_at"`
 }
 
 // Account holds balances per asset and receives postings.

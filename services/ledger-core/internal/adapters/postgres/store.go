@@ -175,14 +175,14 @@ func (s *Store) CreateLedger(ctx context.Context, l domain.Ledger) error {
 
 const ledgerColumns = `id, tenant_id, name, description, environment, metadata, created_at,
 	metadata_transaction_keys, metadata_account_keys, require_fx_quote, loss_allocation,
-	extract(epoch FROM stale_movement_after)::bigint`
+	extract(epoch FROM stale_movement_after)::bigint, auto_approve_reconciliation`
 
 func scanLedger(row pgx.Row) (domain.Ledger, error) {
 	var l domain.Ledger
 	var loss *string
 	var staleSecs *int64
 	err := row.Scan(&l.ID, &l.TenantID, &l.Name, &l.Description, &l.Environment, &l.Metadata, &l.CreatedAt,
-		&l.MetadataPolicy.TransactionKeys, &l.MetadataPolicy.AccountKeys, &l.RequireFXQuote, &loss, &staleSecs)
+		&l.MetadataPolicy.TransactionKeys, &l.MetadataPolicy.AccountKeys, &l.RequireFXQuote, &loss, &staleSecs, &l.AutoApproveReconciliation)
 	if loss != nil {
 		l.LossAllocation = domain.LossAllocation(*loss)
 	}
@@ -298,6 +298,38 @@ func (s *Store) SetFXPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, r
 			TenantID: tenantID, Action: "ledger.fx_policy.update", ResourceType: "ledger", ResourceID: ledgerID.String(),
 			Before: map[string]bool{"require_fx_quote": before.RequireFXQuote},
 			After:  map[string]bool{"require_fx_quote": require},
+		})
+	})
+	return out, mapErr(err)
+}
+
+// SetAdjustmentPolicy turns the ledger's reconciliation auto-approval rule
+// on or off (6.20). Like SetFXPolicy it locks the ledger FOR UPDATE, so it
+// waits for the requests being created (FOR KEY SHARE) and every later one
+// is judged by the new value. Audited; setting the current value is a no-op.
+func (s *Store) SetAdjustmentPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, autoApprove bool) (domain.Ledger, error) {
+	var out domain.Ledger
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		before, err := scanLedger(tx.QueryRow(ctx,
+			`SELECT `+ledgerColumns+` FROM ledgers WHERE id = $1 FOR UPDATE`, ledgerID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("ledger %s: %w", ledgerID, app.ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		out = before
+		if before.AutoApproveReconciliation == autoApprove {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE ledgers SET auto_approve_reconciliation = $2 WHERE id = $1`, ledgerID, autoApprove); err != nil {
+			return err
+		}
+		out.AutoApproveReconciliation = autoApprove
+		return audit.Record(ctx, tx, audit.Event{
+			TenantID: tenantID, Action: "ledger.adjustment_policy.update", ResourceType: "ledger", ResourceID: ledgerID.String(),
+			Before: map[string]bool{"auto_approve_reconciliation": before.AutoApproveReconciliation},
+			After:  map[string]bool{"auto_approve_reconciliation": autoApprove},
 		})
 	})
 	return out, mapErr(err)

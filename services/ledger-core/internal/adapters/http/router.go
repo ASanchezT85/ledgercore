@@ -37,6 +37,7 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("GET /v1/ledgers/{id}", read(http.HandlerFunc(h.getLedger)))
 	api.Handle("PUT /v1/ledgers/{id}/metadata-policy", write(http.HandlerFunc(h.setMetadataPolicy)))
 	api.Handle("PUT /v1/ledgers/{id}/fx-policy", write(http.HandlerFunc(h.setFXPolicy)))
+	api.Handle("PUT /v1/ledgers/{id}/adjustment-policy", write(http.HandlerFunc(h.setAdjustmentPolicy)))
 	api.Handle("PUT /v1/ledgers/{id}/custody-policy", write(http.HandlerFunc(h.setCustodyPolicy)))
 	api.Handle("PUT /v1/ledgers/{id}/movement-policy", write(http.HandlerFunc(h.setMovementPolicy)))
 	api.Handle("GET /v1/ledgers/{id}/provider-exposure", read(http.HandlerFunc(h.providerExposure)))
