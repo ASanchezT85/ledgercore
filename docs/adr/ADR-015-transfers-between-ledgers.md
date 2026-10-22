@@ -40,6 +40,46 @@ inter-ledger account, and the two balances eliminate on consolidation.
 
 - (+) I-1a still holds verbatim: no entry has postings in two ledgers.
 - (+) Inter-ledger balances always eliminate, enforced by the database.
-- (−) Reversal stays per transaction; reversing one side breaks elimination at
-  the balance level (each reversal is itself balanced). A paired reversal is a
-  follow-up.
+- (−) A transfer is two transactions, so it is reversed as two transactions;
+  section 6 makes that a pair, never one side.
+
+## Amendment: pair reversal and intercompany verification (2026-10-22, roadmap 6.22)
+
+Section 3 judged elimination only at the COMMIT of the transfer, so reversing
+one side (each reversal is itself balanced) left the due accounts apart for
+good, and nothing reported it. In the simulation they ended 500 apart.
+
+6. **The family of a transfer is its two sides plus every reversal of them**
+   (a reversal of a reversal included). `POST /v1/ledger-transfers/{id}/reverse`
+   reverses both sides in one call and one database transaction, source first,
+   through the same path as `POST /v1/transactions/{id}/reverse`: each
+   reversal keeps its `reverses` link, `reason`, `metadata` and
+   `frozen_override` apply to both, and `amount` makes it partial (6.12): it
+   is in the source side's asset and the target side is scaled by the same
+   proportion, rounded down. The sides' reversals are keyed `<key>/source` and
+   `<key>/target`, so a retry replays the pair.
+7. **A one-sided reversal is refused, not flagged.** The deferred constraint
+   trigger of section 3 now also runs when a reversal of a family member is
+   inserted, and demands that the due accounts still eliminate per asset over
+   the whole family (the "something moved" and "one member per ledger" tests
+   stay on the two sides alone). Reversing one leg with
+   `POST /v1/transactions/{id}/reverse`, in full or in part, aborts at COMMIT
+   and the API answers 422 `transfer_unbalanced`, pointing to the pair
+   endpoint. Refusing, rather than allowing and flagging, keeps the invariant
+   of section 3 true at every COMMIT whoever writes, instead of only checking
+   it later. A reversal of a reversal is judged the same way, so a dispute won
+   on one side is refused until the other side is restored too. Rows that
+   already broke before the trigger (migration `0040`) are not rewritten; the
+   reversal of their remaining leg is allowed because it restores elimination.
+8. **A periodic check reports what still slipped through** (old one-sided
+   reversals, or rows written behind the guards by a superuser). Every
+   `LEDGERCORE_INTERCOMPANY_CHECK_INTERVAL` (default `10m`) ledger-core finds,
+   per tenant with transfers, the transfers whose due accounts do not
+   eliminate per asset over their family
+   (`transfer_elimination_nets(transfer)`) and publishes
+   `ledger.intercompany.checked` with them, also when there are none.
+   Reconciliation opens one critical `intercompany_break` exception per
+   transfer and asset and closes it as `auto_resolved` when a later check no
+   longer lists it (I-15, I-16). The tenants are found across tenants through
+   `intercompany_tenants()`, a `SECURITY DEFINER` function owned by
+   `ledgercore_maint` that returns ids only (the model of `provider_ledgers()`).

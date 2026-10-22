@@ -98,6 +98,7 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	// Transfers between ledgers (ADR-015): one transaction per ledger, correlated.
 	api.Handle("POST /v1/ledger-transfers", write(http.HandlerFunc(h.createLedgerTransfer)))
 	api.Handle("GET /v1/ledger-transfers/{id}", read(http.HandlerFunc(h.getLedgerTransfer)))
+	api.Handle("POST /v1/ledger-transfers/{id}/reverse", write(http.HandlerFunc(h.reverseLedgerTransfer)))
 
 	// Staged movements (ADR-019): one operation from open to a terminal status.
 	api.Handle("POST /v1/movements", write(http.HandlerFunc(h.openMovement)))

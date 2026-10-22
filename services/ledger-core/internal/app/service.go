@@ -604,6 +604,39 @@ func (s *Service) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID
 	return s.store.ReverseTransaction(ctx, tenantID, id, in.IdempotencyKey, in.Reason, override, in.Metadata, in.Movement, in.Scope, s.now())
 }
 
+// ReverseLedgerTransferInput carries the optional fields of a pair reversal.
+type ReverseLedgerTransferInput struct {
+	IdempotencyKey string // defaults to "reversal-of:<transfer id>"; required for a partial reversal
+	Reason         string
+	// FrozenOverride is the reason for reversing onto frozen accounts, if any.
+	FrozenOverride *string
+	Metadata       map[string]string
+	// Amount reverses only part of the transfer, in the source side's asset;
+	// the target side is scaled by the same proportion (6.12).
+	Amount *money.Amount
+}
+
+// ReverseLedgerTransfer reverses both sides of a transfer between ledgers in
+// one call and one database transaction (6.22): a mirror per side, each linked
+// to its side by reverses, full or partial. The bool result reports an
+// idempotent replay.
+func (s *Service) ReverseLedgerTransfer(ctx context.Context, tenantID, id uuid.UUID, in ReverseLedgerTransferInput) (domain.LedgerTransferReversal, bool, error) {
+	if len(in.IdempotencyKey) > 240 {
+		return domain.LedgerTransferReversal{}, false, fmt.Errorf("%w: idempotency_key must be at most 240 characters", ErrValidation)
+	}
+	if len(in.Reason) > 1024 {
+		return domain.LedgerTransferReversal{}, false, fmt.Errorf("%w: reason must be at most 1024 characters", ErrValidation)
+	}
+	override, err := validFrozenOverride(in.FrozenOverride)
+	if err != nil {
+		return domain.LedgerTransferReversal{}, false, err
+	}
+	if err := domain.ValidateMetadata(in.Metadata); err != nil {
+		return domain.LedgerTransferReversal{}, false, err
+	}
+	return s.store.ReverseLedgerTransfer(ctx, tenantID, id, in.IdempotencyKey, in.Reason, override, in.Metadata, in.Amount, s.now())
+}
+
 // ---- Accounting periods -----------------------------------------------------------
 
 // CreatePeriodInput carries the fields to create an accounting period.

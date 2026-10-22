@@ -220,6 +220,15 @@ func (poisonStore) GetPostingEvent(context.Context, uuid.UUID, uuid.UUID) (r0 do
 func (poisonStore) CreateLedgerTransfer(_ context.Context, t domain.LedgerTransfer) (r0 domain.LedgerTransfer, r1 bool, err error) {
 	return r0, r1, errPoison
 }
+func (poisonStore) ReverseLedgerTransfer(context.Context, uuid.UUID, uuid.UUID, string, string, string, map[string]string, *money.Amount, time.Time) (r0 domain.LedgerTransferReversal, r1 bool, err error) {
+	return r0, r1, errPoison
+}
+func (poisonStore) IntercompanyTenants(context.Context) (r0 []uuid.UUID, err error) {
+	return r0, errPoison
+}
+func (poisonStore) CheckIntercompany(context.Context, uuid.UUID, time.Time) (r0 []domain.IntercompanyBreak, err error) {
+	return r0, errPoison
+}
 func (poisonStore) GetLedgerTransfer(context.Context, uuid.UUID, uuid.UUID) (r0 domain.LedgerTransfer, err error) {
 	return r0, errPoison
 }

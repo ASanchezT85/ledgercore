@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ledgercore.dev/events/ledger.intercompany.checked.schema.json",
+  "title": "LedgerIntercompanyChecked",
+  "description": "Payload of ledger.intercompany.checked: one pass of the intercompany check over a tenant's ledger transfers (every LEDGERCORE_INTERCOMPANY_CHECK_INTERVAL), healthy or not (ADR-015, roadmap 6.22). 'breaks' lists the transfers whose two due accounts, reversals of the pair included, do not eliminate for an asset; an empty list means every transfer eliminates. Reconciliation opens one intercompany_break exception per transfer and asset that has none, ignores the repeats while the break lasts, and closes, as auto_resolved, the unresolved exceptions that are not in the list. The tenant is in the envelope.",
+  "type": "object",
+  "required": ["breaks", "checked_at"],
+  "properties": {
+    "breaks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["transfer_id", "source_ledger_id", "target_ledger_id", "asset", "amount"],
+        "properties": {
+          "transfer_id": { "type": "string", "format": "uuid" },
+          "source_ledger_id": { "type": "string", "format": "uuid" },
+          "target_ledger_id": { "type": "string", "format": "uuid" },
+          "asset": { "type": "string" },
+          "amount": {
+            "type": "string",
+            "description": "Net of the two due accounts together (debits minus credits), in minor units, string-encoded, never zero. Positive: the receivable side is larger."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "checked_at": { "type": "string", "format": "date-time" }
+  },
+  "additionalProperties": false,
+  "examples": [
+    { "breaks": [], "checked_at": "2026-10-22T10:10:00Z" },
+    {
+      "breaks": [
+        {
+          "transfer_id": "2a0b7c1d-8e9f-7a10-b2c3-4d5e6f708192",
+          "source_ledger_id": "1f0a6a2e-9c1b-7f2e-8a11-3c5d7e9f0b21",
+          "target_ledger_id": "3b1c8d2e-9f0a-7b21-c3d4-5e6f70819203",
+          "asset": "USD",
+          "amount": "50000"
+        }
+      ],
+      "checked_at": "2026-10-22T10:10:00Z"
+    }
+  ]
+}

@@ -157,6 +157,35 @@ func NewProviderBackingCheckedEvent(ledgerID uuid.UUID, breaks []domain.BackingB
 	return ProviderBackingCheckedEvent{LedgerID: ledgerID, Breaks: out, CheckedAt: at}
 }
 
+// IntercompanyCheckedEvent is the payload of ledger.intercompany.checked: a
+// pass of the intercompany check over a tenant's ledger transfers and the
+// breaks it found. Sent on every pass, healthy or not (roadmap 6.22).
+type IntercompanyCheckedEvent struct {
+	Breaks    []IntercompanyCheckedBreak `json:"breaks"`
+	CheckedAt time.Time                  `json:"checked_at"`
+}
+
+// IntercompanyCheckedBreak is one transfer that does not eliminate for an
+// asset. Amount is the net of its two due accounts (debits minus credits),
+// string-encoded minor units, never zero.
+type IntercompanyCheckedBreak struct {
+	TransferID     uuid.UUID `json:"transfer_id"`
+	SourceLedgerID uuid.UUID `json:"source_ledger_id"`
+	TargetLedgerID uuid.UUID `json:"target_ledger_id"`
+	Asset          string    `json:"asset"`
+	Amount         string    `json:"amount"`
+}
+
+// NewIntercompanyCheckedEvent builds the payload from the pass's breaks.
+func NewIntercompanyCheckedEvent(breaks []domain.IntercompanyBreak, at time.Time) IntercompanyCheckedEvent {
+	out := make([]IntercompanyCheckedBreak, len(breaks))
+	for i, b := range breaks {
+		out[i] = IntercompanyCheckedBreak{TransferID: b.TransferID, SourceLedgerID: b.SourceLedgerID,
+			TargetLedgerID: b.TargetLedgerID, Asset: b.Asset, Amount: strconv.FormatInt(b.Net, 10)}
+	}
+	return IntercompanyCheckedEvent{Breaks: out, CheckedAt: at}
+}
+
 // TransactionReversedEvent is the payload of ledger.transaction.reversed.
 type TransactionReversedEvent struct {
 	TransactionID         uuid.UUID         `json:"transaction_id"`

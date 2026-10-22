@@ -138,6 +138,9 @@ func (fakeTxStore) UnresolvedForRows(context.Context, uuid.UUID, []uuid.UUID, []
 func (fakeTxStore) UnresolvedBalanceMismatches(context.Context, uuid.UUID, uuid.UUID, string, time.Time) ([]domain.Discrepancy, error) {
 	return nil, nil
 }
+func (fakeTxStore) UnresolvedIntercompanyBreaks(context.Context) ([]domain.Discrepancy, error) {
+	return nil, nil
+}
 func (fakeTxStore) UnresolvedBackingBreaks(context.Context, uuid.UUID) ([]domain.Discrepancy, error) {
 	return nil, nil
 }

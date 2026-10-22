@@ -911,6 +911,16 @@ func newLedgerTransferView(t domain.LedgerTransfer) ledgerTransferView {
 	}
 }
 
+type ledgerTransferReversalView struct {
+	TransferID uuid.UUID       `json:"transfer_id"`
+	Source     transactionView `json:"source"`
+	Target     transactionView `json:"target"`
+}
+
+func newLedgerTransferReversalView(r domain.LedgerTransferReversal) ledgerTransferReversalView {
+	return ledgerTransferReversalView{TransferID: r.TransferID, Source: newTransactionView(r.Source), Target: newTransactionView(r.Target)}
+}
+
 // ---- Provider exposure (ADR-020) ---------------------------------------------------
 
 type providerExposureRowView struct {
