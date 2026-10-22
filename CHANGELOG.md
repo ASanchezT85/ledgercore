@@ -17,6 +17,20 @@ breaking change; each one is listed here explicitly.
   between two ledgers. `/audit` lists the hash-chained audit log with filters
   and verifies the chain (6.35). No backend change.
 
+- **Corrected discrepancies close themselves** (reconciliation, roadmap 6.24,
+  invariant I-15). An exception whose cause was corrected resolves in the same
+  transaction as the correction, flagged `details.auto_resolved = true` and
+  linked in `details.resolved_by`, with a `discrepancy.update` audit row by the
+  system, and stays idempotent: a later run that pairs a `missing_internal` /
+  `missing_external` row, a later custody snapshot that agrees (`balance_mismatch`),
+  and a backing check that no longer finds the break (`provider_backing_break`);
+  `movement_transit_residual` and `movement_stale` keep closing on their
+  movement events and now carry the same markers. New event
+  `ledger.provider_backing.checked` (one per ledger per pass of the backing
+  sweeper, with the breaks found, empty when healthy) and consumer
+  `recon-backing-checked`. `amount_mismatch`, `duplicate` and
+  `settlement_mismatch` are not auto-closed. No migration.
+
 - **Console: write flows** (console, roadmap 7.11, slice 4). The console can
   now create ledgers and accounts, set a ledger's policies (loss rule, FX
   quotes, stale movements, metadata keys), read the coverage report and take

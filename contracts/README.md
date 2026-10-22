@@ -22,6 +22,7 @@ contracts/
     ├── ledger.hold.expired.schema.json
     ├── ledger.account.updated.schema.json
     ├── ledger.provider_backing.broken.schema.json
+    ├── ledger.provider_backing.checked.schema.json
     ├── ledger.movement.closed.schema.json
     ├── ledger.movement.transit_cleared.schema.json
     ├── ledger.movement.stale.schema.json

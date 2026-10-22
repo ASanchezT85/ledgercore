@@ -97,6 +97,16 @@ type TxStore interface {
 	// FindDiscrepancyByKey locks and returns the latest discrepancy of the kind
 	// with that details.key, in any status, or ErrNotFound.
 	FindDiscrepancyByKey(ctx context.Context, kind domain.DiscrepancyKind, key string) (domain.Discrepancy, error)
+	// UnresolvedForRows locks the source's unresolved missing_internal and
+	// missing_external exceptions that name one of the statement rows
+	// (details.external_id or group_external_ids) or mirror entries (entry_id).
+	UnresolvedForRows(ctx context.Context, sourceID uuid.UUID, externalIDs, entryIDs []uuid.UUID) ([]domain.Discrepancy, error)
+	// UnresolvedBalanceMismatches locks the source's unresolved balance_mismatch
+	// exceptions on the account and asset with an as_of before the cut-off.
+	UnresolvedBalanceMismatches(ctx context.Context, sourceID, accountID uuid.UUID, asset string, before time.Time) ([]domain.Discrepancy, error)
+	// UnresolvedBackingBreaks locks the unresolved provider_backing_break
+	// exceptions of a ledger.
+	UnresolvedBackingBreaks(ctx context.Context, ledgerID uuid.UUID) ([]domain.Discrepancy, error)
 	ListDiscrepancies(ctx context.Context, f domain.DiscrepancyFilter, limit int, cursor httpx.Cursor) ([]domain.Discrepancy, error)
 	// GetDiscrepancy locks the row (FOR UPDATE) until the transaction ends.
 	GetDiscrepancy(ctx context.Context, id uuid.UUID) (domain.Discrepancy, error)
@@ -317,13 +327,26 @@ func (s *Service) StartRun(ctx context.Context, tenantID, sourceID uuid.UUID, ru
 		result := domain.Match(rule, externals, mirror)
 
 		for _, g := range result.Matches {
+			matchID := newID()
 			if err := tx.InsertMatch(ctx, domain.MatchRecord{
-				ID: newID(), TenantID: tenantID, RunID: run.ID, RuleID: run.RuleID, RuleVersion: run.RuleVersion,
+				ID: matchID, TenantID: tenantID, RunID: run.ID, RuleID: run.RuleID, RuleVersion: run.RuleVersion,
 				Cardinality: rule.Cardinality, ExternalIDs: g.ExternalIDs, EntryIDs: g.EntryIDs, CreatedAt: time.Now().UTC(),
 			}); err != nil {
 				return err
 			}
 			run.MatchedCount += len(g.ExternalIDs)
+			// A row that an earlier run reported missing is now paired: its
+			// exceptions are corrected (6.24).
+			stale, err := tx.UnresolvedForRows(ctx, sourceID, g.ExternalIDs, g.EntryIDs)
+			if err != nil {
+				return err
+			}
+			for _, d := range stale {
+				if err := autoResolve(ctx, tx, tenantID, d, map[string]any{"type": "match", "run_id": run.ID.String(), "match_id": matchID.String()},
+					"matched by run "+run.ID.String()); err != nil {
+					return err
+				}
+			}
 		}
 		for _, f := range result.Findings {
 			rows := append([]domain.ExternalTransaction{f.External}, f.Others...)
@@ -417,7 +440,25 @@ func (s *Service) RecordCustodyBalance(ctx context.Context, tenantID uuid.UUID, 
 			}
 			c.DiscrepancyID = &d.ID
 		}
-		return tx.InsertCustodyBalance(ctx, c)
+		if err := tx.InsertCustodyBalance(ctx, c); err != nil {
+			return err
+		}
+		if c.Difference() != 0 {
+			return nil
+		}
+		// A later snapshot that agrees closes the earlier breaks on the account
+		// (6.24); the append-only snapshots stay as evidence.
+		stale, err := tx.UnresolvedBalanceMismatches(ctx, c.SourceID, c.AccountID, c.Asset, c.AsOf)
+		if err != nil {
+			return err
+		}
+		for _, d := range stale {
+			if err := autoResolve(ctx, tx, tenantID, d, map[string]any{"type": "custody_balance", "custody_balance_id": c.ID.String()},
+				"a later custody snapshot agrees with the ledger"); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return domain.CustodyBalance{}, err
@@ -548,7 +589,7 @@ func (s *Service) RecordProviderBackingBreak(ctx context.Context, tenantID uuid.
 	if b.LedgerID == uuid.Nil || b.Kind == "" || b.Asset == "" {
 		return false, invalid("ledger_id, kind and asset are required")
 	}
-	key := strings.Join([]string{b.LedgerID.String(), b.Kind, b.Provider, b.Asset}, "|")
+	key := backingKey(b.LedgerID, b)
 	opened := false
 	err := s.store.Within(ctx, tenantID, func(tx TxStore) error {
 		open, err := tx.HasOpenDiscrepancy(ctx, domain.KindProviderBackingBreak, key)
@@ -690,21 +731,11 @@ func (s *Service) RecordMovementTransitCleared(ctx context.Context, tenantID uui
 		case d.Status == domain.DiscrepancyResolved:
 			return nil
 		}
-		before := triageState(d)
-		d.SetStatus(domain.DiscrepancyResolved, now)
 		d.Details["cleared_by"] = c.TransactionID.String()
 		d.Details["cleared_at"] = c.ClearedAt
-		d.Details["resolution_note"] = "transit cleared by transaction " + c.TransactionID.String()
-		if err := tx.UpdateDiscrepancy(ctx, d); err != nil {
-			return err
-		}
-		after := triageState(d)
-		after["resolution_note_set"] = true
 		changed = true
-		return tx.RecordAudit(ctx, audit.Event{
-			TenantID: tenantID, Action: "discrepancy.update", ResourceType: "discrepancy", ResourceID: d.ID.String(),
-			Before: before, After: after,
-		})
+		return autoResolve(ctx, tx, tenantID, d, map[string]any{"type": "transaction", "transaction_id": c.TransactionID.String()},
+			"transit cleared by transaction "+c.TransactionID.String())
 	})
 	return changed && err == nil, err
 }
@@ -766,20 +797,78 @@ func (s *Service) resolveMovementStale(ctx context.Context, tenantID uuid.UUID, 
 		case d.Status == domain.DiscrepancyResolved:
 			return nil
 		}
-		before := triageState(d)
-		d.SetStatus(domain.DiscrepancyResolved, now)
 		d.Details["closed_at"] = m.ClosedAt
-		d.Details["resolution_note"] = "movement closed " + m.Outcome
-		if err := tx.UpdateDiscrepancy(ctx, d); err != nil {
+		return autoResolve(ctx, tx, tenantID, d, map[string]any{"type": "movement_closed", "movement_id": m.MovementID.String()},
+			"movement closed "+m.Outcome)
+	})
+}
+
+// autoResolve closes an unresolved exception whose cause was corrected and
+// audits it as discrepancy.update by the system (6.24). Idempotent: a resolved
+// exception is left alone.
+func autoResolve(ctx context.Context, tx TxStore, tenantID uuid.UUID, d domain.Discrepancy, by map[string]any, note string) error {
+	if d.Status == domain.DiscrepancyResolved {
+		return nil
+	}
+	before := triageState(d)
+	d.AutoResolve(time.Now().UTC(), by, note)
+	if err := tx.UpdateDiscrepancy(ctx, d); err != nil {
+		return err
+	}
+	after := triageState(d)
+	after["resolution_note_set"] = true
+	after["auto_resolved"] = true
+	return tx.RecordAudit(ctx, audit.Event{
+		TenantID: tenantID, Action: "discrepancy.update", ResourceType: "discrepancy", ResourceID: d.ID.String(),
+		Before: before, After: after,
+	})
+}
+
+// ProviderBackingChecked is one ledger.provider_backing.checked event: a pass
+// of the backing check over a ledger and the breaks it found.
+type ProviderBackingChecked struct {
+	LedgerID  uuid.UUID
+	Breaks    []ProviderBackingBreak
+	CheckedAt time.Time
+}
+
+// RecordProviderBackingChecked closes the ledger's unresolved
+// provider_backing_break exceptions whose break the check no longer found
+// (6.24). The ledger sends the event on every pass, with or without breaks, so
+// a ledger that is down closes nothing. A broken event that overtakes it
+// reopens the exception and the next pass closes it again. Reports how many it
+// closed.
+func (s *Service) RecordProviderBackingChecked(ctx context.Context, tenantID uuid.UUID, c ProviderBackingChecked) (int, error) {
+	if c.LedgerID == uuid.Nil {
+		return 0, invalid("ledger_id is required")
+	}
+	still := map[string]bool{}
+	for _, b := range c.Breaks {
+		still[backingKey(c.LedgerID, b)] = true
+	}
+	closed := 0
+	err := s.store.Within(ctx, tenantID, func(tx TxStore) error {
+		open, err := tx.UnresolvedBackingBreaks(ctx, c.LedgerID)
+		if err != nil {
 			return err
 		}
-		after := triageState(d)
-		after["resolution_note_set"] = true
-		return tx.RecordAudit(ctx, audit.Event{
-			TenantID: tenantID, Action: "discrepancy.update", ResourceType: "discrepancy", ResourceID: d.ID.String(),
-			Before: before, After: after,
-		})
+		for _, d := range open {
+			if key, _ := d.Details["key"].(string); still[key] {
+				continue
+			}
+			if err := autoResolve(ctx, tx, tenantID, d, map[string]any{"type": "backing_check", "checked_at": c.CheckedAt},
+				"the provider backing check no longer finds the break"); err != nil {
+				return err
+			}
+			closed++
+		}
+		return nil
 	})
+	return closed, err
+}
+
+func backingKey(ledgerID uuid.UUID, b ProviderBackingBreak) string {
+	return strings.Join([]string{ledgerID.String(), b.Kind, b.Provider, b.Asset}, "|")
 }
 
 // newMovementDiscrepancy builds the open exception of the kind for a movement

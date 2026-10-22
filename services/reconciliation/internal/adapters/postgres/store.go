@@ -468,6 +468,48 @@ func (t *txStore) FindDiscrepancyByKey(ctx context.Context, kind domain.Discrepa
 	return d, nil
 }
 
+func (t *txStore) unresolved(ctx context.Context, what, where string, args ...any) ([]domain.Discrepancy, error) {
+	rows, err := t.tx.Query(ctx, `SELECT `+discrepancyColumns+` FROM discrepancies
+		WHERE status <> 'resolved' AND `+where+` ORDER BY created_at, id FOR UPDATE`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: unresolved %s: %w", what, err)
+	}
+	defer rows.Close()
+	out := []domain.Discrepancy{}
+	for rows.Next() {
+		d, err := scanDiscrepancy(rows)
+		if err != nil {
+			return nil, fmt.Errorf("postgres: scan discrepancy: %w", err)
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (t *txStore) UnresolvedForRows(ctx context.Context, sourceID uuid.UUID, externalIDs, entryIDs []uuid.UUID) ([]domain.Discrepancy, error) {
+	return t.unresolved(ctx, "exceptions of rows", `source_id = $1 AND kind IN ('missing_internal', 'missing_external')
+		AND (details->>'external_id' = ANY($2::text[]) OR (details->'group_external_ids') ?| $2::text[]
+		     OR details->>'entry_id' = ANY($3::text[]))`, sourceID, uuidStrings(externalIDs), uuidStrings(entryIDs))
+}
+
+func (t *txStore) UnresolvedBalanceMismatches(ctx context.Context, sourceID, accountID uuid.UUID, asset string, before time.Time) ([]domain.Discrepancy, error) {
+	return t.unresolved(ctx, "balance mismatches", `source_id = $1 AND kind = 'balance_mismatch'
+		AND details->>'account_id' = $2 AND details->>'asset' = $3 AND (details->>'as_of')::timestamptz < $4`,
+		sourceID, accountID.String(), asset, before)
+}
+
+func (t *txStore) UnresolvedBackingBreaks(ctx context.Context, ledgerID uuid.UUID) ([]domain.Discrepancy, error) {
+	return t.unresolved(ctx, "backing breaks", `kind = 'provider_backing_break' AND details->>'ledger_id' = $1`, ledgerID.String())
+}
+
+func uuidStrings(ids []uuid.UUID) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = id.String()
+	}
+	return out
+}
+
 // nullable maps "" to SQL NULL.
 func nullable(s string) any {
 	if s == "" {

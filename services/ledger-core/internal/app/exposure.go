@@ -94,8 +94,12 @@ const BackingSweepBatch = 1000
 // for every ledger with provider accounts it computes the breaks and publishes
 // them as ledger.provider_backing.broken, which reconciliation turns into an
 // exception. A ledger that fails is logged and retried on the next pass.
+// Every pass also publishes ledger.provider_backing.checked per ledger, with
+// the breaks found, so reconciliation closes the exceptions of breaks that are
+// gone (6.24).
 // ponytail: a break is re-sent every pass while it lasts (reconciliation
-// dedupes); add a state table if the volume matters. Returns the breaks sent.
+// dedupes), plus one checked event per ledger per pass; add a state table if
+// the volume matters. Returns the breaks sent.
 func (s *Service) SweepProviderBacking(ctx context.Context) (int, error) {
 	refs, err := s.store.ProviderLedgers(ctx)
 	if err != nil {
@@ -107,7 +111,7 @@ func (s *Service) SweepProviderBacking(ctx context.Context) (int, error) {
 	sent := 0
 	for _, ref := range refs {
 		rep, err := s.ProviderExposure(ctx, ref.TenantID, ref.ID, nil)
-		if err == nil && len(rep.Breaks) > 0 {
+		if err == nil {
 			err = s.store.PublishBackingBreaks(ctx, ref.TenantID, ref.ID, rep.Breaks, s.now())
 			if err == nil {
 				sent += len(rep.Breaks)

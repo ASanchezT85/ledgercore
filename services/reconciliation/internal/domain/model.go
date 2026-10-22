@@ -308,6 +308,19 @@ func (d *Discrepancy) SetStatus(s DiscrepancyStatus, now time.Time) {
 	d.Status = s
 }
 
+// AutoResolve closes the exception because its cause was corrected (6.24):
+// resolved, flagged details.auto_resolved and linked, in details.resolved_by,
+// to what resolved it (a run and match, a snapshot, an event).
+func (d *Discrepancy) AutoResolve(now time.Time, by map[string]any, note string) {
+	d.SetStatus(DiscrepancyResolved, now)
+	if d.Details == nil {
+		d.Details = map[string]any{}
+	}
+	d.Details["auto_resolved"] = true
+	d.Details["resolved_by"] = by
+	d.Details["resolution_note"] = note
+}
+
 // end is when the exception's clock stops: its resolution, or now.
 func (d Discrepancy) end(now time.Time) time.Time {
 	if d.ResolvedAt != nil {

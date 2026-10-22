@@ -132,6 +132,31 @@ func NewProviderBackingBrokenEvent(ledgerID uuid.UUID, b domain.BackingBreak, at
 		Amount: strconv.FormatInt(b.Amount, 10), DetectedAt: at}
 }
 
+// ProviderBackingCheckedEvent is the payload of ledger.provider_backing.checked:
+// a pass of the backing check over a ledger and the breaks it found. Sent on
+// every pass, healthy or not (ADR-020 section 2, roadmap 6.24).
+type ProviderBackingCheckedEvent struct {
+	LedgerID  uuid.UUID                     `json:"ledger_id"`
+	Breaks    []ProviderBackingCheckedBreak `json:"breaks"`
+	CheckedAt time.Time                     `json:"checked_at"`
+}
+
+// ProviderBackingCheckedBreak identifies one break still present.
+type ProviderBackingCheckedBreak struct {
+	Kind     string `json:"kind"`
+	Provider string `json:"provider,omitempty"`
+	Asset    string `json:"asset"`
+}
+
+// NewProviderBackingCheckedEvent builds the payload from the pass's breaks.
+func NewProviderBackingCheckedEvent(ledgerID uuid.UUID, breaks []domain.BackingBreak, at time.Time) ProviderBackingCheckedEvent {
+	out := make([]ProviderBackingCheckedBreak, len(breaks))
+	for i, b := range breaks {
+		out[i] = ProviderBackingCheckedBreak{Kind: b.Kind, Provider: b.Provider, Asset: b.Asset}
+	}
+	return ProviderBackingCheckedEvent{LedgerID: ledgerID, Breaks: out, CheckedAt: at}
+}
+
 // TransactionReversedEvent is the payload of ledger.transaction.reversed.
 type TransactionReversedEvent struct {
 	TransactionID         uuid.UUID         `json:"transaction_id"`

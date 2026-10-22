@@ -2688,7 +2688,9 @@ func (s *Store) ProviderLedgers(ctx context.Context) ([]app.LedgerRef, error) {
 }
 
 // PublishBackingBreaks writes one ledger.provider_backing.broken event per
-// break to the outbox, in the ledger's tenant.
+// break to the outbox, in the ledger's tenant, and one
+// ledger.provider_backing.checked event for the pass (also when there are no
+// breaks), so reconciliation can close the exceptions of breaks that are gone.
 func (s *Store) PublishBackingBreaks(ctx context.Context, tenantID, ledgerID uuid.UUID, breaks []domain.BackingBreak, now time.Time) error {
 	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
 		for _, b := range breaks {
@@ -2697,7 +2699,8 @@ func (s *Store) PublishBackingBreaks(ctx context.Context, tenantID, ledgerID uui
 				return err
 			}
 		}
-		return nil
+		return insertOutbox(ctx, tx, events.TopicProviderBackingChecked, tenantID,
+			app.NewProviderBackingCheckedEvent(ledgerID, breaks, now))
 	})
 	return mapErr(err)
 }

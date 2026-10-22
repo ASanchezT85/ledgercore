@@ -172,7 +172,8 @@ type Store interface {
 	// naming a provider: the backing sweeper's work list.
 	ProviderLedgers(ctx context.Context) ([]LedgerRef, error)
 	// PublishBackingBreaks writes one ledger.provider_backing.broken event
-	// per break to the outbox, in one tenant transaction.
+	// per break and one ledger.provider_backing.checked event for the pass
+	// (also with no breaks) to the outbox, in one tenant transaction.
 	PublishBackingBreaks(ctx context.Context, tenantID, ledgerID uuid.UUID, breaks []domain.BackingBreak, now time.Time) error
 	// ExpireHold moves one due hold to expired; false when it is no longer due.
 	ExpireHold(ctx context.Context, tenantID, id uuid.UUID, now time.Time) (bool, error)

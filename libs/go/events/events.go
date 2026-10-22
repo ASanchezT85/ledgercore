@@ -31,6 +31,10 @@ const (
 	// (ADR-020 section 2). Re-sent on every check while the break lasts;
 	// reconciliation opens one exception per break.
 	TopicProviderBackingBroken = "ledger.provider_backing.broken"
+	// TopicProviderBackingChecked: one pass of the backing check over a ledger,
+	// with the breaks it found (none when healthy). Sent on every pass so
+	// reconciliation can close the exceptions of breaks that are gone.
+	TopicProviderBackingChecked = "ledger.provider_backing.checked"
 	// TopicMovementClosed: a staged movement became terminal (ADR-019 §4),
 	// carrying the transit it still held, if any.
 	TopicMovementClosed = "ledger.movement.closed"

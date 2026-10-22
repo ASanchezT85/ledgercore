@@ -38,6 +38,76 @@ type providerBackingBrokenPayload struct {
 	DetectedAt time.Time `json:"detected_at"`
 }
 
+// BackingCheckedDurableName identifies the durable consumer of
+// ledger.provider_backing.checked.
+const BackingCheckedDurableName = "recon-backing-checked"
+
+// BackingCheckedRecorder is the port that closes the exceptions of breaks the
+// ledger no longer finds.
+type BackingCheckedRecorder interface {
+	RecordProviderBackingChecked(ctx context.Context, tenantID uuid.UUID, c app.ProviderBackingChecked) (int, error)
+}
+
+// Payload of ledger.provider_backing.checked
+// (contracts/events/ledger.provider_backing.checked.schema.json).
+type providerBackingCheckedPayload struct {
+	LedgerID uuid.UUID `json:"ledger_id"`
+	Breaks   []struct {
+		Kind     string `json:"kind"`
+		Provider string `json:"provider"`
+		Asset    string `json:"asset"`
+	} `json:"breaks"`
+	CheckedAt time.Time `json:"checked_at"`
+}
+
+// StartBackingChecked subscribes durably to ledger.provider_backing.checked,
+// with the same ack rules as StartBacking.
+func StartBackingChecked(ctx context.Context, nc *nats.Conn, rec BackingCheckedRecorder, log *slog.Logger) (*nats.Subscription, error) {
+	js, err := nc.JetStream()
+	if err != nil {
+		return nil, fmt.Errorf("natsconsumer: jetstream context: %w", err)
+	}
+	sub, err := js.Subscribe(events.TopicProviderBackingChecked, func(msg *nats.Msg) {
+		handleBackingChecked(ctx, msg, rec, log)
+	},
+		nats.Durable(BackingCheckedDurableName),
+		nats.ManualAck(),
+		nats.AckExplicit(),
+		nats.DeliverAll(),
+		nats.BindStream(events.StreamName),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("natsconsumer: subscribe %s: %w", events.TopicProviderBackingChecked, err)
+	}
+	log.Info("backing checked consumer started", "topic", events.TopicProviderBackingChecked, "durable", BackingCheckedDurableName)
+	return sub, nil
+}
+
+func handleBackingChecked(ctx context.Context, msg *nats.Msg, rec BackingCheckedRecorder, log *slog.Logger) {
+	var env events.Envelope
+	if err := json.Unmarshal(msg.Data, &env); err != nil || env.TenantID == uuid.Nil || env.Type != events.TopicProviderBackingChecked {
+		log.Error("backing checked consumer: malformed envelope, terminating message", "error", err)
+		_ = msg.Term()
+		return
+	}
+	var p providerBackingCheckedPayload
+	if err := json.Unmarshal(env.Data, &p); err != nil {
+		log.Error("backing checked consumer: malformed payload, terminating", "event_id", env.ID, "error", err)
+		_ = msg.Term()
+		return
+	}
+	c := app.ProviderBackingChecked{LedgerID: p.LedgerID, CheckedAt: p.CheckedAt}
+	for _, b := range p.Breaks {
+		c.Breaks = append(c.Breaks, app.ProviderBackingBreak{LedgerID: p.LedgerID, Kind: b.Kind, Provider: b.Provider, Asset: b.Asset})
+	}
+	if _, err := rec.RecordProviderBackingChecked(ctx, env.TenantID, c); err != nil {
+		log.Error("backing checked consumer: persist failed, NAKing for redelivery", "event_id", env.ID, "error", err)
+		_ = msg.Nak()
+		return
+	}
+	_ = msg.Ack()
+}
+
 // StartBacking subscribes durably to ledger.provider_backing.broken. Like the
 // mirror consumer: a malformed event is terminated, a persistence failure is
 // NAKed and redelivered.
