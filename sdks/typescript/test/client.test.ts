@@ -276,6 +276,25 @@ describe("accounts", () => {
     expect(calls[1]!.url).toBe("http://api.test/v1/accounts/a1");
     expect(calls[1]!.body).toEqual({ status: "frozen" });
   });
+
+  it("freeze and unfreeze POST the reason to the subtree endpoints", async () => {
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(200, { data: [{ id: "p1", status: "frozen", freeze_mode: "debits", freeze_reason: "court order" }] }),
+      () => json(200, { data: [{ id: "p1", status: "active" }] }),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const frozen = await lc.accounts.freeze("p1", { mode: "debits", reason: "court order", case_ref: "CASE-7" });
+    expect(frozen.data[0]!.freeze_mode).toBe("debits");
+    expect(calls[1]!.method).toBe("POST");
+    expect(calls[1]!.url).toBe("http://api.test/v1/accounts/p1/freeze");
+    expect(calls[1]!.body).toEqual({ mode: "debits", reason: "court order", case_ref: "CASE-7" });
+
+    const thawed = await lc.accounts.unfreeze("p1", { reason: "cleared" });
+    expect(thawed.data[0]!.status).toBe("active");
+    expect(calls[2]!.url).toBe("http://api.test/v1/accounts/p1/unfreeze");
+    expect(calls[2]!.body).toEqual({ reason: "cleared" });
+  });
 });
 
 describe("ledgers", () => {

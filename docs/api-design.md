@@ -17,7 +17,7 @@ of the account — so it is a plain partial update.
 
 | Service | Base | Operations |
 |---|---|---|
-| ledger-core | `/v1/ledgers`, `/v1/accounts`, `/v1/transactions`, `/v1/holds`, `/v1/fx-quotes`, `/v1/posting-groups`, `/v1/posting-rules`, `/v1/posting-events`, `/v1/ledger-transfers`, `/v1/movements`, `/v1/trial-balance`, `/v1/statements`, `/v1/provider-positions` | 52 |
+| ledger-core | `/v1/ledgers`, `/v1/accounts`, `/v1/transactions`, `/v1/holds`, `/v1/fx-quotes`, `/v1/posting-groups`, `/v1/posting-rules`, `/v1/posting-events`, `/v1/ledger-transfers`, `/v1/movements`, `/v1/trial-balance`, `/v1/statements`, `/v1/provider-positions` | 54 |
 | reconciliation | `/v1/reconciliation/...` | 8 |
 | identity | `/v1/auth`, `/v1/users`, `/v1/tenants`, `/v1/api-keys`, `/.well-known/jwks.json` | 7 |
 | webhooks | `/v1/webhook-subscriptions`, `/v1/webhook-deliveries` | 7 |
@@ -81,7 +81,7 @@ the verification transcript:
 | `unbalanced_transaction` | 422 | Debits ≠ credits for some asset |
 | `idempotency_conflict` | 409 | Key reused with a different payload |
 | `insufficient_funds` | 422 | Hold exceeds available balance, or a posting would take an `allow_negative: false` account below zero |
-| `account_inactive` | 422 | Transaction or hold touches a frozen or closed account (a transaction or reversal with `frozen_override` may touch frozen ones) |
+| `account_inactive` | 422 | Transaction or hold touches a closed account, or a frozen one whose freeze mode refuses that posting direction (`all`, `debits`, `credits`; a transaction or reversal with `frozen_override` may touch frozen ones) |
 | `account_not_postable` | 422 | Transaction or hold touches a parent account (other accounts live under its `:`-separated name) |
 | `parent_account_has_activity` | 422 | New account would sit under an account that already has postings or active holds |
 | `period_closed` | 422 | Transaction dated in a closed accounting period (`hard_closed`, or `soft_closed` without `adjusts_period_id` naming it) |
@@ -231,6 +231,15 @@ Console users (people) do not sign: they sign in with email and password and the
 console uses a 15-minute JWT minted from their session
 ([ADR-021](adr/ADR-021-console-users-and-sessions.md)). Services validate it
 against identity's JWKS.
+
+**Which environments an account may use** depends on its onboarding status
+([ADR-024](adr/ADR-024-onboarding-state-machine.md)): sandbox credentials once
+email, authenticator and phone are verified, **live credentials only after the
+LedgerCore back office approves the account**. Asking for a credential of an
+environment the account has not earned is `403 forbidden` with
+`account_not_verified` / `account_not_approved` in the message, and a live
+credential of an account that stops being approved (suspended) is refused at
+signature verification.
 
 **The old `lk_…` API keys** (exchanged for a bearer token at `POST /v1/auth/token`,
 [ADR-006](adr/ADR-006-auth-by-token-exchange.md)) are deprecated: until
