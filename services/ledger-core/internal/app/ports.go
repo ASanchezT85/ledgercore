@@ -113,6 +113,8 @@ type Store interface {
 	SetLossAllocation(ctx context.Context, tenantID, ledgerID uuid.UUID, rule domain.LossAllocation) (domain.Ledger, error)
 	// SetMovementPolicy sets stale_movement_after the same way (ADR-019 §8).
 	SetMovementPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, staleAfter time.Duration) (domain.Ledger, error)
+	// SetStepUpPolicy sets step_up_thresholds, audited (ADR-030).
+	SetStepUpPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, t domain.StepUpThresholds) (domain.Ledger, error)
 	// ProviderExposureData reads the ledger and its per-account posted sums,
 	// now or asOf, with the fund_class and liquidity in force then: the input
 	// of the exposure views (ADR-020).

@@ -49,6 +49,7 @@ type AuthPort interface {
 	ConfirmEnrollment(ctx context.Context, au app.Authenticated, code, ip string) ([]string, error)
 	VerifySecondFactor(ctx context.Context, au app.Authenticated, in app.SecondFactorInput, ip string) (int, error)
 	RegenerateRecoveryCodes(ctx context.Context, au app.Authenticated, code, ip string) ([]string, error)
+	StepUp(ctx context.Context, au app.Authenticated, code, ip string) (app.IssuedToken, error)
 	ResetTwoFactor(ctx context.Context, actor domain.User, id uuid.UUID) error
 
 	// LedgerCore staff (7.5), invited with the admin token.

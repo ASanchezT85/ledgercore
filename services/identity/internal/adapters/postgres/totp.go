@@ -113,7 +113,7 @@ func replaceRecoveryCodes(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.
 // every step used before: the conditional UPDATE is what makes a code
 // single-use even when two requests carry it at once. False means someone got
 // there first.
-func (s *Store) AdvanceTOTPCounter(ctx context.Context, tenantID, userID uuid.UUID, counter int64) (bool, error) {
+func (s *Store) AdvanceTOTPCounter(ctx context.Context, tenantID, userID uuid.UUID, counter int64, action string) (bool, error) {
 	ok := false
 	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
@@ -123,7 +123,7 @@ func (s *Store) AdvanceTOTPCounter(ctx context.Context, tenantID, userID uuid.UU
 		}
 		ok = true
 		return audit.Record(ctx, tx, audit.Event{
-			TenantID: tenantID, Action: "2fa.verified", ResourceType: "user", ResourceID: userID.String(),
+			TenantID: tenantID, Action: action, ResourceType: "user", ResourceID: userID.String(),
 		})
 	})
 	if err != nil {

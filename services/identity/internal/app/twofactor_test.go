@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 
 	"github.com/ASanchezT85/ledgercore/services/identity/internal/domain"
@@ -24,6 +25,7 @@ type fakeTF struct {
 	totp     map[uuid.UUID]domain.TOTP
 	recovery map[uuid.UUID]map[string]bool // user -> hash -> used
 	resets   int
+	audited  []string // AdvanceTOTPCounter actions
 }
 
 func newFakeTF() *fakeTF {
@@ -69,7 +71,7 @@ func (f *fakeTF) ConfirmTOTP(_ context.Context, _, u uuid.UUID, counter int64, h
 	return nil
 }
 
-func (f *fakeTF) AdvanceTOTPCounter(_ context.Context, _, u uuid.UUID, counter int64) (bool, error) {
+func (f *fakeTF) AdvanceTOTPCounter(_ context.Context, _, u uuid.UUID, counter int64, action string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	t, ok := f.totp[u]
@@ -77,6 +79,7 @@ func (f *fakeTF) AdvanceTOTPCounter(_ context.Context, _, u uuid.UUID, counter i
 		return false, nil
 	}
 	t.LastCounter = counter
+	f.audited = append(f.audited, action)
 	f.totp[u] = t
 	return true, nil
 }
@@ -465,6 +468,45 @@ func TestRegenerateRecoveryCodesNeedsAFreshCode(t *testing.T) {
 	}
 	if _, err := e.svc.VerifySecondFactor(ctx, next, SecondFactorInput{RecoveryCode: fresh[0]}, "1.1.1.1"); err != nil {
 		t.Errorf("a new recovery code: %v", err)
+	}
+}
+
+func TestStepUpMintsAShortElevatedToken(t *testing.T) {
+	e := newTFEnv(t, testCipher(t))
+	ctx := context.Background()
+	e.activeUser(t, nil, "ana@example.com", domain.RoleOwner)
+	secret, _ := e.enrolled(t, "ana@example.com")
+	pending := e.pending(t, "ana@example.com")
+	if _, err := e.svc.StepUp(ctx, pending, e.code(secret), "1.1.1.1"); !errors.Is(err, ErrWrongSessionState) {
+		t.Fatalf("step-up from a password_verified session: %v", err)
+	}
+	*e.clock = e.clock.Add(domain.TOTPPeriod)
+	au, _ := e.svc.AuthenticatePending(ctx, e.activeCookie(t, "ana@example.com", secret))
+
+	if _, err := e.svc.StepUp(ctx, au, "000000", "1.1.1.1"); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("wrong code: %v", err)
+	}
+	*e.clock = e.clock.Add(domain.TOTPPeriod)
+	code := e.code(secret)
+	tok, err := e.svc.StepUp(ctx, au, code, "1.1.1.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tok.ExpiresIn != 300 {
+		t.Errorf("expires_in = %d, want 300", tok.ExpiresIn)
+	}
+	var c tokenClaims
+	if _, _, err := jwt.NewParser().ParseUnverified(tok.AccessToken, &c); err != nil {
+		t.Fatal(err)
+	}
+	if c.StepUpAt == 0 || c.ExpiresAt.Sub(c.IssuedAt.Time) != 5*time.Minute || c.Subject != "user:"+au.User.ID.String() {
+		t.Errorf("claims = %+v", c)
+	}
+	if got := e.tf.audited[len(e.tf.audited)-1]; got != "2fa.step_up" {
+		t.Errorf("audited %q, want 2fa.step_up", got)
+	}
+	if _, err := e.svc.StepUp(ctx, au, code, "1.1.1.1"); !errors.Is(err, ErrInvalidCode) {
+		t.Errorf("the same code stepped up twice: %v", err)
 	}
 }
 
