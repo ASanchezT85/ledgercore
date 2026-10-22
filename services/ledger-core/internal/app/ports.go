@@ -69,6 +69,12 @@ type Store interface {
 	SetMetadataPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, p domain.MetadataPolicy) (domain.Ledger, error)
 	// SetFXPolicy sets require_fx_quote the same way (ADR-018).
 	SetFXPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, require bool) (domain.Ledger, error)
+	// SetLossAllocation sets loss_allocation the same way (ADR-020 §6).
+	SetLossAllocation(ctx context.Context, tenantID, ledgerID uuid.UUID, rule domain.LossAllocation) (domain.Ledger, error)
+	// ProviderExposureData reads the ledger and its per-account posted sums,
+	// now or asOf, with the fund_class and liquidity in force then: the input
+	// of the exposure views (ADR-020).
+	ProviderExposureData(ctx context.Context, tenantID, ledgerID uuid.UUID, asOf *time.Time) (domain.Ledger, []domain.ExposureAccount, error)
 
 	// CreateAccount inserts an account and returns it with its derived fields
 	// (Postable) filled in.

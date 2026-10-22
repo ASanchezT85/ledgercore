@@ -62,11 +62,13 @@ al cliente sólo le llega `internal`.
 | `movement_required` | 422 | Un posting sobre una cuenta de tránsito (`transit: true`) exige una transacción que nombre un movimiento; también la reversa de una de ellas (no hereda el movimiento del original). |
 | `movement_transit_overdrawn` | 422 | La escritura dejaría el tránsito del movimiento por debajo de cero en algún activo: paga o reconoce ingreso por más de lo capturado. No se escribe nada. |
 | `hold_expired` | 409 | Capturar o liberar un hold (o citarlo con `hold_id` en `POST /v1/transactions`) que ya llegó a su `expires_at`. El sweeper lo pasa a `expired` y libera los fondos ([ADR-016](adr/ADR-016-hold-expiry.md)). No es transitorio: crea un hold nuevo. |
+| `loss_allocation_not_configured` | 409 | `GET /v1/ledgers/{id}/exposure-matrix` en un libro que nunca fijó `loss_allocation` (`PUT /v1/ledgers/{id}/custody-policy`). No hay valor por defecto: elegir cómo se reparte la pérdida de un proveedor es una decisión legal del tenant ([ADR-020](adr/ADR-020-one-wallet-provider-exposure.md)). La vista por proveedor (`provider-exposure`) funciona sin ella. |
 | `metadata_not_scalar` | 422 | Un valor de `metadata` es un objeto, un array o `null`; solo se aceptan strings, números y booleanos. |
 | `metadata_too_large` | 422 | Más de 50 claves de `metadata`, una clave vacía o de más de 64 bytes, o un valor de más de 500 bytes. |
 | `metadata_pii_detected` | 422 | Una clave o un valor de `metadata` parece un email, una tarjeta, un teléfono o un IBAN. El mensaje nunca repite el valor ([metadata-y-cobertura.md](metadata-y-cobertura.md)). |
 | `metadata_key_not_allowed` | 422 | La clave no está en la lista blanca del libro (`PUT /v1/ledgers/{id}/metadata-policy`). |
 | `rate_limited` | 429 | Se superó un límite de uso: cupo diario de signups sandbox, ritmo por IP o por credencial, o demasiados fallos de autenticación desde una IP. Trae `Retry-After` (segundos). |
+| `not_available_yet` | 501 | El libro eligió `loss_allocation: by_provider`, pero su matriz necesita los movimientos con trazabilidad de [ADR-019](adr/ADR-019-staged-movements.md) (paso 2), que aún no existen. La regla ya se puede guardar; la matriz `pro_rata_pool` sí responde. |
 | `internal` | 500 | Error inesperado; el detalle sólo está en los logs, correlacionable por `request_id`. |
 | `service_unavailable` | 503 | Dependencia caída (base de datos) o funcionalidad no configurada (admin token ausente). En una petición firmada también: identity no responde o no está configurado el `LEDGERCORE_INTERNAL_TOKEN` (la verificación falla cerrada; nunca se acepta sin verificar). Reintenta con backoff. |
 

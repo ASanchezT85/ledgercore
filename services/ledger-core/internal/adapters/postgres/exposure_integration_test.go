@@ -1,0 +1,173 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package postgres
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/ASanchezT85/ledgercore/libs/go/money"
+	"github.com/ASanchezT85/ledgercore/services/ledger-core/internal/app"
+	"github.com/ASanchezT85/ledgercore/services/ledger-core/internal/domain"
+)
+
+// exposureFixture is a ledger with two providers' customer custody accounts
+// (bank_x 600, psp_z 300) and three holders (ana 500, beto 300, carla 100).
+type exposureFixture struct {
+	fixture
+	svc  *app.Service
+	bank domain.Account
+}
+
+func (f exposureFixture) account(t *testing.T, s *Store, path string, typ domain.AccountType, nb domain.NormalBalance, fc domain.FundClass) domain.Account {
+	t.Helper()
+	a := domain.Account{ID: uuid.New(), TenantID: f.tenantID, LedgerID: f.ledger.ID, Name: path, Path: path,
+		Type: typ, NormalBalance: nb, FundClass: fc, Status: "active", CreatedAt: time.Now().UTC(),
+		AllowNegative: typ == domain.AccountAsset} // a custody that goes negative is what the check exists to catch
+	if _, err := s.CreateAccount(context.Background(), a); err != nil {
+		t.Fatalf("create %s: %v", path, err)
+	}
+	return a
+}
+
+func (f exposureFixture) post(t *testing.T, s *Store, key string, legs ...domain.Posting) {
+	t.Helper()
+	now := time.Now().UTC()
+	tx := domain.Transaction{ID: uuid.New(), TenantID: f.tenantID, LedgerID: f.ledger.ID, IdempotencyKey: key,
+		Status: domain.TransactionPosted, EffectiveAt: now, PostedAt: &now, CreatedAt: now, Postings: legs}
+	if _, _, err := s.CreateTransaction(context.Background(), tx); err != nil {
+		t.Fatalf("post %s: %v", key, err)
+	}
+}
+
+func usdLeg(a domain.Account, d domain.Direction, units int64) domain.Posting {
+	return domain.Posting{ID: uuid.New(), AccountID: a.ID, Direction: d, Amount: money.Amount{Asset: "USD", Units: units}}
+}
+
+func newExposureFixture(t *testing.T, s *Store) exposureFixture {
+	t.Helper()
+	f := exposureFixture{fixture: newFixture(t, s), svc: app.NewService(s)}
+	asset, liab := domain.AccountAsset, domain.AccountLiability
+	f.bank = f.account(t, s, "assets:provider:bank_x:custody", asset, domain.NormalDebit, domain.FundCustomer)
+	psp := f.account(t, s, "assets:provider:psp_z:custody", asset, domain.NormalDebit, domain.FundCustomer)
+	holder := func(h string) domain.Account {
+		return f.account(t, s, "liabilities:holder:"+h+":available", liab, domain.NormalCredit, domain.FundCustomer)
+	}
+	ana, beto, carla := holder("ana"), holder("beto"), holder("carla")
+	f.post(t, s, "exp-bank", usdLeg(f.bank, domain.DirectionDebit, 600),
+		usdLeg(ana, domain.DirectionCredit, 500), usdLeg(carla, domain.DirectionCredit, 100))
+	f.post(t, s, "exp-psp", usdLeg(psp, domain.DirectionDebit, 300), usdLeg(beto, domain.DirectionCredit, 300))
+	return f
+}
+
+// ADR-020 §2/§6: the provider level always works; the owner matrix is refused
+// until the tenant sets loss_allocation (no default), and pro_rata_pool spreads
+// each holder's balance over the providers by custody.
+func TestExposureMatrixPoolAndNoDefault(t *testing.T) {
+	s, pool := newTestStore(t)
+	f := newExposureFixture(t, s)
+	ctx := apiContext(t, "req-exposure", "api_key:"+uuid.NewString())
+
+	prov, err := f.svc.ProviderExposure(ctx, f.tenantID, f.ledger.ID, nil)
+	if err != nil {
+		t.Fatalf("provider exposure: %v", err)
+	}
+	wantProv := []domain.ProviderExposure{
+		{Provider: "bank_x", Asset: "USD", Custody: 600},
+		{Provider: "psp_z", Asset: "USD", Custody: 300},
+	}
+	if !reflect.DeepEqual(prov.Providers, wantProv) || len(prov.Breaks) != 0 || prov.Ledger.LossAllocation != "" {
+		t.Fatalf("provider level = %+v, want %+v, no breaks, no rule", prov, wantProv)
+	}
+
+	if _, err := f.svc.ExposureMatrix(ctx, f.tenantID, f.ledger.ID, nil); !errors.Is(err, domain.ErrLossAllocationNotConfigured) {
+		t.Fatalf("matrix with no rule = %v, want ErrLossAllocationNotConfigured", err)
+	}
+	if _, err := f.svc.SetLossAllocation(ctx, f.tenantID, f.ledger.ID, "lifo"); !errors.Is(err, domain.ErrInvalidLossAllocation) {
+		t.Fatalf("set an unknown rule = %v, want ErrInvalidLossAllocation", err)
+	}
+
+	l, err := f.svc.SetLossAllocation(ctx, f.tenantID, f.ledger.ID, domain.LossProRataPool)
+	if err != nil || l.LossAllocation != domain.LossProRataPool {
+		t.Fatalf("set pool = %+v, %v", l, err)
+	}
+	if _, err := f.svc.SetLossAllocation(ctx, f.tenantID, f.ledger.ID, domain.LossProRataPool); err != nil { // no-op
+		t.Fatalf("set pool again: %v", err)
+	}
+	got, err := f.svc.ExposureMatrix(ctx, f.tenantID, f.ledger.ID, nil)
+	if err != nil {
+		t.Fatalf("matrix: %v", err)
+	}
+	sh := func(x, z int64) []domain.ProviderShare {
+		return []domain.ProviderShare{{Provider: "bank_x", Amount: x}, {Provider: "psp_z", Amount: z}}
+	}
+	want := []domain.HolderExposure{
+		{Holder: "ana", Asset: "USD", Balance: 500, Shares: sh(333, 167)},
+		{Holder: "beto", Asset: "USD", Balance: 300, Shares: sh(200, 100)},
+		{Holder: "carla", Asset: "USD", Balance: 100, Shares: sh(67, 33)},
+	}
+	if !reflect.DeepEqual(got.Rows, want) {
+		t.Fatalf("matrix = %+v\nwant %+v", got.Rows, want)
+	}
+
+	// as_of before any posting: nothing to spread. The rule shown is today's.
+	before := time.Now().UTC().Add(-time.Hour)
+	if got, err := f.svc.ExposureMatrix(ctx, f.tenantID, f.ledger.ID, &before); err != nil || len(got.Rows) != 0 {
+		t.Fatalf("matrix as_of before the postings = %+v, %v; want no rows", got.Rows, err)
+	}
+
+	// by_provider can be configured, but its matrix is not built yet: a clear error, not a pool answer.
+	if _, err := f.svc.SetLossAllocation(ctx, f.tenantID, f.ledger.ID, domain.LossByProvider); err != nil {
+		t.Fatalf("set by_provider: %v", err)
+	}
+	if _, err := f.svc.ExposureMatrix(ctx, f.tenantID, f.ledger.ID, nil); !errors.Is(err, domain.ErrNotAvailableYet) {
+		t.Fatalf("by_provider matrix = %v, want ErrNotAvailableYet", err)
+	}
+
+	// Two real changes were audited with the previous and the new rule; the repeat left nothing.
+	var changes [][2]any
+	for _, e := range auditTrail(t, pool, f.tenantID) {
+		if e.Action == "ledger.custody_policy.update" {
+			changes = append(changes, [2]any{jsonField(t, e.Before, "loss_allocation"), jsonField(t, e.After, "loss_allocation")})
+		}
+	}
+	wantChanges := [][2]any{{nil, "pro_rata_pool"}, {"pro_rata_pool", "by_provider"}}
+	if !reflect.DeepEqual(changes, wantChanges) {
+		t.Fatalf("audited changes = %+v, want %+v", changes, wantChanges)
+	}
+}
+
+// Customer money that left the providers is flagged by the provider level: the
+// ledger shortfall (the one /coverage reports) and a provider whose customer
+// custody went negative.
+func TestProviderExposureFlagsUnbackedFunds(t *testing.T) {
+	s, _ := newTestStore(t)
+	f := newExposureFixture(t, s)
+
+	// 700 of bank_x's 600 custody go to the operator's own cash: bank_x -100.
+	own := f.account(t, s, "assets:own:cash", domain.AccountAsset, domain.NormalDebit, domain.FundOwn)
+	f.post(t, s, "exp-leak", usdLeg(own, domain.DirectionDebit, 700), usdLeg(f.bank, domain.DirectionCredit, 700))
+
+	rep, err := f.svc.ProviderExposure(context.Background(), f.tenantID, f.ledger.ID, nil)
+	if err != nil {
+		t.Fatalf("provider exposure: %v", err)
+	}
+	// Customer assets: bank_x -100 + psp_z 300 = 200 against 900 owed.
+	wantBreaks := []domain.BackingBreak{
+		{Kind: domain.BreakLedgerShortfall, Asset: "USD", Amount: 700},
+		{Kind: domain.BreakNegativeCustody, Provider: "bank_x", Asset: "USD", Amount: 100},
+	}
+	if !reflect.DeepEqual(rep.Breaks, wantBreaks) {
+		t.Fatalf("breaks = %+v, want %+v", rep.Breaks, wantBreaks)
+	}
+	cov := coverageAt(t, s, f.fixture, nil)
+	if len(cov) != 1 || cov[0].Shortfall() != 700 {
+		t.Fatalf("/coverage = %+v, want the same 700 shortfall", cov)
+	}
+}

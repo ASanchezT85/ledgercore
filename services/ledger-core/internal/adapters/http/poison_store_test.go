@@ -121,6 +121,12 @@ func (poisonStore) SetMetadataPolicy(context.Context, uuid.UUID, uuid.UUID, doma
 func (poisonStore) SetFXPolicy(context.Context, uuid.UUID, uuid.UUID, bool) (r0 domain.Ledger, err error) {
 	return r0, errPoison
 }
+func (poisonStore) SetLossAllocation(context.Context, uuid.UUID, uuid.UUID, domain.LossAllocation) (r0 domain.Ledger, err error) {
+	return r0, errPoison
+}
+func (poisonStore) ProviderExposureData(context.Context, uuid.UUID, uuid.UUID, *time.Time) (r0 domain.Ledger, r1 []domain.ExposureAccount, err error) {
+	return r0, r1, errPoison
+}
 func (poisonStore) Coverage(context.Context, uuid.UUID, uuid.UUID, *time.Time) (r0 []domain.CoverageRow, err error) {
 	return r0, errPoison
 }
@@ -203,6 +209,7 @@ func TestNoInternalDetailsInErrors(t *testing.T) {
 	id := uuid.NewString()
 	paths := []string{
 		"/v1/ledgers", "/v1/ledgers/" + id, "/v1/ledgers/" + id + "/coverage",
+		"/v1/ledgers/" + id + "/provider-exposure", "/v1/ledgers/" + id + "/exposure-matrix",
 		"/v1/ledgers/" + id + "/coverage-snapshots", "/v1/coverage-snapshots/" + id,
 		"/v1/accounts", "/v1/accounts/" + id, "/v1/accounts/" + id + "/balances", "/v1/accounts/" + id + "/entries",
 		"/v1/transactions", "/v1/transactions/" + id, "/v1/periods", "/v1/adjustment-requests",

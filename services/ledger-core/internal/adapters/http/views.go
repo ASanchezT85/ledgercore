@@ -16,6 +16,7 @@ import (
 	"github.com/ASanchezT85/ledgercore/libs/go/httpx"
 	"github.com/ASanchezT85/ledgercore/libs/go/money"
 
+	"github.com/ASanchezT85/ledgercore/services/ledger-core/internal/app"
 	"github.com/ASanchezT85/ledgercore/services/ledger-core/internal/domain"
 )
 
@@ -103,11 +104,18 @@ type ledgerView struct {
 	// MetadataPolicy lists are null when no allowlist is configured.
 	MetadataPolicy domain.MetadataPolicy `json:"metadata_policy"`
 	RequireFXQuote bool                  `json:"require_fx_quote"`
-	CreatedAt      time.Time             `json:"created_at"`
+	// LossAllocation is null until the tenant configures it: there is no default.
+	LossAllocation *domain.LossAllocation `json:"loss_allocation"`
+	CreatedAt      time.Time              `json:"created_at"`
 }
 
 func newLedgerView(l domain.Ledger) ledgerView {
+	var loss *domain.LossAllocation
+	if l.LossAllocation != "" {
+		loss = &l.LossAllocation
+	}
 	return ledgerView{
+		LossAllocation: loss,
 		ID:             l.ID,
 		Name:           l.Name,
 		Description:    l.Description,
@@ -757,4 +765,91 @@ func newLedgerTransferView(t domain.LedgerTransfer) ledgerTransferView {
 		ID: t.ID, IdempotencyKey: t.IdempotencyKey, Reference: t.Reference, Description: t.Description,
 		Source: side(t.Source), Target: side(t.Target), FX: t.FX, CreatedAt: t.CreatedAt,
 	}
+}
+
+// ---- Provider exposure (ADR-020) ---------------------------------------------------
+
+type providerExposureRowView struct {
+	Provider string `json:"provider"`
+	Asset    string `json:"asset"`
+	Exponent int    `json:"exponent"`
+	// Custody is customer money physically at the provider; Own is the
+	// platform's own money there; Claims never counts as backing.
+	Custody string `json:"custody"`
+	Claims  string `json:"claims"`
+	Own     string `json:"own"`
+	Payable string `json:"payable"`
+}
+
+type backingBreakView struct {
+	Kind     string `json:"kind"`
+	Provider string `json:"provider,omitempty"`
+	Asset    string `json:"asset"`
+	Exponent int    `json:"exponent"`
+	Amount   string `json:"amount"`
+}
+
+type providerExposureView struct {
+	LedgerID       uuid.UUID              `json:"ledger_id"`
+	AsOf           *time.Time             `json:"as_of,omitempty"`
+	LossAllocation *domain.LossAllocation `json:"loss_allocation"`
+	// Backed is false when Breaks is not empty.
+	Backed bool                      `json:"backed"`
+	Breaks []backingBreakView        `json:"breaks"`
+	Data   []providerExposureRowView `json:"data"`
+}
+
+func newProviderExposureView(rep app.ProviderExposureReport) providerExposureView {
+	v := providerExposureView{
+		LedgerID: rep.Ledger.ID, LossAllocation: newLedgerView(rep.Ledger).LossAllocation,
+		Backed: len(rep.Breaks) == 0,
+		Breaks: make([]backingBreakView, len(rep.Breaks)),
+		Data:   make([]providerExposureRowView, len(rep.Providers)),
+	}
+	for i, b := range rep.Breaks {
+		v.Breaks[i] = backingBreakView{Kind: b.Kind, Provider: b.Provider, Asset: b.Asset,
+			Exponent: domain.AssetExponent(b.Asset), Amount: strconv.FormatInt(b.Amount, 10)}
+	}
+	for i, p := range rep.Providers {
+		v.Data[i] = providerExposureRowView{Provider: p.Provider, Asset: p.Asset, Exponent: domain.AssetExponent(p.Asset),
+			Custody: strconv.FormatInt(p.Custody, 10), Claims: strconv.FormatInt(p.Claims, 10),
+			Own: strconv.FormatInt(p.Own, 10), Payable: strconv.FormatInt(p.Payable, 10)}
+	}
+	return v
+}
+
+type providerShareView struct {
+	Provider string `json:"provider"`
+	Amount   string `json:"amount"`
+}
+
+type holderExposureView struct {
+	// Holder is "" for customer liabilities that name no holder.
+	Holder   string              `json:"holder"`
+	Asset    string              `json:"asset"`
+	Exponent int                 `json:"exponent"`
+	Balance  string              `json:"balance"`
+	Shares   []providerShareView `json:"shares"`
+	Unplaced string              `json:"unplaced"`
+}
+
+type exposureMatrixView struct {
+	LedgerID       uuid.UUID             `json:"ledger_id"`
+	AsOf           *time.Time            `json:"as_of,omitempty"`
+	LossAllocation domain.LossAllocation `json:"loss_allocation"`
+	Data           []holderExposureView  `json:"data"`
+}
+
+func newExposureMatrixView(rep app.ExposureMatrixReport) exposureMatrixView {
+	v := exposureMatrixView{LedgerID: rep.Ledger.ID, LossAllocation: rep.Ledger.LossAllocation,
+		Data: make([]holderExposureView, len(rep.Rows))}
+	for i, r := range rep.Rows {
+		shares := make([]providerShareView, len(r.Shares))
+		for j, s := range r.Shares {
+			shares[j] = providerShareView{Provider: s.Provider, Amount: strconv.FormatInt(s.Amount, 10)}
+		}
+		v.Data[i] = holderExposureView{Holder: r.Holder, Asset: r.Asset, Exponent: domain.AssetExponent(r.Asset),
+			Balance: strconv.FormatInt(r.Balance, 10), Shares: shares, Unplaced: strconv.FormatInt(r.Unplaced, 10)}
+	}
+	return v
 }
