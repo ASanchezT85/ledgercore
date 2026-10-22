@@ -388,3 +388,108 @@ func TestPostingEventWithRepeatedLines(t *testing.T) {
 		t.Fatalf("re-applied %v (%v), stored %v", postingKeys(reapplied), err, postingKeys(storedTx.Postings))
 	}
 }
+
+// A converting rule (ADR-028): 100.00 USD to EUR at the quote's 0.9213, 1 %
+// kept as spread, booked as a posting group that cites the quote, one member
+// per asset, each carrying the rule.
+func TestPostingEventConvertsThroughARule(t *testing.T) {
+	s, pool := newTestStore(t)
+	f := newFXFixture(t, s)
+	ctx := context.Background()
+	rule, err := f.svc.CreatePostingRule(ctx, f.tenantID, app.CreatePostingRuleInput{
+		LedgerID: f.ledger.ID, EventType: "fx.convert", FX: &domain.RuleFX{AccountID: &f.fx.ID},
+		Computed: []domain.RuleAmount{
+			{Name: "mid", Op: domain.OpConvert, Of: []string{"sold"}, Rounding: domain.RoundDown},
+			{Name: "bought", Op: domain.OpMul, Of: []string{"mid"}, Factor: "0.99", Rounding: domain.RoundDown},
+			{Name: "spread", Op: domain.OpSub, Of: []string{"mid", "bought"}},
+		},
+		Lines: []domain.RuleLine{
+			{Account: "from", Direction: domain.DirectionDebit, Amount: "sold", Asset: "USD"},
+			{AccountID: &f.fx.ID, Direction: domain.DirectionCredit, Amount: "sold", Asset: "USD"},
+			{AccountID: &f.fx.ID, Direction: domain.DirectionDebit, Amount: "mid", Asset: "EUR"},
+			{Account: "to", Direction: domain.DirectionCredit, Amount: "bought", Asset: "EUR"},
+			{AccountID: &f.fees.ID, Direction: domain.DirectionCredit, Amount: "spread", Asset: "EUR"},
+		}})
+	if err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	event := func(key string, quote uuid.UUID) app.CreatePostingEventInput {
+		return app.CreatePostingEventInput{LedgerID: f.ledger.ID, EventType: "fx.convert", IdempotencyKey: key,
+			Params: domain.EventParams{Amounts: map[string]int64{"sold": 10_000}, FXQuoteID: &quote,
+				Accounts: map[string]uuid.UUID{"from": f.wallet.ID, "to": f.eurWallet.ID}}}
+	}
+	ev, first, replayed, err := f.svc.CreatePostingEvent(ctx, f.tenantID, event("conv-1", f.quote.ID))
+	if err != nil || replayed || ev.PostingGroupID == nil || first.PostingGroupID == nil || *first.PostingGroupID != *ev.PostingGroupID {
+		t.Fatalf("book = (%+v, %+v, %v, %v)", ev, first, replayed, err)
+	}
+	g, err := f.svc.GetPostingGroup(ctx, f.tenantID, *ev.PostingGroupID)
+	if err != nil || len(g.Transactions) != 2 || g.FX == nil || g.FX.QuoteID != f.quote.ID || g.FX.AccountID != f.fx.ID {
+		t.Fatalf("group = (%+v, %v)", g, err)
+	}
+	for i, m := range g.Transactions {
+		if m.PostingRuleID == nil || *m.PostingRuleID != rule.ID || m.IdempotencyKey != []string{"conv-1/1", "conv-1/2"}[i] {
+			t.Errorf("member %d = %+v", i, m)
+		}
+	}
+	// 100.00 USD × 0.9213 = 92.13 EUR mid; the customer gets 91.20, 0.93 is spread.
+	if b := balanceFor(t, s, f.tenantID, f.eurWallet.ID, "EUR"); b.PostedNet(domain.NormalCredit) != 9_120 {
+		t.Errorf("EUR wallet = %d, want 9120", b.PostedNet(domain.NormalCredit))
+	}
+	if b := balanceFor(t, s, f.tenantID, f.fees.ID, "EUR"); b.PostedNet(domain.NormalCredit) != 93 {
+		t.Errorf("spread = %d, want 93", b.PostedNet(domain.NormalCredit))
+	}
+
+	again, _, replayed, err := f.svc.CreatePostingEvent(ctx, f.tenantID, event("conv-1", f.quote.ID))
+	if err != nil || !replayed || again.ID != ev.ID || again.PostingGroupID == nil || *again.PostingGroupID != g.ID {
+		t.Fatalf("replay = (%+v, %v, %v)", again, replayed, err)
+	}
+	stored, _, err := f.svc.GetPostingEvent(ctx, f.tenantID, ev.ID)
+	if err != nil || stored.Params.FXQuoteID == nil || *stored.Params.FXQuoteID != f.quote.ID {
+		t.Fatalf("stored event = (%+v, %v)", stored, err)
+	}
+	reapplied, err := rule.ApplyQuote(stored.Params, &f.quote)
+	var all []domain.Posting
+	for _, m := range g.Transactions {
+		all = append(all, m.Postings...)
+	}
+	if err != nil || strings.Join(postingKeys(reapplied), ",") != strings.Join(postingKeys(all), ",") {
+		t.Fatalf("re-applied %v (%v), stored %v", postingKeys(reapplied), err, postingKeys(all))
+	}
+	var canonical string
+	if err := pgxutil.WithTenantTx(ctx, pool, f.tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT entry_canonical(id, journal_number, prev_hash) FROM transactions WHERE id = $1`, first.ID).Scan(&canonical)
+	}); err != nil {
+		t.Fatalf("canonical: %v", err)
+	}
+	if !strings.HasPrefix(canonical, "ledgercore.entry.v4\n") || !strings.Contains(canonical, "posting_group="+g.ID.String()) ||
+		!strings.Contains(canonical, "posting_rule="+rule.ID.String()) {
+		t.Errorf("canonical form:\n%s", canonical)
+	}
+	if _, breaks, err := s.VerifyChain(ctx, f.tenantID, f.ledger.ID); err != nil || len(breaks) != 0 {
+		t.Errorf("verify chain = (%v, %v)", breaks, err)
+	}
+
+	// An expired quote, an unknown one, a missing one: refused, nothing written.
+	expired := domain.FXQuote{ID: uuid.New(), TenantID: f.tenantID, BaseAsset: "USD", QuoteAsset: "EUR", Rate: "0.9213",
+		Source: "test", QuotedAt: time.Now().Add(-time.Hour), ExpiresAt: time.Now().Add(-time.Minute), CreatedAt: time.Now()}
+	if _, err := s.CreateFXQuote(ctx, expired); err != nil {
+		t.Fatalf("store expired quote: %v", err)
+	}
+	noQuote := event("conv-none", f.quote.ID)
+	noQuote.Params.FXQuoteID = nil
+	for name, c := range map[string]struct {
+		in   app.CreatePostingEventInput
+		want error
+	}{
+		"expired": {event("conv-expired", expired.ID), domain.ErrQuoteExpired},
+		"unknown": {event("conv-unknown", uuid.New()), app.ErrNotFound},
+		"missing": {noQuote, domain.ErrInvalidEvent},
+	} {
+		if _, _, _, err := f.svc.CreatePostingEvent(ctx, f.tenantID, c.in); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", name, err, c.want)
+		}
+	}
+	if b := balanceFor(t, s, f.tenantID, f.eurWallet.ID, "EUR"); b.PostedNet(domain.NormalCredit) != 9_120 {
+		t.Errorf("EUR wallet after refusals = %d, want 9120", b.PostedNet(domain.NormalCredit))
+	}
+}

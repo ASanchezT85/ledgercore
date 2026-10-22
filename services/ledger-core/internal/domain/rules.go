@@ -41,7 +41,9 @@ type RuleLine struct {
 
 // RuleAmount is an amount a rule computes from others (ADR-027), in the order
 // the rule declares them. Op is sum (of every operand), sub (the first minus
-// the rest) or mul (the one operand × Factor, rounded as Rounding says). An
+// the rest), mul (the one operand × Factor, rounded as Rounding says) or
+// convert (the one operand, in the event quote's base asset, into its quote
+// asset at the quote's rate, rounded; only in a rule with fx, ADR-028). An
 // operand is an amount name; at event level it may also be "list.amount", the
 // sum of that amount over the list's items. With Each set, the amount is
 // computed once per item of that list.
@@ -59,6 +61,8 @@ const (
 	OpSum = "sum"
 	OpSub = "sub"
 	OpMul = "mul"
+	// OpConvert prices an amount with the event's FX quote (ADR-028).
+	OpConvert = "convert"
 )
 
 // Rounding modes of a mul, applied to the magnitude: down is toward zero, up
@@ -81,8 +85,18 @@ type PostingRule struct {
 	Description string       `json:"description,omitempty"`
 	Computed    []RuleAmount `json:"computed,omitempty"`
 	Lines       []RuleLine   `json:"lines"`
-	RuleHash    []byte       `json:"rule_hash"`
-	CreatedAt   time.Time    `json:"created_at"`
+	// FX makes the rule book a posting group, one member per asset, that cites
+	// the event's quote and this conversion account (ADR-028).
+	FX        *RuleFX   `json:"fx,omitempty"`
+	RuleHash  []byte    `json:"rule_hash"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// RuleFX is the conversion account of a converting rule: a fixed account of
+// the ledger or a role the event fills.
+type RuleFX struct {
+	AccountID *uuid.UUID `json:"account_id,omitempty"`
+	Account   string     `json:"account,omitempty"`
 }
 
 // EventParams are what a canonical event supplies to its rule.
@@ -92,6 +106,8 @@ type EventParams struct {
 	Accounts map[string]uuid.UUID `json:"accounts"`
 	// Lists feed the rule's repeated lines (ADR-027).
 	Lists map[string][]EventItem `json:"lists,omitempty"`
+	// FXQuoteID is the quote a converting rule's group cites (ADR-028).
+	FXQuoteID *uuid.UUID `json:"fx_quote_id,omitempty"`
 }
 
 // EventItem is one item of an event's list: its own amounts and roles.
@@ -111,7 +127,10 @@ type PostingEvent struct {
 	RuleVersion    int         `json:"rule_version"`
 	Params         EventParams `json:"params"`
 	TransactionID  uuid.UUID   `json:"transaction_id"`
-	CreatedAt      time.Time   `json:"created_at"`
+	// PostingGroupID is set when a converting rule booked a group (ADR-028);
+	// TransactionID is then its first member.
+	PostingGroupID *uuid.UUID `json:"posting_group_id,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
 }
 
 // Bounds of a rule and of what it produces.
@@ -149,6 +168,14 @@ func (r PostingRule) Validate() error {
 	computed, err := r.validateComputed()
 	if err != nil {
 		return err
+	}
+	if r.FX != nil {
+		if (r.FX.AccountID == nil) == (r.FX.Account == "") {
+			return fmt.Errorf("%w: fx needs exactly one of account_id or account", ErrInvalidRule)
+		}
+		if r.FX.Account != "" && !paramNameRe.MatchString(r.FX.Account) {
+			return fmt.Errorf("%w: fx.account must match %s", ErrInvalidRule, paramNameRe)
+		}
 	}
 	sides := map[Direction]bool{}
 	for i, l := range r.Lines {
@@ -223,8 +250,13 @@ func (r PostingRule) validateComputed() (map[string]RuleAmount, error) {
 			minOf = 2
 		case OpMul:
 			maxOf = 1
+		case OpConvert:
+			maxOf = 1
+			if r.FX == nil {
+				return nil, fmt.Errorf("%w: %s: convert needs a rule with fx", ErrInvalidRule, at)
+			}
 		default:
-			return nil, fmt.Errorf("%w: %s.op must be sum, sub or mul", ErrInvalidRule, at)
+			return nil, fmt.Errorf("%w: %s.op must be sum, sub, mul or convert", ErrInvalidRule, at)
 		}
 		if len(c.Of) < minOf || len(c.Of) > maxOf {
 			return nil, fmt.Errorf("%w: %s.of takes %d to %d operands for %s, got %d", ErrInvalidRule, at, minOf, maxOf, c.Op, len(c.Of))
@@ -233,13 +265,17 @@ func (r PostingRule) validateComputed() (map[string]RuleAmount, error) {
 			if _, err := ParseRate(c.Factor); err != nil {
 				return nil, fmt.Errorf("%w: %s.factor: %v", ErrInvalidRule, at, err)
 			}
+		} else if c.Factor != "" {
+			return nil, fmt.Errorf("%w: %s: factor belongs to mul", ErrInvalidRule, at)
+		}
+		if c.Op == OpMul || c.Op == OpConvert {
 			switch c.Rounding {
 			case RoundDown, RoundUp, RoundHalfUp, RoundHalfEven:
 			default:
 				return nil, fmt.Errorf("%w: %s.rounding must be down, up, half_up or half_even", ErrInvalidRule, at)
 			}
-		} else if c.Factor != "" || c.Rounding != "" {
-			return nil, fmt.Errorf("%w: %s: factor and rounding belong to mul", ErrInvalidRule, at)
+		} else if c.Rounding != "" {
+			return nil, fmt.Errorf("%w: %s: rounding belongs to mul and convert", ErrInvalidRule, at)
 		}
 		for _, o := range c.Of {
 			scope, name := "", o
@@ -278,16 +314,17 @@ func (r PostingRule) validateComputed() (map[string]RuleAmount, error) {
 }
 
 // RuleHash is the SHA-256 of a rule's canonical JSON: its event type, its
-// computed amounts (omitted when none, so the hash of a rule without them is
-// the ADR-014 one) and its lines in order. Struct fields marshal in
-// declaration order and new fields are omitted when unset, so the bytes are
-// deterministic and stable.
+// computed amounts, its lines in order and its fx (computed and fx omitted
+// when unset, so the hash of a rule without them is the ADR-014 one). Struct
+// fields marshal in declaration order and new fields are omitted when unset,
+// so the bytes are deterministic and stable.
 func RuleHash(r PostingRule) []byte {
 	body, _ := json.Marshal(struct {
 		EventType string       `json:"event_type"`
 		Computed  []RuleAmount `json:"computed,omitempty"`
 		Lines     []RuleLine   `json:"lines"`
-	}{r.EventType, r.Computed, r.Lines})
+		FX        *RuleFX      `json:"fx,omitempty"`
+	}{r.EventType, r.Computed, r.Lines, r.FX})
 	sum := sha256.Sum256(body)
 	return sum[:]
 }
@@ -335,22 +372,43 @@ func (s *scope) account(role string) (uuid.UUID, bool) {
 // Apply turns an event into postings (without ids). Every amount, role and
 // list the rule names must be supplied, and nothing else; an amount of 0
 // skips its line. Balancing is the caller's (ValidateBalanced), as for raw
-// postings.
-func (r PostingRule) Apply(p EventParams) ([]Posting, error) {
+// postings. A rule with fx needs ApplyQuote.
+func (r PostingRule) Apply(p EventParams) ([]Posting, error) { return r.ApplyQuote(p, nil) }
+
+// ApplyQuote is Apply with the FX quote the event cites (nil when none). A
+// rule with fx needs the event's fx_quote_id and q, its quote, and requires
+// its conversion role; a rule without fx refuses an fx_quote_id.
+func (r PostingRule) ApplyQuote(p EventParams, q *FXQuote) ([]Posting, error) {
 	ev := newScope("", p.Amounts, p.Accounts, nil)
 	items, err := r.listScopes(p, ev)
 	if err != nil {
 		return nil, err
 	}
+	if r.FX == nil && p.FXQuoteID != nil {
+		return nil, fmt.Errorf("%w: rule %s v%d does not convert: fx_quote_id is not expected", ErrInvalidEvent, r.EventType, r.Version)
+	}
+	if r.FX != nil {
+		if p.FXQuoteID == nil {
+			return nil, fmt.Errorf("%w: rule %s v%d converts: fx_quote_id is required", ErrInvalidEvent, r.EventType, r.Version)
+		}
+		if q == nil || q.ID != *p.FXQuoteID {
+			return nil, fmt.Errorf("%w: quote %s was not supplied to the rule", ErrInvalidEvent, *p.FXQuoteID)
+		}
+		if r.FX.Account != "" {
+			if _, ok := ev.account(r.FX.Account); !ok {
+				return nil, fmt.Errorf("%w: account role %q is missing", ErrInvalidEvent, r.FX.Account)
+			}
+		}
+	}
 	for _, c := range r.Computed {
 		if c.Each == "" {
-			if ev.computed[c.Name], err = c.eval(ev, items); err != nil {
+			if ev.computed[c.Name], err = c.eval(ev, items, q); err != nil {
 				return nil, err
 			}
 			continue
 		}
 		for _, it := range items[c.Each] {
-			if it.computed[c.Name], err = c.eval(it, nil); err != nil {
+			if it.computed[c.Name], err = c.eval(it, nil, q); err != nil {
 				return nil, err
 			}
 		}
@@ -442,7 +500,7 @@ func (r PostingRule) listScopes(p EventParams, ev *scope) (map[string][]*scope, 
 
 // eval computes c in scope s; items are the event's list scopes, for
 // "list.amount" operands.
-func (c RuleAmount) eval(s *scope, items map[string][]*scope) (int64, error) {
+func (c RuleAmount) eval(s *scope, items map[string][]*scope, q *FXQuote) (int64, error) {
 	vals := make([]int64, len(c.Of))
 	for i, o := range c.Of {
 		if list, name, ok := strings.Cut(o, "."); ok {
@@ -486,11 +544,46 @@ func (c RuleAmount) eval(s *scope, items map[string][]*scope) (int64, error) {
 			return 0, err
 		}
 		out, ok = MulRound(out, factor, c.Rounding)
+	case OpConvert:
+		factor, err := q.UnitFactor()
+		if err != nil {
+			return 0, err
+		}
+		out, ok = MulRound(out, factor, c.Rounding)
 	}
 	if !ok {
 		return 0, fmt.Errorf("%w: %scomputed amount %q overflows", ErrInvalidEvent, s.where, c.Name)
 	}
 	return out, nil
+}
+
+// ConversionAccount is the conversion account of a rule with fx for event p.
+func (r PostingRule) ConversionAccount(p EventParams) (uuid.UUID, error) {
+	if r.FX.AccountID != nil {
+		return *r.FX.AccountID, nil
+	}
+	id, ok := p.Accounts[r.FX.Account]
+	if !ok {
+		return uuid.Nil, fmt.Errorf("%w: account role %q is missing", ErrInvalidEvent, r.FX.Account)
+	}
+	return id, nil
+}
+
+// SplitByAsset splits balanced postings into one list per asset, in the order
+// each asset first appears: the members of a converting rule's group.
+func SplitByAsset(ps []Posting) [][]Posting {
+	var out [][]Posting
+	at := map[string]int{}
+	for _, p := range ps {
+		i, ok := at[p.Amount.Asset]
+		if !ok {
+			i = len(out)
+			at[p.Amount.Asset] = i
+			out = append(out, nil)
+		}
+		out[i] = append(out[i], p)
+	}
+	return out
 }
 
 // MulRound returns v × f rounded to a whole unit by mode (see RoundDown), and

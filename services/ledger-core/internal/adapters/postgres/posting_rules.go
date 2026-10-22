@@ -23,11 +23,11 @@ import (
 
 // ---- posting rules (ADR-014) ---------------------------------------------------
 
-const postingRuleColumns = `id, tenant_id, ledger_id, event_type, version, description, computed, lines, rule_hash, created_at`
+const postingRuleColumns = `id, tenant_id, ledger_id, event_type, version, description, computed, lines, fx, rule_hash, created_at`
 
 func scanPostingRule(row pgx.Row) (domain.PostingRule, error) {
 	var r domain.PostingRule
-	err := row.Scan(&r.ID, &r.TenantID, &r.LedgerID, &r.EventType, &r.Version, &r.Description, &r.Computed, &r.Lines, &r.RuleHash, &r.CreatedAt)
+	err := row.Scan(&r.ID, &r.TenantID, &r.LedgerID, &r.EventType, &r.Version, &r.Description, &r.Computed, &r.Lines, &r.FX, &r.RuleHash, &r.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.PostingRule{}, fmt.Errorf("posting rule: %w", app.ErrNotFound)
 	}
@@ -50,6 +50,9 @@ func (s *Store) CreatePostingRule(ctx context.Context, r domain.PostingRule) (do
 				}
 			}
 		}
+		if r.FX != nil && r.FX.AccountID != nil {
+			fixed = append(fixed, *r.FX.AccountID)
+		}
 		if len(fixed) > 0 {
 			accounts, err := lockPostingAccounts(ctx, tx, r.LedgerID, linesAsPostings(fixed))
 			if err != nil {
@@ -70,9 +73,10 @@ func (s *Store) CreatePostingRule(ctx context.Context, r domain.PostingRule) (do
 			return err
 		}
 		_, err := tx.Exec(ctx, `
-			INSERT INTO posting_rules (id, tenant_id, ledger_id, event_type, version, description, computed, lines, rule_hash, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-			r.ID, r.TenantID, r.LedgerID, r.EventType, r.Version, r.Description, computedOrEmpty(r.Computed), r.Lines, r.RuleHash, r.CreatedAt)
+			INSERT INTO posting_rules (id, tenant_id, ledger_id, event_type, version, description, computed, lines, fx, rule_hash, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+			r.ID, r.TenantID, r.LedgerID, r.EventType, r.Version, r.Description, computedOrEmpty(r.Computed), r.Lines, r.FX,
+			r.RuleHash, r.CreatedAt)
 		return err
 	})
 	return r, mapErr(err)
@@ -165,14 +169,14 @@ func eventFingerprint(ev domain.PostingEvent, requestedVersion int, t domain.Tra
 }
 
 const postingEventColumns = `id, tenant_id, ledger_id, event_type, idempotency_key, request_hash, rule_id,
-	(SELECT version FROM posting_rules r WHERE r.id = e.rule_id), params, transaction_id, created_at`
+	(SELECT version FROM posting_rules r WHERE r.id = e.rule_id), params, transaction_id, posting_group_id, created_at`
 
 func loadPostingEventTx(ctx context.Context, tx pgx.Tx, cond string, arg any) (domain.PostingEvent, []byte, domain.Transaction, bool, error) {
 	var ev domain.PostingEvent
 	var hash []byte
 	err := tx.QueryRow(ctx, `SELECT `+postingEventColumns+` FROM posting_events e WHERE `+cond, arg).Scan(
 		&ev.ID, &ev.TenantID, &ev.LedgerID, &ev.EventType, &ev.IdempotencyKey, &hash, &ev.RuleID,
-		&ev.RuleVersion, &ev.Params, &ev.TransactionID, &ev.CreatedAt)
+		&ev.RuleVersion, &ev.Params, &ev.TransactionID, &ev.PostingGroupID, &ev.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ev, nil, domain.Transaction{}, false, nil
 	}
@@ -232,7 +236,15 @@ func (s *Store) BookPostingEvent(ctx context.Context, ev domain.PostingEvent, re
 		if err != nil {
 			return err
 		}
-		postings, err := rule.Apply(ev.Params)
+		var quote *domain.FXQuote
+		if rule.FX != nil && ev.Params.FXQuoteID != nil {
+			q, err := scanFXQuote(tx.QueryRow(ctx, `SELECT `+fxQuoteColumns+` FROM fx_quotes WHERE id = $1`, *ev.Params.FXQuoteID))
+			if err != nil {
+				return err
+			}
+			quote = &q
+		}
+		postings, err := rule.ApplyQuote(ev.Params, quote)
 		if err != nil {
 			return err
 		}
@@ -246,20 +258,31 @@ func (s *Store) BookPostingEvent(ctx context.Context, ev domain.PostingEvent, re
 		}
 		t := tmpl
 		t.Postings, t.PostingRuleID = postings, &rule.ID
-		_, dup, err := createTransactionTx(ctx, tx, t, transactionFingerprint(t), txOpts{})
-		if err != nil {
-			return err
-		}
-		if dup {
-			return fmt.Errorf("%w: idempotency key %q is already used by another transaction", app.ErrIdempotencyConflict, t.IdempotencyKey)
+		if rule.FX != nil {
+			g, err := ruleGroup(rule, ev.Params, t, *quote)
+			if err != nil {
+				return err
+			}
+			if err := createGroupTx(ctx, tx, g, groupFingerprint(g)); err != nil {
+				return err
+			}
+			t, ev.PostingGroupID = g.Transactions[0], &g.ID
+		} else {
+			_, dup, err := createTransactionTx(ctx, tx, t, transactionFingerprint(t), txOpts{})
+			if err != nil {
+				return err
+			}
+			if dup {
+				return fmt.Errorf("%w: idempotency key %q is already used by another transaction", app.ErrIdempotencyConflict, t.IdempotencyKey)
+			}
 		}
 		ev.RuleID, ev.RuleVersion, ev.TransactionID = rule.ID, rule.Version, t.ID
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO posting_events (id, tenant_id, ledger_id, event_type, idempotency_key, request_hash, rule_id,
-				params, transaction_id, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+				params, transaction_id, posting_group_id, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
 			ev.ID, ev.TenantID, ev.LedgerID, ev.EventType, ev.IdempotencyKey, fingerprint, ev.RuleID,
-			ev.Params, ev.TransactionID, ev.CreatedAt); err != nil {
+			ev.Params, ev.TransactionID, ev.PostingGroupID, ev.CreatedAt); err != nil {
 			return err
 		}
 		outEv, outTx = ev, t
@@ -283,6 +306,44 @@ func (s *Store) BookPostingEvent(ctx context.Context, ev domain.PostingEvent, re
 		return domain.PostingEvent{}, domain.Transaction{}, false, mapErr(err)
 	}
 	return outEv, outTx, replayed, nil
+}
+
+// ruleGroup turns a converting rule's transaction t (ADR-028) into a posting
+// group citing quote q: one posted member per asset, in the order each asset
+// first appears, under the derived keys <key>/1, <key>/2, … like any group;
+// the first member keeps t's id. Every member carries the rule.
+func ruleGroup(rule domain.PostingRule, p domain.EventParams, t domain.Transaction, q domain.FXQuote) (domain.PostingGroup, error) {
+	if t.HoldID != nil {
+		return domain.PostingGroup{}, fmt.Errorf("%w: a converting rule books a posting group, which cannot settle a hold", domain.ErrInvalidEvent)
+	}
+	if len(t.IdempotencyKey) > 240 {
+		return domain.PostingGroup{}, fmt.Errorf("%w: a converting rule's idempotency_key is at most 240 characters", app.ErrValidation)
+	}
+	account, err := rule.ConversionAccount(p)
+	if err != nil {
+		return domain.PostingGroup{}, err
+	}
+	gid, err := uuid.NewV7()
+	if err != nil {
+		return domain.PostingGroup{}, err
+	}
+	g := domain.PostingGroup{
+		ID: gid, TenantID: t.TenantID, LedgerID: t.LedgerID, IdempotencyKey: t.IdempotencyKey,
+		Reference: t.Reference, Description: t.Description, FX: &domain.GroupFX{QuoteID: q.ID, AccountID: account},
+		Movement: t.Movement, EffectiveAtProvided: t.EffectiveAtProvided, CreatedAt: t.CreatedAt,
+	}
+	for i, ps := range domain.SplitByAsset(t.Postings) {
+		m := t
+		if i > 0 {
+			if m.ID, err = uuid.NewV7(); err != nil {
+				return domain.PostingGroup{}, err
+			}
+		}
+		m.IdempotencyKey = fmt.Sprintf("%s/%d", t.IdempotencyKey, i+1)
+		m.Postings, m.PostingGroupID = ps, &gid
+		g.Transactions = append(g.Transactions, m)
+	}
+	return g, domain.ValidateGroupMembers(g.Transactions)
 }
 
 // GetPostingEvent fetches one event with its transaction.

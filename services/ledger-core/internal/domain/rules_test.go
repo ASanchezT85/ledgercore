@@ -10,6 +10,7 @@ import (
 	"math"
 	"math/big"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -298,5 +299,87 @@ func TestPostingRuleSignedLine(t *testing.T) {
 	r.Lines[2].NegativeAccountID = nil
 	if ps, _ := r.Apply(ev(1000, 1030)); ps[2].AccountID != gain || ps[2].Direction != DirectionDebit {
 		t.Fatalf("signed without negative account = %+v", ps[2])
+	}
+}
+
+// Golden (sim_fx.py): 1,000.00 MXN at a mid rate of 0.055 is 55.00 USD; the
+// customer gets 99 % (54.45) and the 0.55 spread is income, as a group of one
+// member per asset that passes CheckConversion (ADR-028).
+func TestPostingRuleConvert(t *testing.T) {
+	mxn, usd, fx, income := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	q := FXQuote{ID: uuid.New(), BaseAsset: "MXN", QuoteAsset: "USD", Rate: "0.055", ExpiresAt: time.Now().Add(time.Hour)}
+	r := PostingRule{EventType: "fx.convert", Version: 1, FX: &RuleFX{AccountID: &fx},
+		Computed: []RuleAmount{
+			{Name: "mid", Op: OpConvert, Of: []string{"sold"}, Rounding: RoundDown},
+			{Name: "bought", Op: OpMul, Of: []string{"mid"}, Factor: "0.99", Rounding: RoundDown},
+			{Name: "spread", Op: OpSub, Of: []string{"mid", "bought"}},
+		},
+		Lines: []RuleLine{
+			{Account: "from", Direction: DirectionDebit, Amount: "sold", Asset: "MXN"},
+			{AccountID: &fx, Direction: DirectionCredit, Amount: "sold", Asset: "MXN"},
+			{AccountID: &fx, Direction: DirectionDebit, Amount: "mid", Asset: "USD"},
+			{Account: "to", Direction: DirectionCredit, Amount: "bought", Asset: "USD"},
+			{AccountID: &income, Direction: DirectionCredit, Amount: "spread", Asset: "USD"},
+		}}
+	if err := r.Validate(); err != nil {
+		t.Fatalf("Validate = %v", err)
+	}
+	p := EventParams{Amounts: map[string]int64{"sold": 100_000}, Accounts: map[string]uuid.UUID{"from": mxn, "to": usd}, FXQuoteID: &q.ID}
+	ps, err := r.ApplyQuote(p, &q)
+	if err != nil {
+		t.Fatalf("ApplyQuote = %v", err)
+	}
+	if ps[2].Amount.Units != 5_500 || ps[3].Amount.Units != 5_445 || ps[4].Amount.Units != 55 {
+		t.Fatalf("legs = %+v", ps)
+	}
+	members := SplitByAsset(ps)
+	if len(members) != 2 || len(members[0]) != 2 || len(members[1]) != 3 || members[1][0].Amount.Asset != "USD" {
+		t.Fatalf("members = %+v", members)
+	}
+	txs := []Transaction{{Postings: members[0]}, {Postings: members[1]}}
+	if err := ValidateGroupMembers(txs); err != nil {
+		t.Fatalf("members = %v", err)
+	}
+	if err := CheckConversion(q, fx, txs, time.Now()); err != nil {
+		t.Fatalf("CheckConversion = %v", err)
+	}
+	if bytes.Equal(RuleHash(r), RuleHash(PostingRule{EventType: r.EventType, Computed: r.Computed, Lines: r.Lines})) {
+		t.Fatal("hash ignores fx")
+	}
+
+	if _, err := r.Apply(p); !errors.Is(err, ErrInvalidEvent) {
+		t.Errorf("no quote supplied = %v, want ErrInvalidEvent", err)
+	}
+	noID := p
+	noID.FXQuoteID = nil
+	if _, err := r.ApplyQuote(noID, &q); !errors.Is(err, ErrInvalidEvent) {
+		t.Errorf("no fx_quote_id = %v, want ErrInvalidEvent", err)
+	}
+	plain := depositRule(fx, income)
+	if _, err := plain.ApplyQuote(EventParams{Asset: "USD", Amounts: map[string]int64{"gross": 1, "net": 1, "fee": 0},
+		Accounts: map[string]uuid.UUID{"wallet": usd}, FXQuoteID: &q.ID}, &q); !errors.Is(err, ErrInvalidEvent) {
+		t.Errorf("fx_quote_id on a plain rule = %v, want ErrInvalidEvent", err)
+	}
+	noFX := r
+	noFX.FX = nil
+	if err := noFX.Validate(); !errors.Is(err, ErrInvalidRule) {
+		t.Errorf("convert without fx = %v, want ErrInvalidRule", err)
+	}
+	badFX := r
+	badFX.FX = &RuleFX{AccountID: &fx, Account: "fx"}
+	if err := badFX.Validate(); !errors.Is(err, ErrInvalidRule) {
+		t.Errorf("fx with two accounts = %v, want ErrInvalidRule", err)
+	}
+}
+
+func TestQuoteUnitFactor(t *testing.T) {
+	// 1 USD = 150 JPY: one cent is 1.5 yen (JPY has no minor unit).
+	q := &FXQuote{BaseAsset: "USD", QuoteAsset: "JPY", Rate: "150"}
+	f, err := q.UnitFactor()
+	if err != nil || f.Cmp(big.NewRat(3, 2)) != 0 {
+		t.Fatalf("UnitFactor = (%v, %v), want 3/2", f, err)
+	}
+	if _, err := (*FXQuote)(nil).UnitFactor(); !errors.Is(err, ErrInvalidEvent) {
+		t.Fatalf("nil quote = %v", err)
 	}
 }

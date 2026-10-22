@@ -126,6 +126,24 @@ func ValidateGroupMembers(members []Transaction) error {
 	return nil
 }
 
+// UnitFactor is the rate in minor units: one minor unit of the base asset is
+// worth rate × 10^(exp(quote) − exp(base)) minor units of the quote asset.
+func (q *FXQuote) UnitFactor() (*big.Rat, error) {
+	if q == nil {
+		return nil, fmt.Errorf("%w: convert needs the event's fx quote", ErrInvalidEvent)
+	}
+	rate, err := ParseRate(q.Rate)
+	if err != nil {
+		return nil, err
+	}
+	d := int64(AssetExponent(q.QuoteAsset) - AssetExponent(q.BaseAsset))
+	scale := new(big.Rat).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(abs(d)), nil))
+	if d >= 0 {
+		return rate.Mul(rate, scale), nil
+	}
+	return rate.Quo(rate, scale), nil
+}
+
 // CheckConversion judges a group's conversion against its quote at now: the
 // conversion account's net movement in the base asset (b) and in the quote
 // asset (q) must be non-zero and of opposite sign, and |q| must be

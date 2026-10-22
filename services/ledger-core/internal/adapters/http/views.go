@@ -745,6 +745,7 @@ type postingRuleView struct {
 	Description string              `json:"description,omitempty"`
 	Computed    []domain.RuleAmount `json:"computed,omitempty"`
 	Lines       []domain.RuleLine   `json:"lines"`
+	FX          *domain.RuleFX      `json:"fx,omitempty"`
 	RuleHash    string              `json:"rule_hash"`
 	CreatedAt   time.Time           `json:"created_at"`
 }
@@ -752,7 +753,7 @@ type postingRuleView struct {
 func newPostingRuleView(r domain.PostingRule) postingRuleView {
 	return postingRuleView{
 		ID: r.ID, LedgerID: r.LedgerID, EventType: r.EventType, Version: r.Version, Description: r.Description,
-		Computed: r.Computed, Lines: r.Lines, RuleHash: hex.EncodeToString(r.RuleHash), CreatedAt: r.CreatedAt,
+		Computed: r.Computed, Lines: r.Lines, FX: r.FX, RuleHash: hex.EncodeToString(r.RuleHash), CreatedAt: r.CreatedAt,
 	}
 }
 
@@ -767,6 +768,8 @@ type postingEventView struct {
 	Amounts        map[string]string          `json:"amounts"`
 	Accounts       map[string]uuid.UUID       `json:"accounts"`
 	Lists          map[string][]eventItemView `json:"lists,omitempty"`
+	FXQuoteID      *uuid.UUID                 `json:"fx_quote_id,omitempty"`
+	PostingGroupID *uuid.UUID                 `json:"posting_group_id,omitempty"`
 	Movement       *domain.MovementRef        `json:"movement"`
 	Transaction    transactionView            `json:"transaction"`
 	CreatedAt      time.Time                  `json:"created_at"`
@@ -804,7 +807,8 @@ func newPostingEventView(ev domain.PostingEvent, t domain.Transaction) postingEv
 	return postingEventView{
 		ID: ev.ID, LedgerID: ev.LedgerID, EventType: ev.EventType, IdempotencyKey: ev.IdempotencyKey,
 		RuleID: ev.RuleID, RuleVersion: ev.RuleVersion, Asset: ev.Params.Asset, Amounts: amounts,
-		Accounts: accounts, Lists: lists, Movement: t.Movement, Transaction: newTransactionView(t), CreatedAt: ev.CreatedAt,
+		Accounts: accounts, Lists: lists, FXQuoteID: ev.Params.FXQuoteID,
+		PostingGroupID: ev.PostingGroupID, Movement: t.Movement, Transaction: newTransactionView(t), CreatedAt: ev.CreatedAt,
 	}
 }
 

@@ -1259,6 +1259,7 @@ type CreatePostingRuleInput struct {
 	Description string
 	Computed    []domain.RuleAmount
 	Lines       []domain.RuleLine
+	FX          *domain.RuleFX
 }
 
 // CreatePostingRule publishes the next version of the rule for an event type.
@@ -1275,7 +1276,7 @@ func (s *Service) CreatePostingRule(ctx context.Context, tenantID uuid.UUID, in 
 	}
 	r := domain.PostingRule{
 		ID: id, TenantID: tenantID, LedgerID: in.LedgerID, EventType: in.EventType,
-		Description: in.Description, Computed: in.Computed, Lines: in.Lines, CreatedAt: s.now(),
+		Description: in.Description, Computed: in.Computed, Lines: in.Lines, FX: in.FX, CreatedAt: s.now(),
 	}
 	if err := r.Validate(); err != nil {
 		return domain.PostingRule{}, err
