@@ -346,10 +346,10 @@ func (s *Store) CreateAccount(ctx context.Context, a domain.Account) (domain.Acc
 			}
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO accounts (id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, fund_class, metadata, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+			INSERT INTO accounts (id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, fund_class, transit, metadata, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
 			a.ID, a.TenantID, a.LedgerID, a.Name, a.Path, string(a.Type), string(a.NormalBalance),
-			a.Status, a.AllowNegative, string(fundClass), meta(a.Metadata), a.CreatedAt); err != nil {
+			a.Status, a.AllowNegative, string(fundClass), a.Transit, meta(a.Metadata), a.CreatedAt); err != nil {
 			return err
 		}
 		created, err := getAccountTx(ctx, tx, a.ID)
@@ -364,14 +364,14 @@ func (s *Store) CreateAccount(ctx context.Context, a domain.Account) (domain.Acc
 // this path. Descendants of P are the paths in [P || ':', P || ';') under the
 // "C" collation (';' is the byte after ':'), served by
 // accounts_ledger_path_c_idx.
-const accountColumns = `id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, fund_class, metadata, created_at,
+const accountColumns = `id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, fund_class, transit, metadata, created_at,
 	NOT EXISTS (SELECT 1 FROM accounts c WHERE c.ledger_id = accounts.ledger_id
 		AND c.path COLLATE "C" >= accounts.path || ':' AND c.path COLLATE "C" < accounts.path || ';') AS postable`
 
 func scanAccount(row pgx.Row) (domain.Account, error) {
 	var a domain.Account
 	var typ, nb, fc string
-	err := row.Scan(&a.ID, &a.TenantID, &a.LedgerID, &a.Name, &a.Path, &typ, &nb, &a.Status, &a.AllowNegative, &fc, &a.Metadata, &a.CreatedAt, &a.Postable)
+	err := row.Scan(&a.ID, &a.TenantID, &a.LedgerID, &a.Name, &a.Path, &typ, &nb, &a.Status, &a.AllowNegative, &fc, &a.Transit, &a.Metadata, &a.CreatedAt, &a.Postable)
 	a.Type = domain.AccountType(typ)
 	a.NormalBalance = domain.NormalBalance(nb)
 	a.FundClass = domain.FundClass(fc)

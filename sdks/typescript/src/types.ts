@@ -115,6 +115,8 @@ export interface Account {
   status: AccountStatus;
   allow_negative: boolean;
   fund_class: FundClass;
+  /** A transit account (ADR-019); see `AccountCreateParams.transit`. */
+  transit: boolean;
   /** False for a parent account (others live under its name): it rejects postings and holds. */
   postable: boolean;
   metadata?: Metadata;
@@ -130,6 +132,8 @@ export interface AccountCreateParams {
   allow_negative?: boolean;
   /** Defaults to customer for liabilities, own otherwise. */
   fund_class?: FundClass;
+  /** Marks a transit account (ADR-019). Set here and never changed afterwards. Defaults to false. */
+  transit?: boolean;
   metadata?: MetadataInput;
 }
 
@@ -523,6 +527,68 @@ export interface LedgerTransferCreateParams {
    * a ledger has require_fx_quote on and the transfer moves more than one asset.
    */
   fx?: GroupFX;
+}
+
+// ---- Movements ------------------------------------------------------------
+
+/**
+ * Where a movement stands. It starts at `open` and only moves forward to a
+ * terminal status (`completed`, `failed`, `cancelled`).
+ */
+export type MovementStatus =
+  | "open"
+  | "authorized"
+  | "captured"
+  | "dispatched"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+/** A staged movement (ADR-019): one operation of the tenant in one ledger. */
+export interface Movement {
+  id: string;
+  ledger_id: string;
+  /** The tenant's own label for the kind of operation; opaque to the ledger. */
+  type: string;
+  /** The tenant's id for the operation. Absent when opened without one. */
+  reference?: string;
+  status: MovementStatus;
+  fx_quote_id: string | null;
+  opened_at: string;
+  /** When it last advanced; `opened_at` until it does. */
+  last_stage_at: string;
+  /** Set when the movement reaches a terminal status. */
+  closed_at: string | null;
+  metadata: Metadata;
+}
+
+export interface OpenMovementParams {
+  /** The ledger of the movement. A movement never spans ledgers. */
+  ledger_id: string;
+  /** Replays the movement already opened for the same key and request; generated (UUID v4) by the SDK when omitted. Max 240 chars. */
+  idempotencyKey?: string;
+  /** The tenant's label for the kind of operation (`remittance`, `payroll_run`): `^[a-z0-9][a-z0-9._-]{0,63}$`. */
+  type: string;
+  /** The tenant's id for the operation, such as an order id. Indexed, not unique. Max 255 chars. */
+  reference?: string;
+  /** The quote the operation was priced with (an `FXQuote` of the tenant), if any. */
+  fx_quote_id?: string;
+  metadata?: MetadataInput;
+}
+
+export interface ListMovementsParams {
+  ledgerId?: string;
+  /** A status, or `open` for every movement that has not ended (`open`, `authorized`, `captured`, `dispatched`). */
+  status?: MovementStatus;
+  type?: string;
+  /** Exact match on the tenant's reference. */
+  reference?: string;
+  /** Only movements opened strictly before this instant (RFC 3339). */
+  openedBefore?: string;
+  /** Only movements opened strictly after this instant (RFC 3339). */
+  openedAfter?: string;
+  limit?: number;
+  cursor?: string;
 }
 
 // ---- Reports --------------------------------------------------------------

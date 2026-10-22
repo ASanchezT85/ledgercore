@@ -190,8 +190,23 @@ func (fakeStore) CreateLedgerTransfer(_ context.Context, t domain.LedgerTransfer
 func (fakeStore) GetLedgerTransfer(context.Context, uuid.UUID, uuid.UUID) (domain.LedgerTransfer, error) {
 	return domain.LedgerTransfer{}, nil
 }
+func (fakeStore) OpenMovement(_ context.Context, m domain.Movement) (domain.Movement, bool, error) {
+	return m, false, nil
+}
+func (fakeStore) GetMovement(context.Context, uuid.UUID, uuid.UUID) (domain.Movement, error) {
+	return domain.Movement{}, nil
+}
+func (fakeStore) ListMovements(context.Context, uuid.UUID, app.MovementFilter, app.Page) ([]domain.Movement, error) {
+	return nil, nil
+}
 
 func newAuthzHarness(t *testing.T) (http.Handler, func(scopes []string, aud []string) string) {
+	t.Helper()
+	return newAuthzHarnessWith(t, fakeStore{})
+}
+
+// newAuthzHarnessWith is newAuthzHarness over another store.
+func newAuthzHarnessWith(t *testing.T, store app.Store) (http.Handler, func(scopes []string, aud []string) string) {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -208,7 +223,7 @@ func newAuthzHarness(t *testing.T) (http.Handler, func(scopes []string, aud []st
 	}))
 	t.Cleanup(jwks.Close)
 
-	svc := app.NewService(fakeStore{})
+	svc := app.NewService(store)
 	dbPing := func(context.Context) error { return nil }
 	handler := NewRouter(svc, dbPing, jwks.URL, false)
 

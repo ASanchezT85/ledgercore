@@ -24,6 +24,9 @@ import type {
   LedgerCreateParams,
   LedgerTransfer,
   LedgerTransferCreateParams,
+  ListMovementsParams,
+  Movement,
+  OpenMovementParams,
   MetadataPolicy,
   Page,
   Period,
@@ -543,6 +546,40 @@ export class LedgerCore {
     },
     get: (id: string): Promise<LedgerTransfer> =>
       this.request(`/v1/ledger-transfers/${encodeURIComponent(id)}`),
+  };
+
+  readonly movements = {
+    /**
+     * Opens a staged movement (ADR-019) in status `open`. `idempotencyKey`
+     * makes retries safe: the same key and request replays the movement
+     * already opened; pass your own, or let the SDK generate a UUID v4.
+     */
+    open: (params: OpenMovementParams): Promise<Movement> => {
+      const { idempotencyKey, ...rest } = params;
+      return this.request("/v1/movements", {
+        method: "POST",
+        body: { ...rest, idempotency_key: idempotencyKey ?? uuid() },
+      });
+    },
+    get: (id: string): Promise<Movement> =>
+      this.request(`/v1/movements/${encodeURIComponent(id)}`),
+    /** The tenant's movements, newest first by `opened_at`; every filter is optional. */
+    list: (params: ListMovementsParams = {}): Promise<Page<Movement>> =>
+      this.request("/v1/movements", {
+        query: {
+          ledger_id: params.ledgerId,
+          status: params.status,
+          type: params.type,
+          reference: params.reference,
+          opened_before: params.openedBefore,
+          opened_after: params.openedAfter,
+          limit: params.limit,
+          cursor: params.cursor,
+        },
+      }),
+    /** Iterates every matching movement, following next_cursor automatically. */
+    listAll: (params: Omit<ListMovementsParams, "cursor"> = {}): AsyncGenerator<Movement, void, undefined> =>
+      this.paginate((cursor) => this.movements.list({ ...params, cursor })),
   };
 
   readonly statements = {

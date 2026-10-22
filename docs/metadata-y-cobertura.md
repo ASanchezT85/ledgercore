@@ -60,7 +60,7 @@ listas del libro:
 { "transaction_keys": ["order_id", "channel"], "account_keys": ["customer_id"] }
 ```
 
-- `transaction_keys` gobierna las transacciones **y los holds** nuevos;
+- `transaction_keys` gobierna las transacciones, los holds **y los movimientos** nuevos;
   `account_keys`, las cuentas nuevas.
 - Una lista `null` u omitida = **sin lista blanca**: se acepta cualquier clave.
   Es el valor de todos los libros, incluidos los que existían antes de la 0017,

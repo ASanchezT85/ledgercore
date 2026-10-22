@@ -154,6 +154,7 @@ type CreateAccountInput struct {
 	NormalBalance domain.NormalBalance
 	AllowNegative *bool             // nil: domain.DefaultAllowNegative(Type)
 	FundClass     *domain.FundClass // nil: domain.DefaultFundClass(Type)
+	Transit       bool              // ADR-019: a transit account, fixed at creation
 	Metadata      map[string]string
 }
 
@@ -204,6 +205,7 @@ func (s *Service) CreateAccount(ctx context.Context, tenantID uuid.UUID, in Crea
 		Status:        domain.AccountActive,
 		AllowNegative: allowNegative,
 		FundClass:     fundClass,
+		Transit:       in.Transit,
 		Metadata:      in.Metadata,
 		CreatedAt:     s.now(),
 	}

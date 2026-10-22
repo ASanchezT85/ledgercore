@@ -175,6 +175,9 @@ type Account struct {
 	AllowNegative bool `json:"allow_negative"`
 	// FundClass says whether the account holds customer funds (see Coverage).
 	FundClass FundClass `json:"fund_class"`
+	// Transit marks an account whose postings make up the transit of the
+	// movements that tag them (ADR-019). Set at creation, never changed.
+	Transit bool `json:"transit"`
 	// Postable is derived, never stored: false when another account of the
 	// ledger lives under this one's path (see IsDescendantPath). Such an
 	// aggregate account cannot receive postings or holds.
