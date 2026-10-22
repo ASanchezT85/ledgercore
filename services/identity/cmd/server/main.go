@@ -126,10 +126,10 @@ func hardeningChecks(cfg config) error {
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
-	if len(os.Args) > 1 && os.Args[1] == "audit-log" {
+	if len(os.Args) > 1 && audit.IsCommand(os.Args[1]) {
 		// Operator tool: print a tenant's audit trail (libs/go/audit).
-		if err := audit.RunCLI(context.Background(), os.Args[2:], schemaName, os.Stdout); err != nil {
-			slog.Error("audit-log", "error", err)
+		if err := audit.RunCommand(context.Background(), os.Args[1], os.Args[2:], schemaName, "identity", os.Stdout); err != nil {
+			slog.Error(os.Args[1], "error", err)
 			os.Exit(1)
 		}
 		return

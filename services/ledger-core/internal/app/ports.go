@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/httpx"
 	"github.com/ASanchezT85/ledgercore/libs/go/money"
 
@@ -172,6 +173,10 @@ type Store interface {
 	// hashed snapshot; Get and List read them back.
 	CreateCoverageSnapshot(ctx context.Context, tenantID, ledgerID uuid.UUID, asOf, now time.Time) (domain.CoverageSnapshot, error)
 	GetCoverageSnapshot(ctx context.Context, tenantID, id uuid.UUID) (domain.CoverageSnapshot, error)
+	// ListAuditLog returns the tenant's audit entries matching f in chain
+	// order; VerifyAuditChain recomputes the tenant's audit hash chain.
+	ListAuditLog(ctx context.Context, tenantID uuid.UUID, f audit.Filter) ([]audit.Entry, error)
+	VerifyAuditChain(ctx context.Context, tenantID uuid.UUID) (audit.Head, []audit.Break, error)
 	// ListCoverageSnapshots pages through a ledger's snapshots, newest first.
 	ListCoverageSnapshots(ctx context.Context, tenantID, ledgerID uuid.UUID, page Page) ([]domain.CoverageSnapshot, error)
 

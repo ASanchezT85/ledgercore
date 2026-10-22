@@ -102,12 +102,18 @@ func getenv(key, fallback string) string {
 // subcommands are the operator tools run inside the container instead of the
 // server: `/ledger-core <name> -flags...`.
 var subcommands = map[string]func(context.Context, []string, io.Writer) error{
-	"rebuild-balances": rebuildBalances, // rebuild.go
-	"verify-chain":     verifyChain,     // chain.go
-	"anchor-heads":     anchorHeads,     // chain.go
-	"audit-log": func(ctx context.Context, args []string, w io.Writer) error {
-		return audit.RunCLI(ctx, args, serviceSchema, w) // libs/go/audit
-	},
+	"rebuild-balances": rebuildBalances,              // rebuild.go
+	"verify-chain":     verifyChain,                  // chain.go
+	"anchor-heads":     anchorHeads,                  // chain.go
+	"audit-log":        auditCommand("audit-log"),    // libs/go/audit
+	"audit-verify":     auditCommand("audit-verify"), // libs/go/audit
+	"audit-heads":      auditCommand("audit-heads"),  // libs/go/audit
+}
+
+func auditCommand(name string) func(context.Context, []string, io.Writer) error {
+	return func(ctx context.Context, args []string, w io.Writer) error {
+		return audit.RunCommand(ctx, name, args, serviceSchema, "ledger-core", w)
+	}
 }
 
 func main() {

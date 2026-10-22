@@ -250,6 +250,34 @@ runbook in [`ledger-hash-chain.md`](ledger-hash-chain.md).
   its entry; re-hashing it moves the break to the next link; a consistently
   rewritten suffix passes the chain check but no longer matches the anchor.
 
+## I-2c · The audit trail is tamper-evident
+
+Every tenant's `audit_log` rows, in each service, have a gap-free `chain_seq`
+(1, 2, 3, … per tenant) and an `entry_hash`: SHA-256 over a documented
+canonical form that includes the previous row's hash. Editing, removing,
+inserting or reordering a row breaks the chain at that link, also for someone
+who can switch the append-only trigger off; rewriting a whole suffix
+consistently is caught against a published anchor (`audit-heads`).
+
+**Enforced by:** DB. The `BEFORE INSERT` trigger `audit_log_chain` assigns the
+link under a per-tenant advisory lock held to COMMIT, so no insert path skips
+it; `UNIQUE (tenant_id, chain_seq)`; `NOT NULL` link columns. Verifier
+`verify_audit_chain` (operator command `audit-verify`, `GET /v1/audit-log/verify`
+in ledger-core). Migration `audit_log_hash_chain` of each service (ledger-core
+`0034`); format and runbook in [`audit-log.md`](audit-log.md).
+
+**Tests:**
+- `TestAuditChainLinksRowsInOrder` - rows are numbered from 1 and linked from
+  the genesis hash; the canonical form rebuilt in Go from the documentation
+  matches the database's, and its SHA-256 is the stored hash.
+- `TestAuditChainIsPerTenant` - two tenants each count from 1.
+- `TestAuditChainDetectsTampering` - an edited row breaks its own hash;
+  re-hashing it moves the break to the next link; a consistently rewritten
+  suffix passes the chain check but no longer matches an earlier head; a
+  deleted row shows as a gap.
+- `TestAuditLogChainsInThisSchema` (identity, webhooks, reconciliation) - the
+  same chain in the other three schemas, tampering included.
+
 ## I-2b · Only posted entries are financial facts; drafts are staging
 
 A *financial fact* is a `transactions` row with `journal_number IS NOT NULL`,

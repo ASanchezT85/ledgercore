@@ -7,6 +7,25 @@ breaking change; each one is listed here explicitly.
 
 ## [Unreleased]
 
+### Added
+
+- **Audit trail hash chain and read endpoint** (6.35, I-2c). Every tenant's
+  `audit_log`, in ledger-core, identity, webhooks and reconciliation, is now a
+  hash chain like the journal's: `chain_seq`, `prev_hash` and `entry_hash`
+  (SHA-256 of `ledgercore.audit.v1`, documented in `docs/audit-log.md`),
+  assigned by a `BEFORE INSERT` trigger under a per-tenant lock. A deleted or
+  edited row, even behind the append-only trigger, shows in the new operator
+  command `audit-verify` (every service); `audit-heads` prints each tenant's
+  head for publishing outside the database, and ledger-core's `anchor-heads`
+  now includes it (`ledgercore.anchor.audit.v1`; `verify-chain` skips those
+  lines, `audit-verify -anchor` checks them). `GET /v1/audit-log` (filters
+  `from`, `to`, `action`, `resource_type`, `resource_id`; paged in chain order)
+  and `GET /v1/audit-log/verify` (`ledger:read`) expose ledger-core's trail;
+  `audit-log` rows gain the three chain fields. Migrations ledger-core `0034`,
+  identity `0012`, webhooks `0006`, reconciliation `0010` chain existing rows in
+  `(occurred_at, id)` order inside the migration. Audited actions of one tenant
+  now serialize on a lock held to commit.
+
 ### Security (7.10)
 
 - **Authentication events are audited and anomalies raise alerts** (7.10 step 5,

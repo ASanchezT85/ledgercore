@@ -109,6 +109,10 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("POST /v1/holds/{id}/capture", write(http.HandlerFunc(h.captureHold)))
 	api.Handle("POST /v1/holds/{id}/release", write(http.HandlerFunc(h.releaseHold)))
 
+	// Audit trail (hash chain, roadmap 6.35).
+	api.Handle("GET /v1/audit-log", read(http.HandlerFunc(h.listAuditLog)))
+	api.Handle("GET /v1/audit-log/verify", read(http.HandlerFunc(h.verifyAuditLog)))
+
 	// Reports.
 	api.Handle("GET /v1/trial-balance", read(http.HandlerFunc(h.trialBalance)))
 	api.Handle("GET /v1/statements", read(http.HandlerFunc(h.statement)))
@@ -117,6 +121,7 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	// Query parameters are as strict as bodies: anything a route does not list
 	// here is a 400 validation_failed (a route absent from the map takes none).
 	strict := httpx.StrictQuery(api, map[string][]string{
+		"GET /v1/audit-log":                       {"from", "to", "action", "resource_type", "resource_id", "limit", "cursor"},
 		"GET /v1/ledgers":                         httpx.WithPage(),
 		"GET /v1/ledgers/{id}/coverage":           {"as_of"},
 		"GET /v1/ledgers/{id}/provider-exposure":  {"as_of"},
