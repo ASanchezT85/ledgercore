@@ -9,6 +9,16 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Console: partial reversal, transaction and statement filters, provider
+  positions** (console, roadmap 7.11, slice 2). The transaction drawer can
+  reverse a posted transaction in full or in part (6.12) with a confirmation
+  step, showing the effective reversal state and what is left to reverse. The
+  transactions page filters by ledger, status, account (a parent covers its
+  subtree) and a metadata pair, server side; the statement drawer takes a
+  period and a metadata pair and shows the account path on parent-account
+  statements (6.7). `/providers` also lists provider positions. No backend
+  change.
+
 - **Console: providers and movements screens** (console, roadmap 7.11, slice 1).
   `/providers` shows the provider exposure and the provider × holder matrix of
   a ledger (6.3) and freezes / unfreezes every account of a provider with a
