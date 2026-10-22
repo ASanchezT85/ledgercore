@@ -129,6 +129,15 @@ func (fakeTxStore) SourceSummaries(context.Context) ([]domain.SourceSummary, err
 func (fakeTxStore) EnsureSource(_ context.Context, s domain.Source) (domain.Source, error) {
 	return s, nil
 }
+func (fakeTxStore) UnresolvedForRows(context.Context, uuid.UUID, []uuid.UUID, []uuid.UUID) ([]domain.Discrepancy, error) {
+	return nil, nil
+}
+func (fakeTxStore) UnresolvedBalanceMismatches(context.Context, uuid.UUID, uuid.UUID, string, time.Time) ([]domain.Discrepancy, error) {
+	return nil, nil
+}
+func (fakeTxStore) UnresolvedBackingBreaks(context.Context, uuid.UUID) ([]domain.Discrepancy, error) {
+	return nil, nil
+}
 func (fakeTxStore) HasOpenDiscrepancy(context.Context, domain.DiscrepancyKind, string) (bool, error) {
 	return false, nil
 }

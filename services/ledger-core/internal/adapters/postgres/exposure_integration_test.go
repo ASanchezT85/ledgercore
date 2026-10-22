@@ -181,7 +181,8 @@ func TestProviderExposureFlagsUnbackedFunds(t *testing.T) {
 
 // The backing sweeper finds ledgers with provider accounts across tenants
 // (provider_ledgers()), and publishes one event per break to the outbox of
-// the ledger's own tenant. A backed ledger publishes nothing.
+// the ledger's own tenant. A backed ledger publishes no break; every pass
+// publishes one checked event per ledger, healthy or not (6.24).
 func TestSweepProviderBackingPublishesBreaks(t *testing.T) {
 	s, pool := newTestStore(t)
 	backed := newExposureFixture(t, s)
@@ -205,6 +206,12 @@ func TestSweepProviderBackingPublishesBreaks(t *testing.T) {
 
 	if _, err := leaky.svc.SweepProviderBacking(context.Background()); err != nil {
 		t.Fatalf("sweep: %v", err)
+	}
+	if n := countOutbox(t, pool, backed.tenantID, events.TopicProviderBackingChecked); n != 1 {
+		t.Errorf("backed ledger published %d checked events, want 1 (an empty pass)", n)
+	}
+	if n := countOutbox(t, pool, leaky.tenantID, events.TopicProviderBackingChecked); n != 1 {
+		t.Errorf("leaky ledger published %d checked events, want 1", n)
 	}
 	if n := countOutbox(t, pool, leaky.tenantID, events.TopicProviderBackingBroken); n != 2 {
 		t.Errorf("leaky ledger published %d break events, want 2 (shortfall + negative custody)", n)

@@ -962,6 +962,36 @@ and margin 2.70), `TestCloseRecordsResidualAndCorrectClearsIt`,
 
 ---
 
+## I-15 · A corrected discrepancy is closed by the system, once, with its cause linked
+
+A reconciliation exception whose cause was corrected does not wait for a person
+to close it. Each of these resolves it in the same database transaction as the
+write that corrected the cause (roadmap 6.24):
+
+- `missing_internal` / `missing_external`: a run pairs the statement row (or the
+  mirror entry) the exception names; `details.resolved_by` is the run and match.
+- `balance_mismatch`: a later custody snapshot for the same account and asset
+  agrees with the ledger; `resolved_by` is that snapshot.
+- `provider_backing_break`: a `ledger.provider_backing.checked` pass over the
+  ledger no longer lists the break (the ledger sends one per pass, healthy or
+  not, so a ledger that is down closes nothing).
+- `movement_transit_residual` / `movement_stale`: the movement events of
+  ADR-019 (`transit_cleared`, `closed`).
+
+The close sets `status = resolved`, `resolved_at`, `details.auto_resolved = true`
+and `details.resolved_by`, and writes a `discrepancy.update` audit row by the
+system. It is idempotent: an exception already resolved is never touched again,
+so a repeated run, snapshot or event changes nothing. A break that comes back
+after being closed opens a new exception, never reopens the old one.
+`amount_mismatch`, `duplicate` and `settlement_mismatch` are not auto-closed:
+their rows are disputed or final, so a person decides.
+
+**Enforced by:** App. `autoResolve` is the only path; every trigger runs inside
+the tenant transaction that wrote the correction.
+
+**Tests:** `TestCorrectedDiscrepanciesCloseThemselves`,
+`TestMovementTransitResidualOpensAndResolves`.
+
 ## What is deliberately *not* an invariant
 
 - **Exactly-once webhook delivery.** At-least-once, always.
