@@ -101,6 +101,7 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	// Staged movements (ADR-019): one operation from open to a terminal status.
 	api.Handle("POST /v1/movements", write(http.HandlerFunc(h.openMovement)))
 	api.Handle("GET /v1/movements", read(http.HandlerFunc(h.listMovements)))
+	api.Handle("GET /v1/movements/summary", read(http.HandlerFunc(h.summarizeMovements)))
 	api.Handle("GET /v1/movements/{id}", read(http.HandlerFunc(h.getMovement)))
 	api.Handle("POST /v1/movements/{id}/close", write(http.HandlerFunc(h.closeMovement)))
 
@@ -135,6 +136,7 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 		"GET /v1/adjustment-requests":             httpx.WithPage("ledger_id", "status"),
 		"GET /v1/posting-rules":                   httpx.WithPage("ledger_id", "event_type"),
 		"GET /v1/movements":                       httpx.WithPage("ledger_id", "status", "type", "reference", "opened_before", "opened_after"),
+		"GET /v1/movements/summary":               {"ledger_id", "from", "to"},
 		"GET /v1/trial-balance":                   {"ledger_id", "from", "as_of"},
 		"GET /v1/statements":                      httpx.WithPage("account_id", "from", "to", "metadata_key", "metadata_value"),
 	})

@@ -28,6 +28,20 @@ breaking change; each one is listed here explicitly.
   A fee a provider kept out of customer money (roadmap E1) now shows at the
   provider that received less. No migration.
 
+- **Staged movements, step 6: margin, summary and returns** (ledger-core,
+  roadmap 6.36, [ADR-019](docs/adr/ADR-019-staged-movements.md) §5, §6).
+  `GET /v1/movements/{id}` and `GET /v1/movements` return `figures` per asset
+  (`transit`, `revenue`, `cost`, `margin`; revenue and cost add the
+  movement's returns) and `parent_movement_id`. `POST /v1/movements` takes
+  `parent_movement_id` to open a return of a completed movement, built on
+  the partial linked reversal of 6.12. New `GET /v1/movements/summary` sums
+  closed movements by type and asset over `[from, to)` on `closed_at`.
+  Migration ledger-core `0037` (index on `parent_movement_id`). Acceptance:
+  the replay of the 1,739 orders rerun with movements and **one** transit
+  account (was 1,658) leaves 0 of 1,412 terminal movements with transit, and
+  the summary's revenue matches the replay's to the cent; the claim is also
+  pinned by a golden test, `TestReplayOneTransitAccount`.
+
 - **Per-holder history and metadata queries** (ledger-core, roadmap 6.7).
   `GET /v1/statements` and `GET /v1/accounts/{id}/entries` accept a parent
   account and cover its whole subtree; statement entries now carry

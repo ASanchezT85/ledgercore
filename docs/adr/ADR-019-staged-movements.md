@@ -439,3 +439,34 @@ Two variants of (c) were rejected:
    /v1/movements/summary`, `parent_movement_id` and return movements (partial
    amounts once 6.12 lands). Acceptance: rerun the replay with movements
    instead of 1,658 transit accounts and get the same C2 result (0 of 1,412).
+   **Done** (migration `0037`, an index on `parent_movement_id`). As built:
+   - **Figures** are computed on read, one query per page: per asset,
+     `transit` (the movement's own, as I-14 judges it), and `revenue`, `cost`
+     and `margin` over its transactions and its returns', status `posted` or
+     `reversed`. A reversal counts where it is tagged; an untagged reversal of
+     a movement's write is not counted (a reversal never inherits the
+     original's movement, step 2).
+   - **Returns** are one level deep: the parent must be `completed` (else
+     `409 movement_stage_invalid`) and cannot itself be a return (400); a
+     chargeback of a refund is a new return of the original. The parent is
+     read `FOR KEY SHARE` while the return opens. `parent_movement_id` joins
+     the open fingerprint with `omitempty`, so movements opened before keep
+     their hash.
+   - **Summary** (`GET /v1/movements/summary`) sums each closed movement's own
+     figures by `type` and asset, so returns show under their own type and
+     nothing is counted twice.
+   - **Acceptance.** The replay's claim is pinned by a golden test,
+     `TestReplayOneTransitAccount`: 40 operations share one transit account;
+     every terminal one reads `transit = 0` from its own figures, the open
+     ones add up to the account's balance, and the summary gives the margin
+     booked. `TestMovementReturnAndFigures` is the general flow's remittance
+     refunded in half (parent margin 2.70 → 1.35).
+   - **Full replay rerun** (2026-10-22, the 1,739 orders of the replay in
+     `ledgercore-cashela-sims`, adapted to open one movement per order and tag
+     every write): with **one** transit account instead of 1,658, **0 of
+     1,412** terminal movements hold transit or a residual, the 246 open ones
+     hold 4,980,389.47 USD (the shared account's balance, the same figure as
+     before), and `GET /v1/movements/summary` gives revenue 14,715.68 USD
+     (fee 11,075.90 + spread 3,634.53 + markup 5.25, to the cent) and cost
+     4,000.88 (provider fees 3,999.44 plus 1.44 of FX loss, also an expense
+     account) by service, which the replayer had to compute by itself.

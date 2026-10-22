@@ -84,6 +84,49 @@ type Movement struct {
 	// StaleAt is when the sweeper found the movement open past its ledger's
 	// stale_movement_after and emitted ledger.movement.stale (ADR-019 §8).
 	StaleAt *time.Time `json:"stale_at,omitempty"`
+	// ParentMovementID is set on a return or chargeback: a new movement that
+	// undoes part or all of a completed one (ADR-019 §6).
+	ParentMovementID *uuid.UUID `json:"parent_movement_id,omitempty"`
+	// Figures are derived on read (ADR-019 §5), per asset; nil when not read.
+	Figures []MovementFigures `json:"-"`
+}
+
+// MovementFigures is what one movement did in one asset (ADR-019 §5). Transit
+// is the movement's own; Revenue (net credits on revenue accounts) and Cost
+// (net debits on expense accounts) add those of its return movements, so a
+// refunded operation shows its net margin.
+type MovementFigures struct {
+	Asset   string
+	Transit int64
+	Revenue int64
+	Cost    int64
+}
+
+// Margin is revenue minus cost.
+func (f MovementFigures) Margin() int64 { return f.Revenue - f.Cost }
+
+// MovementSummaryRow sums the figures of the movements of one type closed in a
+// period, in one asset. Each movement counts its own writes only, so a return
+// shows under its own type and nothing is counted twice.
+type MovementSummaryRow struct {
+	Type      string
+	Asset     string
+	Movements int64
+	Revenue   int64
+	Cost      int64
+}
+
+// CheckReturnParent judges the movement a return names as its parent: only a
+// completed movement is returned, and a return is not returned again (a
+// chargeback of a refund is a new return of the original).
+func CheckReturnParent(parent Movement) error {
+	if parent.ParentMovementID != nil {
+		return fmt.Errorf("%w: movement %s is itself a return", ErrReturnParent, parent.ID)
+	}
+	if parent.Status != MovementCompleted {
+		return fmt.Errorf("%w: movement %s is %s; only a completed movement is returned", ErrMovementStageInvalid, parent.ID, parent.Status)
+	}
+	return nil
 }
 
 // MovementStage is the step of a movement a write belongs to (ADR-019 §2).
@@ -175,6 +218,8 @@ var (
 	// zero, paying out or booking more than was captured. Maps to 422
 	// movement_transit_overdrawn.
 	ErrMovementTransitOverdrawn = errors.New("domain: the movement's transit would go negative")
+	// ErrReturnParent: parent_movement_id names a return. Maps to 400.
+	ErrReturnParent = errors.New("domain: a return's parent cannot be a return")
 )
 
 // Check validates the shape of a reference: a movement id and a known stage.

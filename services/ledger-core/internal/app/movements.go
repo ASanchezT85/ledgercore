@@ -6,6 +6,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -20,6 +21,8 @@ type OpenMovementInput struct {
 	Reference      string
 	FXQuoteID      *uuid.UUID
 	Metadata       map[string]string
+	// ParentMovementID makes this a return of a completed movement (ADR-019 §6).
+	ParentMovementID *uuid.UUID
 }
 
 // OpenMovement opens a staged movement (ADR-019) in status open. The same key
@@ -38,6 +41,9 @@ func (s *Service) OpenMovement(ctx context.Context, tenantID uuid.UUID, in OpenM
 	if len(in.Reference) > domain.MaxMovementReference {
 		return domain.Movement{}, false, fmt.Errorf("%w: reference must be at most %d characters", ErrValidation, domain.MaxMovementReference)
 	}
+	if in.ParentMovementID != nil && *in.ParentMovementID == uuid.Nil {
+		return domain.Movement{}, false, fmt.Errorf("%w: parent_movement_id must be a movement id", ErrValidation)
+	}
 	if in.FXQuoteID != nil && *in.FXQuoteID == uuid.Nil {
 		return domain.Movement{}, false, fmt.Errorf("%w: fx_quote_id must be a quote id", ErrValidation)
 	}
@@ -52,8 +58,16 @@ func (s *Service) OpenMovement(ctx context.Context, tenantID uuid.UUID, in OpenM
 	return s.store.OpenMovement(ctx, domain.Movement{
 		ID: id, TenantID: tenantID, LedgerID: in.LedgerID, IdempotencyKey: in.IdempotencyKey,
 		Type: in.Type, Reference: in.Reference, Status: domain.MovementOpen, FXQuoteID: in.FXQuoteID,
-		OpenedAt: now, LastStageAt: now, Metadata: in.Metadata,
+		OpenedAt: now, LastStageAt: now, Metadata: in.Metadata, ParentMovementID: in.ParentMovementID,
 	})
+}
+
+// SummarizeMovements sums the movements closed in [from, to) by type and asset.
+func (s *Service) SummarizeMovements(ctx context.Context, tenantID uuid.UUID, ledgerID *uuid.UUID, from, to *time.Time) ([]domain.MovementSummaryRow, error) {
+	if from != nil && to != nil && !from.Before(*to) {
+		return nil, fmt.Errorf("%w: from must be before to", ErrValidation)
+	}
+	return s.store.SummarizeMovements(ctx, tenantID, ledgerID, from, to)
 }
 
 // GetMovement fetches one movement.
