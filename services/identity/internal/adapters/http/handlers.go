@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ASanchezT85/ledgercore/libs/go/httpx"
+	"github.com/ASanchezT85/ledgercore/libs/go/ident"
 	"github.com/ASanchezT85/ledgercore/services/identity/internal/app"
 	"github.com/ASanchezT85/ledgercore/services/identity/internal/domain"
 )
@@ -234,11 +235,20 @@ func (s *Server) handleIssueToken(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "api_key is required")
 		return
 	}
+	// ADR-022: the old single-value keys are on a sunset clock.
+	if ident.LegacyRetired(time.Now()) {
+		httpx.WriteError(w, r, http.StatusUnauthorized, httpx.CodeLegacyCredentialRetired,
+			"api keys exchanged for a token were retired; create an API credential (key + secret) and sign each request")
+		return
+	}
 	token, err := s.svc.IssueToken(r.Context(), req.APIKey)
 	if err != nil {
 		writeServiceError(w, r, err)
 		return
 	}
+	ident.MarkLegacy(w)
+	slog.Warn("deprecated api key used for token exchange", "sunset", ident.LegacySunset.Format(time.DateOnly),
+		"request_id", httpx.RequestIDFromContext(r.Context()))
 	httpx.WriteJSON(w, http.StatusOK, token)
 }
 

@@ -1,0 +1,314 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/ASanchezT85/ledgercore/libs/go/httpx"
+	"github.com/ASanchezT85/ledgercore/libs/go/reqsig"
+	"github.com/ASanchezT85/ledgercore/services/identity/internal/domain"
+	"github.com/ASanchezT85/ledgercore/services/identity/internal/keycrypt"
+)
+
+// CredentialRepository persists API credentials and the nonces of signed
+// requests.
+type CredentialRepository interface {
+	CreateCredential(ctx context.Context, c domain.APICredential) error
+	// GetCredentialByAPIKey returns domain.ErrNotFound for an unknown key id.
+	GetCredentialByAPIKey(ctx context.Context, apiKey string) (domain.APICredential, error)
+	GetCredential(ctx context.Context, id uuid.UUID) (domain.APICredential, error)
+	ListCredentials(ctx context.Context, tenantID uuid.UUID) ([]domain.APICredential, error)
+	// RotateCredential inserts next and, in the same transaction, ends prev's
+	// term at prevExpiresAt and links it to next.
+	RotateCredential(ctx context.Context, prev uuid.UUID, prevExpiresAt time.Time, next domain.APICredential) error
+	RevokeCredential(ctx context.Context, id uuid.UUID) error
+	// ConsumeNonce records (credentialID, nonce) and reports false when it was
+	// already recorded: the replay guard.
+	ConsumeNonce(ctx context.Context, credentialID uuid.UUID, nonce string, expiresAt time.Time) (bool, error)
+	PurgeNonces(ctx context.Context, now time.Time) (int64, error)
+}
+
+// SignatureError is a verification failure with its stable API code.
+type SignatureError struct {
+	Code   string
+	Status int
+	Msg    string
+}
+
+func (e *SignatureError) Error() string { return e.Code + ": " + e.Msg }
+
+func sigErr(status int, code, msg string) *SignatureError {
+	return &SignatureError{Code: code, Status: status, Msg: msg}
+}
+
+// ErrCredentialsDisabled: no master key, so secrets cannot be sealed or opened.
+var ErrCredentialsDisabled = errors.New("api credentials need LEDGERCORE_MASTER_KEY")
+
+// CredentialService issues, rotates, revokes and verifies API credentials.
+type CredentialService struct {
+	repo    CredentialRepository
+	tenants TenantRepository
+	cipher  *keycrypt.Cipher
+	now     func() time.Time
+}
+
+// NewCredentialService wires the service. A nil cipher is allowed (credentials
+// then cannot be created or verified: fail closed).
+func NewCredentialService(repo CredentialRepository, tenants TenantRepository, cipher *keycrypt.Cipher) *CredentialService {
+	return &CredentialService{repo: repo, tenants: tenants, cipher: cipher,
+		now: func() time.Time { return time.Now().UTC() }}
+}
+
+// CredentialInput is the request to create a credential.
+type CredentialInput struct {
+	Environment string
+	Name        string
+	Scopes      []string
+	// ExpiresInDays defaults to 180 and may not exceed 365.
+	ExpiresInDays int
+}
+
+func normalizeCredential(name string, requested []string, expiresInDays int) (string, []string, time.Duration, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 255 {
+		return "", nil, 0, ValidationError{Msg: "name is required and must be at most 255 characters"}
+	}
+	if len(requested) == 0 {
+		return "", nil, 0, ValidationError{Msg: "scopes is required: list the scopes this credential may use (none are granted by default)"}
+	}
+	scopes, err := normalizeScopes(requested)
+	if err != nil {
+		return "", nil, 0, err
+	}
+	ttl := domain.CredentialDefaultTTL
+	if expiresInDays != 0 {
+		if expiresInDays < 1 || time.Duration(expiresInDays)*24*time.Hour > domain.CredentialMaxTTL {
+			return "", nil, 0, ValidationError{Msg: "expires_in_days must be between 1 and 365"}
+		}
+		ttl = time.Duration(expiresInDays) * 24 * time.Hour
+	}
+	return name, scopes, ttl, nil
+}
+
+// mint builds a credential and its plaintext secret.
+func (s *CredentialService) mint(tenantID uuid.UUID, environment, name, actor string, scopes []string, ttl time.Duration) (domain.APICredential, string, error) {
+	if s.cipher == nil {
+		return domain.APICredential{}, "", ErrCredentialsDisabled
+	}
+	apiKey, secret, err := domain.NewCredentialPair(environment)
+	if err != nil {
+		return domain.APICredential{}, "", err
+	}
+	id, err := uuid.NewV7()
+	if err != nil {
+		return domain.APICredential{}, "", fmt.Errorf("app: generate credential id: %w", err)
+	}
+	sealed, err := s.cipher.Encrypt(secret, id.String())
+	if err != nil {
+		return domain.APICredential{}, "", err
+	}
+	now := s.now()
+	return domain.APICredential{
+		ID: id, TenantID: tenantID, Environment: environment, Name: name, APIKey: apiKey,
+		SecretEnc: sealed, Scopes: scopes, AllowedCIDRs: []string{}, CreatedBy: actor,
+		CreatedAt: now, ExpiresAt: now.Add(ttl),
+	}, secret, nil
+}
+
+// Create issues a credential for a tenant. The returned secret is shown to the
+// caller exactly once; only its sealed form is stored.
+func (s *CredentialService) Create(ctx context.Context, tenantID uuid.UUID, actor string, in CredentialInput) (domain.APICredential, string, error) {
+	if !domain.ValidEnvironment(in.Environment) {
+		return domain.APICredential{}, "", ValidationError{Msg: "environment must be sandbox or live"}
+	}
+	name, scopes, ttl, err := normalizeCredential(in.Name, in.Scopes, in.ExpiresInDays)
+	if err != nil {
+		return domain.APICredential{}, "", err
+	}
+	if _, err := s.tenants.GetTenant(ctx, tenantID); err != nil {
+		return domain.APICredential{}, "", err
+	}
+	c, secret, err := s.mint(tenantID, in.Environment, name, actor, scopes, ttl)
+	if err != nil {
+		return domain.APICredential{}, "", err
+	}
+	if err := s.repo.CreateCredential(ctx, c); err != nil {
+		return domain.APICredential{}, "", err
+	}
+	return c, secret, nil
+}
+
+// List returns a tenant's credentials, newest first. Secrets are never included.
+func (s *CredentialService) List(ctx context.Context, tenantID uuid.UUID) ([]domain.APICredential, error) {
+	return s.repo.ListCredentials(ctx, tenantID)
+}
+
+// Rotate issues a successor with the same name, environment and scopes and ends
+// the old credential's term at now+overlap, so both work during the overlap.
+// overlap 0 means domain.RotationDefaultOverlap. A credential that is revoked,
+// expired or already rotated cannot be rotated.
+func (s *CredentialService) Rotate(ctx context.Context, tenantID, id uuid.UUID, actor string, overlap time.Duration, expiresInDays int) (domain.APICredential, string, error) {
+	prev, err := s.repo.GetCredential(ctx, id)
+	if err != nil {
+		return domain.APICredential{}, "", err
+	}
+	if prev.TenantID != tenantID {
+		return domain.APICredential{}, "", domain.ErrNotFound
+	}
+	now := s.now()
+	if !prev.Usable(now) {
+		return domain.APICredential{}, "", ValidationError{Msg: "only an active credential can be rotated; create a new one"}
+	}
+	if prev.RotatedTo != nil {
+		return domain.APICredential{}, "", ValidationError{Msg: "this credential was already rotated"}
+	}
+	if overlap == 0 {
+		overlap = domain.RotationDefaultOverlap
+	}
+	if overlap < 0 || overlap > domain.RotationMaxOverlap {
+		return domain.APICredential{}, "", ValidationError{Msg: "overlap_seconds must be between 0 and 604800 (7 days)"}
+	}
+	_, _, ttl, err := normalizeCredential(prev.Name, prev.Scopes, expiresInDays)
+	if err != nil {
+		return domain.APICredential{}, "", err
+	}
+	next, secret, err := s.mint(prev.TenantID, prev.Environment, prev.Name, actor, prev.Scopes, ttl)
+	if err != nil {
+		return domain.APICredential{}, "", err
+	}
+	next.AllowedCIDRs = prev.AllowedCIDRs
+	end := now.Add(overlap)
+	if end.After(prev.ExpiresAt) {
+		end = prev.ExpiresAt // rotating never extends the old term
+	}
+	if err := s.repo.RotateCredential(ctx, prev.ID, end, next); err != nil {
+		return domain.APICredential{}, "", err
+	}
+	return next, secret, nil
+}
+
+// Revoke ends a credential immediately. Revoking twice is a no-op.
+func (s *CredentialService) Revoke(ctx context.Context, tenantID, id uuid.UUID) error {
+	c, err := s.repo.GetCredential(ctx, id)
+	if err != nil {
+		return err
+	}
+	if c.TenantID != tenantID {
+		return domain.ErrNotFound
+	}
+	return s.repo.RevokeCredential(ctx, id)
+}
+
+// PurgeNonces deletes the nonces past their retention.
+func (s *CredentialService) PurgeNonces(ctx context.Context) (int64, error) {
+	return s.repo.PurgeNonces(ctx, s.now())
+}
+
+// RunNonceSweeper purges expired nonces every interval until ctx ends.
+func (s *CredentialService) RunNonceSweeper(ctx context.Context, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if n, err := s.PurgeNonces(ctx); err != nil {
+				slog.Warn("purge signature nonces failed", "error", err)
+			} else if n > 0 {
+				slog.Info("purged expired signature nonces", "count", n)
+			}
+		}
+	}
+}
+
+// dummySecret keeps the cost of an unknown key id equal to a known one.
+const dummySecret = "as_sandbox_timing_equalizer_dummy_secret_not_a_credential"
+
+// Verify checks a signed request's material (ADR-022). The order matters:
+// everything that reveals the state of a credential (revoked, expired, wrong
+// environment, skew) is decided only after the HMAC proves the caller holds the
+// secret, and the nonce is consumed last so that an unauthenticated caller can
+// never burn one.
+func (s *CredentialService) Verify(ctx context.Context, in reqsig.VerifyRequest) (reqsig.VerifyResponse, error) {
+	bad := sigErr(http.StatusUnauthorized, httpx.CodeSignatureInvalid, "the request signature is invalid")
+
+	if s.cipher == nil {
+		return reqsig.VerifyResponse{}, sigErr(http.StatusServiceUnavailable, httpx.CodeServiceUnavailable, "api credentials are not configured")
+	}
+	if in.Signature == "" || in.Nonce == "" || in.Timestamp == "" || in.APIKey == "" {
+		return reqsig.VerifyResponse{}, sigErr(http.StatusUnauthorized, httpx.CodeSignatureMissing, "X-Api-Key, X-Timestamp, X-Nonce and X-Signature are all required")
+	}
+	if !domain.ValidAPIKeyID(in.APIKey) || !reqsig.ValidNonce(in.Nonce) || len(in.BodySHA256) != 64 {
+		return reqsig.VerifyResponse{}, bad
+	}
+	if _, err := strconv.ParseInt(in.Timestamp, 10, 64); err != nil {
+		return reqsig.VerifyResponse{}, bad
+	}
+
+	cred, err := s.repo.GetCredentialByAPIKey(ctx, in.APIKey)
+	found := err == nil
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return reqsig.VerifyResponse{}, fmt.Errorf("app: load credential: %w", err)
+	}
+	secret := dummySecret
+	if found {
+		if secret, err = s.cipher.Decrypt(cred.SecretEnc, cred.ID.String()); err != nil {
+			return reqsig.VerifyResponse{}, fmt.Errorf("app: open credential %s: %w", cred.ID, err)
+		}
+	}
+	canonical, err := reqsig.Canonical(in.Request)
+	if err != nil {
+		return reqsig.VerifyResponse{}, bad
+	}
+	if !reqsig.Valid(secret, canonical, in.Signature) || !found {
+		return reqsig.VerifyResponse{}, bad
+	}
+
+	// The caller holds the secret: say precisely why it is refused.
+	now := s.now()
+	switch {
+	case cred.Revoked():
+		return reqsig.VerifyResponse{}, sigErr(http.StatusUnauthorized, httpx.CodeCredentialRevoked, "this credential was revoked")
+	case cred.Expired(now):
+		return reqsig.VerifyResponse{}, sigErr(http.StatusUnauthorized, httpx.CodeCredentialExpired, "this credential expired; rotate or create a new one")
+	case in.Environment != "" && in.Environment != cred.Environment:
+		return reqsig.VerifyResponse{}, sigErr(http.StatusForbidden, httpx.CodeEnvironmentMismatch,
+			"this credential belongs to the "+cred.Environment+" environment, not "+in.Environment)
+	}
+	if err := reqsig.CheckTimestamp(in.Timestamp, now); err != nil {
+		return reqsig.VerifyResponse{}, sigErr(http.StatusUnauthorized, httpx.CodeTimestampSkew, "X-Timestamp must be within 300 seconds of the server clock")
+	}
+	tenant, err := s.tenants.GetTenant(ctx, cred.TenantID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return reqsig.VerifyResponse{}, bad
+		}
+		return reqsig.VerifyResponse{}, fmt.Errorf("app: load tenant: %w", err)
+	}
+	if !tenant.Active() {
+		return reqsig.VerifyResponse{}, sigErr(http.StatusUnauthorized, httpx.CodeUnauthorized, "the tenant is not active")
+	}
+	fresh, err := s.repo.ConsumeNonce(ctx, cred.ID, in.Nonce, now.Add(reqsig.NonceTTL))
+	if err != nil {
+		return reqsig.VerifyResponse{}, fmt.Errorf("app: consume nonce: %w", err)
+	}
+	if !fresh {
+		return reqsig.VerifyResponse{}, sigErr(http.StatusUnauthorized, httpx.CodeNonceReused, "this X-Nonce was already used; send a new one per request")
+	}
+	return reqsig.VerifyResponse{
+		CredentialID: cred.ID.String(), TenantID: cred.TenantID.String(),
+		Environment: cred.Environment, Scopes: cred.Scopes,
+	}, nil
+}

@@ -32,6 +32,14 @@ al cliente sólo le llega `internal`.
 | `invalid_cursor` | 400 | El `?cursor=` de paginación no es un cursor emitido por la API. Usa siempre el `next_cursor` literal de la página anterior. |
 | `unauthorized` | 401 | Credenciales ausentes o inválidas (token faltante/expirado, API key desconocida o revocada, tenant sin contexto, token de admin incorrecto). |
 | `forbidden` | 403 | Autenticado pero sin permiso para la operación (reservado; hoy los scopes se validan de forma binaria en el gateway). |
+| `signature_missing` | 401 | Una petición firmada (ADR-022) no trae las cuatro cabeceras `X-Api-Key`, `X-Timestamp`, `X-Nonce` y `X-Signature`. |
+| `signature_invalid` | 401 | La firma no corresponde: método, host, ruta, query, `Idempotency-Key` o cuerpo distintos de los firmados, llave desconocida, secreto equivocado, nonce con formato inválido o escape `%` malformado. El mensaje no dice cuál de ellos, a propósito. |
+| `timestamp_skew` | 401 | `X-Timestamp` está a más de 300 s del reloj del servidor (en cualquier sentido). Sincroniza el reloj del cliente (NTP) y vuelve a firmar. |
+| `nonce_reused` | 401 | Ese `X-Nonce` ya se usó con esa credencial en los últimos 600 s: es un replay, o el cliente reintenta con el mismo nonce. Cada intento lleva un nonce nuevo (y, si es una operación de dinero, la misma `Idempotency-Key`). |
+| `credential_expired` | 401 | La credencial pasó su `expires_at`. Se revela solo a quien firma bien (conoce el secreto). Rota o crea otra. |
+| `credential_revoked` | 401 | La credencial fue revocada. Se revela solo a quien firma bien. |
+| `environment_mismatch` | 403 | La credencial es de otro ambiente que el despliegue (`sandbox` contra producción o al revés). Las credenciales están selladas por ambiente. |
+| `legacy_credential_retired` | 401 | Las API keys antiguas `lk_…` (intercambio por token) llegaron a su fecha de retiro (2027-02-01) o el operador las apagó con `LEDGERCORE_LEGACY_API_KEYS=deny`. Crea una credencial llave + secreto y firma cada petición. |
 | `not_found` | 404 | El recurso no existe dentro del tenant. |
 | `conflict` | 409 | Conflicto de unicidad (slug/nombre duplicado) o de estado del ciclo de vida (postear una transacción revertida, reintentar una entrega no reintentable, cambiar una cuenta cerrada, cerrar una cuenta con saldo, holds o drafts pendientes). |
 | `idempotency_conflict` | 409 | Reservado: misma idempotency key con un payload distinto. Hoy la reutilización de una key devuelve la respuesta original con la cabecera `X-Idempotent-Replay: true`. |
@@ -55,7 +63,7 @@ al cliente sólo le llega `internal`.
 | `metadata_key_not_allowed` | 422 | La clave no está en la lista blanca del libro (`PUT /v1/ledgers/{id}/metadata-policy`). |
 | `rate_limited` | 429 | Se superó un límite de uso (p. ej. cupo diario de signups sandbox). |
 | `internal` | 500 | Error inesperado; el detalle sólo está en los logs, correlacionable por `request_id`. |
-| `service_unavailable` | 503 | Dependencia caída (base de datos) o funcionalidad no configurada (admin token ausente). Reintenta con backoff. |
+| `service_unavailable` | 503 | Dependencia caída (base de datos) o funcionalidad no configurada (admin token ausente). En una petición firmada también: identity no responde o no está configurado el `LEDGERCORE_INTERNAL_TOKEN` (la verificación falla cerrada; nunca se acepta sin verificar). Reintenta con backoff. |
 
 Los códigos son un contrato: no se renombran ni se eliminan. Añadir un código
 nuevo requiere actualizar este documento y los contratos OpenAPI.

@@ -21,7 +21,10 @@ validen tokens con `libs/go/ident.RequireAuth`. Decisión: [ADR-021](../../docs/
 | `GET /v1/tenants/{id}` | Admin | Obtiene un tenant. |
 | `POST /v1/api-keys` | Admin | Crea una API key `{tenant_id, environment, name}`. El secreto se devuelve **una sola vez**. |
 | `DELETE /v1/api-keys/{id}` | Admin | Revoca una API key (idempotente). |
-| `POST /v1/auth/token` | Pública | Intercambia `{api_key}` por un JWT EdDSA de 15 minutos (integraciones). |
+| `POST /v1/auth/token` | Pública | **Deprecado (retiro 2027-02-01).** Intercambia una API key `lk_…` por un JWT EdDSA de 15 minutos. Responde `Deprecation` y `Sunset`. |
+| `GET/POST /v1/api-credentials` · `POST …/{id}/rotate` · `DELETE …/{id}` | Sesión (+ CSRF) | Credenciales llave + secreto: lista, crea (el `api_secret` sale una sola vez), rota con ventana de solapamiento y revoca. Solo `owner` y `admin`. |
+| `POST /v1/tenants/{id}/api-credentials` · `DELETE …/{credential_id}` | Admin | Crea / revoca credenciales sin pasar por la consola (bootstrap, incidentes). |
+| `POST /internal/v1/signatures/verify` | `X-Internal-Token` | Lo llaman los otros servicios para verificar la firma de cada petición (ADR-022). **No** lo publica el gateway. |
 | `POST /v1/tenants/{id}/owner-invitations` | Admin | Invita al primer `owner` del tenant `{email}`. |
 | `POST /v1/auth/login` | Consola | `{email, password}` → sesión (cookie `lc_session`) + `csrf_token`. |
 | `POST /v1/auth/logout` | Sesión + CSRF | Cierra la sesión. |
@@ -54,6 +57,35 @@ Los errores siguen el contrato de la plataforma:
   el timing.
 - SHA-256 (y no un KDF lento) es correcto aquí porque el secreto tiene ~190
   bits de entropía aleatoria; no es una contraseña humana.
+
+## Credenciales de API (llave + secreto)
+
+Es la credencial de las integraciones ([ADR-022](../../docs/adr/ADR-022-signed-requests-with-api-credentials.md)):
+
+- `api_key` pública (`ak_<env>_<20>`) y `api_secret` (`as_<env>_<48>`, ~286 bits).
+  El secreto se devuelve **una sola vez** (`Cache-Control: no-store`) y se guarda
+  **cifrado** con `LEDGERCORE_MASTER_KEY` (AES-256-GCM, dato adicional = id de la
+  credencial), no con hash, porque el servidor debe recalcular el HMAC. Sin
+  master key no se pueden crear credenciales y toda firma falla cerrada.
+- Cada petición lleva `X-Api-Key`, `X-Timestamp`, `X-Nonce` y `X-Signature`.
+  El servicio que la recibe manda a `POST /internal/v1/signatures/verify` solo el
+  material de la firma y el hash del cuerpo (nunca el cuerpo ni el secreto);
+  identity busca la credencial **en la base en cada petición** (revocación y
+  vencimiento inmediatos), recalcula el HMAC en tiempo constante y consume el
+  nonce con un `INSERT` atómico (`signature_nonces`, PK `(credential_id, nonce)`,
+  retención 600 s) que vale para cualquier réplica.
+- Orden de las comprobaciones: formato → llave → HMAC → (solo entonces)
+  revocada, vencida, ambiente, ventana de ±300 s, tenant activo → nonce. Quien
+  no conoce el secreto nunca averigua el estado de una llave ni gasta nonces.
+- Sellada por ambiente: el despliegue declara `LEDGERCORE_API_ENVIRONMENT` en
+  cada servicio y una credencial `sandbox` contra producción es
+  `environment_mismatch` (403); además el ambiente va dentro de la llave y el
+  host dentro de lo firmado.
+- Alcances (`scopes`) obligatorios y cerrados; vencimiento 180 días por defecto
+  (365 máx.); rotación con solapamiento (24 h por defecto, 7 días máx.).
+  `allowed_cidrs` ya existe en el modelo y **no** se aplica todavía (7.7).
+- Los vectores normativos del canonical están en
+  `contracts/test-vectors/request-signatures.json`; el código en `libs/go/reqsig`.
 
 ## Usuarios de consola
 
@@ -200,6 +232,9 @@ no hay outbox ni conexión NATS aquí.
 
 Ver [.env.example](.env.example). Resumen: `LEDGERCORE_HTTP_ADDR` (default
 `:8082`), `LEDGERCORE_DATABASE_URL` (requerida), `LEDGERCORE_ADMIN_TOKEN`,
+`LEDGERCORE_MASTER_KEY` (cifra las claves de firma JWT y los secretos de las credenciales),
+`LEDGERCORE_INTERNAL_TOKEN` (cómo se autentican los otros servicios en `/internal`; sin él la
+verificación responde 503), `LEDGERCORE_LEGACY_API_KEYS` (`deny` apaga el intercambio de `lk_…` antes del 2027-02-01),
 `LEDGERCORE_AUTO_MIGRATE`, `LEDGERCORE_CONSOLE_URL` (base de los enlaces de los
 emails; default `http://localhost:3000`), `LEDGERCORE_TRUST_FORWARDED_FOR`
 (`true` solo si identity queda detrás del gateway/consola) y

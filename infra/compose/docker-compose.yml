@@ -170,6 +170,10 @@ services:
       LEDGERCORE_AUTH_DISABLED: "true"
       # Bootstrap token for system-level endpoints (create tenants/API keys).
       LEDGERCORE_ADMIN_TOKEN: "dev-admin-token"
+      # ADR-022: the other services call identity's /internal routes with this
+      # token to verify request signatures. Not routed by the gateway. Dev
+      # default only; the sandbox overlay requires a real one.
+      LEDGERCORE_INTERNAL_TOKEN: "${LEDGERCORE_INTERNAL_TOKEN:-dev-internal-token}"
       # Dev-only master key (encrypts signing keys at rest; see keycrypt).
       # Overridable so a stack that already re-encrypted with a custom key
       # keeps decrypting. NEVER reuse this value outside local dev.

@@ -292,6 +292,7 @@ func TestReaderRoleCannotWriteOrReadSecrets(t *testing.T) {
 	for _, q := range []string{
 		`SELECT id, name, slug, status FROM tenants LIMIT 1`,
 		`SELECT id, tenant_id, environment, name, key_prefix, scopes, revoked_at FROM api_keys LIMIT 1`,
+		`SELECT id, tenant_id, environment, name, api_key, scopes, expires_at, revoked_at FROM api_credentials LIMIT 1`,
 		`SELECT kid, public_key_pem, algorithm FROM signing_keys LIMIT 1`,
 		`SELECT id, actor, action, before, after FROM audit_log LIMIT 1`,
 	} {
@@ -302,6 +303,8 @@ func TestReaderRoleCannotWriteOrReadSecrets(t *testing.T) {
 
 	for _, q := range []string{
 		`SELECT secret_hash FROM api_keys LIMIT 1`,
+		`SELECT secret_enc FROM api_credentials LIMIT 1`,
+		`SELECT * FROM api_credentials LIMIT 1`,
 		`SELECT * FROM api_keys LIMIT 1`,
 		`SELECT private_key_pem FROM signing_keys LIMIT 1`,
 	} {

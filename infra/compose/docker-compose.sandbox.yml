@@ -9,8 +9,11 @@
 #   LEDGERCORE_DOMAIN       public FQDN (e.g. sandbox.ledgercore.dev)
 #   LEDGERCORE_ADMIN_TOKEN  strong random token (openssl rand -hex 32)
 #   LEDGERCORE_MASTER_KEY   32-byte hex (openssl rand -hex 32); encrypts the
-#                           JWT signing keys, webhook secrets and recon
-#                           callback secrets at rest (AES-256-GCM)
+#                           JWT signing keys, API secrets, webhook secrets and
+#                           recon callback secrets at rest (AES-256-GCM)
+#   LEDGERCORE_INTERNAL_TOKEN  strong random token (openssl rand -hex 32); how
+#                           the services authenticate to identity to verify
+#                           request signatures (ADR-022)
 #   LEDGERCORE_ACME_EMAIL   email for Let's Encrypt registration
 # Optional (observability, off by default):
 #   LEDGERCORE_OBS=1        update-demo.sh also starts the `obs` profile
@@ -102,6 +105,7 @@ services:
       LEDGERCORE_AUTH_DISABLED: "false"
       LEDGERCORE_ADMIN_TOKEN: "${LEDGERCORE_ADMIN_TOKEN:?set a strong admin token (openssl rand -hex 32)}"
       LEDGERCORE_MASTER_KEY: "${LEDGERCORE_MASTER_KEY:?set the signing-key master key (openssl rand -hex 32)}"
+      LEDGERCORE_INTERNAL_TOKEN: "${LEDGERCORE_INTERNAL_TOKEN:?set the internal token (openssl rand -hex 32)}"
       LEDGERCORE_SANDBOX_SIGNUPS_PER_DAY: "${LEDGERCORE_SANDBOX_SIGNUPS_PER_DAY:-20}"
       LEDGERCORE_SANDBOX_SWEEP_INTERVAL: "${LEDGERCORE_SANDBOX_SWEEP_INTERVAL:-1h}"
       # Links in invitation / password-reset emails (no SMTP yet: they go to the log).

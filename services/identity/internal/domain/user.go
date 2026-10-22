@@ -63,6 +63,10 @@ func (r Role) Scopes() []string { return append([]string(nil), roleScopes[r]...)
 // users (owner and admin).
 func (r Role) CanManageUsers() bool { return r == RoleOwner || r == RoleAdmin }
 
+// CanManageCredentials reports whether the role may create, rotate and revoke
+// API credentials (owner and admin).
+func (r Role) CanManageCredentials() bool { return r == RoleOwner || r == RoleAdmin }
+
 // CanAssign reports whether a user of role r may grant (or take away) the
 // target role: owners manage everyone, admins everyone below admin.
 func (r Role) CanAssign(target Role) bool {

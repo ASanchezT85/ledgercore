@@ -41,7 +41,8 @@ type config struct {
 	databaseURL   string
 	natsURL       string
 	adminToken    string
-	masterKey     string // LEDGERCORE_MASTER_KEY: 32-byte hex; encrypts signing keys at rest
+	masterKey     string // LEDGERCORE_MASTER_KEY: 32-byte hex; encrypts signing keys and API secrets at rest
+	internalToken string // LEDGERCORE_INTERNAL_TOKEN: how the other services authenticate to /internal routes
 	autoMigrate   bool
 	env           string // LEDGERCORE_ENV: dev (default) or sandbox-public
 	authDisabled  bool
@@ -89,6 +90,7 @@ func loadConfig() (config, error) {
 		natsURL:       os.Getenv("LEDGERCORE_NATS_URL"),
 		adminToken:    os.Getenv("LEDGERCORE_ADMIN_TOKEN"),
 		masterKey:     os.Getenv("LEDGERCORE_MASTER_KEY"),
+		internalToken: os.Getenv("LEDGERCORE_INTERNAL_TOKEN"),
 		autoMigrate:   os.Getenv("LEDGERCORE_AUTO_MIGRATE") == "true",
 		env:           env,
 		authDisabled:  os.Getenv("LEDGERCORE_AUTH_DISABLED") == "true",
@@ -113,6 +115,9 @@ func hardeningChecks(cfg config) error {
 	}
 	if cfg.masterKey == "" {
 		return errors.New("refusing to start: LEDGERCORE_ENV=sandbox-public requires LEDGERCORE_MASTER_KEY (32-byte hex) to encrypt signing keys at rest; generate one, e.g. openssl rand -hex 32")
+	}
+	if cfg.internalToken == "" {
+		return errors.New("refusing to start: LEDGERCORE_ENV=sandbox-public requires LEDGERCORE_INTERNAL_TOKEN (the other services verify request signatures through it); generate one, e.g. openssl rand -hex 32")
 	}
 	return nil
 }
@@ -192,6 +197,17 @@ func run() error {
 	}
 
 	svc := app.NewService(store, store, store, issuer)
+	// API credentials (ADR-022): key + secret, a signature on every request.
+	// The secret is sealed with the master key, so without one they are off.
+	credSvc := app.NewCredentialService(store, store, masterCipher)
+	go credSvc.RunNonceSweeper(ctx, time.Minute)
+	if masterCipher == nil {
+		slog.Warn("LEDGERCORE_MASTER_KEY is not set: API credentials cannot be created and signed requests are refused (dev only)")
+	}
+	if cfg.internalToken == "" {
+		slog.Warn("LEDGERCORE_INTERNAL_TOKEN is not set: the other services cannot verify request signatures, so signed requests fail closed")
+	}
+
 	// Console users. Mail goes to the log until the SMTP transport (7.9).
 	authSvc := app.NewAuthService(store, store, issuer, app.LogMailer{}, cfg.consoleURL)
 	slog.Warn("no SMTP transport yet: invitation and password-reset links are written to this service's log", "console_url", cfg.consoleURL)
@@ -240,7 +256,7 @@ func run() error {
 	// *app.SandboxService through the interface parameter would produce a
 	// non-nil interface holding a nil pointer, and the server's `!= nil`
 	// check would register the endpoint and then panic on the first request.
-	api := httpadapter.New(svc, pool, cfg.adminToken).WithAuth(authSvc, cfg.trustXFF)
+	api := httpadapter.New(svc, pool, cfg.adminToken).WithAuth(authSvc, cfg.trustXFF).WithCredentials(credSvc, cfg.internalToken)
 	if sandbox != nil {
 		api = api.WithSandbox(sandbox)
 	}
