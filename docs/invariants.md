@@ -1030,6 +1030,7 @@ App (`SweepIntercompany`) and reconciliation (`RecordIntercompanyChecked`).
 **Tests:** `TestLedgerTransferReversesAsAPair`,
 `TestOneSidedReversalOfATransferLegIsRefused`, `TestSweepIntercompanyListsBreaks`,
 `TestIntercompanyBreaksOpenAndCloseThemselves`.
+
 ## I-17 · A convention is a stored attribute, not a name
 
 What the ledger does with an account because of the provider it is with
