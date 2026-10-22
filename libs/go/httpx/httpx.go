@@ -223,6 +223,11 @@ func WriteJSON(w http.ResponseWriter, status int, v any) {
 // {"error":{"code","message","request_id"}}. The request id comes from the
 // RequestID middleware via r's context.
 func WriteError(w http.ResponseWriter, r *http.Request, status int, code, msg string) {
+	if code == CodeInternal {
+		// Last line of defence (7.10): whatever a caller passes, an internal
+		// error never carries detail; that stays in the logs.
+		msg = "an internal error occurred"
+	}
 	var body errorBody
 	body.Error.Code = code
 	body.Error.Message = msg

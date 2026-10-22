@@ -69,6 +69,23 @@ El secreto tiene la forma `lcwh_<32 base62>` y **solo se devuelve al crear
 la suscripción o al rotarlo**; después no es legible por API.
 `subscriptions.secret` queda como TEXT con un TODO de cifrado vía KMS.
 
+## Guarda SSRF de las entregas
+
+Un endpoint de webhook es una URL controlada por el cliente, así que el
+dispatcher no puede confiar en ella:
+
+- Al crear o cambiar la suscripción se rechazan credenciales en la URL,
+  `localhost`, nombres internos (`.internal`, `.local`, un solo label) e IPs
+  literales privadas, de loopback, link-local (incluida la de metadata
+  `169.254.169.254`), CGNAT o reservadas, también envueltas en IPv6
+  (mapeadas, NAT64, 6to4, Teredo).
+- Al **conectar**, el dialer valida la IP ya resuelta (hook `Control`), en la
+  petición inicial y en cada redirección. Eso cubre el DNS rebinding: un
+  nombre público al validar que apunta a una IP interna al conectar falla ahí.
+- Se siguen como máximo 3 redirecciones, solo hacia el mismo host y nunca de
+  https a http (la redirección repite el cuerpo firmado).
+- Sin proxy (`Transport.Proxy` nulo), para que nada se salte la validación.
+
 ## API (`/v1`, autenticada)
 
 Autenticación: JWT EdDSA contra el JWKS de identity. Con

@@ -50,6 +50,9 @@ type AuthPort interface {
 	VerifySecondFactor(ctx context.Context, au app.Authenticated, in app.SecondFactorInput, ip string) (int, error)
 	RegenerateRecoveryCodes(ctx context.Context, au app.Authenticated, code, ip string) ([]string, error)
 	ResetTwoFactor(ctx context.Context, actor domain.User, id uuid.UUID) error
+
+	// LedgerCore staff (7.5), invited with the admin token.
+	InvitePlatformOperator(ctx context.Context, email string) (domain.User, error)
 }
 
 // WithAuth enables the console-user endpoints. trustForwardedFor makes the

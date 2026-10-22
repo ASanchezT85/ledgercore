@@ -7,6 +7,17 @@ breaking change; each one is listed here explicitly.
 
 ## [Unreleased]
 
+### Security (7.10)
+
+- **Webhook endpoints are checked at creation and at connect time** (7.10 step 3).
+  A subscription URL with credentials, `localhost`, an internal name or a
+  private, loopback, link-local, CGNAT or reserved IP (also wrapped in IPv6:
+  mapped, NAT64, 6to4, Teredo) is now `400 validation_failed`. The dispatcher
+  already vetted the resolved IP at connect time (DNS rebinding); it now covers
+  those wrapped and reserved ranges too and follows redirects only within the
+  same host, never from https to http. A sandbox subscription to `localhost`
+  used to be accepted but could never be delivered; it is now rejected.
+
 ### Changed — BREAKING
 
 - **Two-factor authentication (TOTP) is mandatory for every console user** (7.3,
@@ -163,6 +174,24 @@ breaking change; each one is listed here explicitly.
   (new code) until ADR-019 step 2 gives it the movements to fold. Migration
   `0030`. The exception that reconciliation opens when a provider breaks its
   backing follows in a second change.
+- **Back office of LedgerCore** (roadmap 7.5, identity + console,
+  [ADR-025](docs/adr/ADR-025-back-office-platform-operators.md)). A new role,
+  `platform_operator`, for LedgerCore staff: a user of a platform tenant
+  (migration `0010`, fixed id) who signs in with email, password and the
+  mandatory TOTP, holds no scope on any tenant's data and can never be assigned
+  by a tenant; a CHECK on `users` keeps the role inside that tenant and only
+  that role inside it. Operators are invited with the admin token
+  (`POST /v1/platform/operators`). The desk: `GET /v1/backoffice/accounts`
+  (the review queue, `status` filter), `GET /v1/backoffice/accounts/{id}` (signup
+  data and audited history) and `POST /v1/backoffice/accounts/{id}/decision`
+  (`approve | reject | suspend | reinstate`, **a reason every time**, each from
+  its own status so concurrent decisions cannot both win). Every decision is
+  audited with the operator as actor; suspending also suspends the tenant.
+  Console: `/backoffice` (queue, detail, decision form) and, for accounts, the
+  activation wizard `/onboarding`, the signup `/register` and
+  `/register/verify`, with progress, the "under review" screen and a way home
+  from each. **No maker-checker yet**: one operator decides alone.
+
 - **IP allow-list per API credential** (identity + the shared auth middleware,
   roadmap 7.7). A credential carries `allowed_cidrs` (IPv4 and IPv6, up to 50, a
   bare address is a /32 or /128) and an `ip_mode`: `observe` lets a request from

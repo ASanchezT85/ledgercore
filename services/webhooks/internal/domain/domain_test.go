@@ -95,7 +95,16 @@ func TestValidateEndpointURL(t *testing.T) {
 		wantErr      bool
 	}{
 		{"https always ok", "https://client.example.com/hooks", true, false},
-		{"http ok in sandbox", "http://localhost:9999/hooks", false, false},
+		{"http ok in sandbox", "http://client.example.com:9999/hooks", false, false},
+		{"localhost rejected", "http://localhost:9999/hooks", false, true},
+		{"loopback ip rejected", "http://127.0.0.1/hooks", false, true},
+		{"metadata ip rejected", "http://169.254.169.254/latest", false, true},
+		{"private ip rejected", "https://10.1.2.3/hooks", false, true},
+		{"mapped private ip rejected", "https://[::ffff:10.1.2.3]/hooks", false, true},
+		{"internal suffix rejected", "https://db.internal/hooks", false, true},
+		{"single label rejected", "http://intranet/hooks", false, true},
+		{"credentials rejected", "https://user:pw@client.example.com/hooks", false, true},
+		{"public ip ok", "https://8.8.8.8/hooks", true, false},
 		{"http rejected in live", "http://client.example.com/hooks", true, true},
 		{"relative rejected", "/hooks", false, true},
 		{"empty rejected", "", false, true},
