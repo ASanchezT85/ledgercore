@@ -1076,7 +1076,7 @@ liquidity or provider fails the call (409) instead of being changed. Onboarding
 a provider never adds an account to a holder, and vice versa.
 
 **Enforced by:** App and DB (`OnboardAccounts` runs in one tenant transaction
-with `ledgers FOR UPDATE`; `accounts_ledger_path` uniqueness backs it).
+with `ledgers FOR UPDATE`; `accounts_tenant_ledger_path_key` uniqueness backs it).
 
 **Tests:** `TestOnboardHolderAndProvider`, `TestHolderAndProviderAccounts`.
 
