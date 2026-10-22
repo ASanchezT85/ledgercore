@@ -605,10 +605,17 @@ providers), `P`'s **expense** accounts (fees and loss write-downs can still be
 booked) and every other provider. A provider with no accounts in the ledger is
 404. A loss of `P` is then recognized outside this call: under `pro_rata_pool`
 nothing moves at freeze time and the loss is shared pro rata over the pool when
-it is recognized (6.3); under `by_provider` the traced portion of each holder
-moves to a frozen `holder.provider_claim:<P>` in the same transaction (ADR-020
-§4, the next step of 6.26, which needs the movement walk of ADR-019 and the
-`loss_allocation` setting of 6.3).
+it is recognized (6.3). Under `by_provider` the traced portion of each named
+holder at `P` moves, in the same transaction, from its wallet to a frozen
+`liabilities:holder:<h>:provider_claim:<P>` (ADR-020 §4): the freeze then takes
+the ledger `FOR UPDATE` (it waits for the writes in flight and no write commits
+between the fold and the move), books one transaction with `frozen_override`
+and the reason, and freezes the claim accounts. After it, no holder can spend
+what it had at `P`, and the rest of its wallet stays active. Held money is not
+moved (it is capped at what each wallet leaf has free of holds). Tests:
+`TestFreezeProviderMovesTracedPortionsToClaims`,
+`TestFreezeProviderUnderPoolMovesNothing`,
+`TestTraceClaimKeepsTheFrozenProvidersPortion`.
 
 **Traced exposure under `by_provider` (6.3).** The provider × holder matrix of
 a `by_provider` ledger is a read-time fold (`domain.TraceExposure`, ADR-020 §2)

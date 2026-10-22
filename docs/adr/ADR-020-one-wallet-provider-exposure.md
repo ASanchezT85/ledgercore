@@ -172,9 +172,18 @@ prorated across holders.
   reason. That closes the window in which Carla spent her Z portion. Under
   `pro_rata_pool`, nothing else moves until a loss is recognized (§6).
   *Shipped:* the provider freeze (accounts picked by `domain.ProviderOf`, asset
-  and liability types; see [invariants.md](../invariants.md) I-10b). *Pending:*
-  the `by_provider` claim move, which needs the movement walk (§2) and the
-  `loss_allocation` setting (§6).
+  and liability types; see [invariants.md](../invariants.md) I-10b) and, under
+  `by_provider`, the claim move: in the freeze's transaction, under the ledger
+  `FOR UPDATE`, the fold of §2 gives each named holder's portion at P
+  (`domain.TracedClaims`), one posted transaction (reference
+  `provider_claim:<P>`, `frozen_override` with the freeze reason) moves it from
+  the holder's wallet leaves (`available` first, up to what is free of holds)
+  to `liabilities:holder:<h>:provider_claim:<P>`, created when missing, and
+  those accounts are frozen (`all`). The fold keeps a claim account as a
+  bucket of its own holding only P, so the holder's later spending never
+  touches it and a second freeze moves nothing. With no rule set the freeze
+  moves nothing, like under `pro_rata_pool`; unfreezing P leaves the claims
+  frozen until a loss booking or an explicit write settles them.
 
 ### 5. The window between converting and executing (FX)
 
