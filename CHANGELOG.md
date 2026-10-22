@@ -21,7 +21,7 @@ breaking change; each one is listed here explicitly.
   statement line and ledger. Everything else still takes two checkers, and a
   hard-closed period takes nothing. Requests and ledgers gain `origin`,
   `auto_approved` and `auto_approve_reconciliation` (ledger-core migration
-  `0042`).
+  `0043`).
 
 - **Period close checklist** (ledger-core + reconciliation, roadmap 6.19,
   ADR-029). `GET /v1/periods/{id}/close-checklist` lists what is still open

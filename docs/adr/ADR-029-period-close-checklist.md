@@ -131,7 +131,7 @@ source.
    `adjustment_request.execute`. The database accepts the rule's approval row
    only when the request has an origin, the ledger opted in and the request is
    dated in the soft-closed period it adjusts (`adjustment_approvals_guard`,
-   migration `0042`), and then accepts it in place of the two human approvals
+   migration `0043`), and then accepts it in place of the two human approvals
    (`adjustment_requests_guard`). No actor may approve under the rule's name.
 
 `POST /v1/adjustment-requests` answers the executed request when the rule

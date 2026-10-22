@@ -793,7 +793,7 @@ the soft-closed period it adjusts is approved by the rule: one approval by
 `system:reconciliation_rule` stands in for the two checkers, audited as
 `adjustment_request.auto_approve`, and the request is executed at once. The
 database accepts that approval row only under those same conditions
-(`adjustment_approvals_guard`, migration `0042`), and no actor approves under
+(`adjustment_approvals_guard`, migration `0043`), and no actor approves under
 that name. A hard-closed period takes nothing.
 
 **Tests:** `TestReconciliationAutoApproval`, `TestAutoApproves`,
