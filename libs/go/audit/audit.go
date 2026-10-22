@@ -106,7 +106,8 @@ func jsonOrNil(v any) ([]byte, error) {
 	return b, nil
 }
 
-// Entry is one audit_log row as the subcommand prints it.
+// Entry is one audit_log row as the subcommand and the API print it. The last
+// three fields are its place in the tenant's hash chain (see chain.go).
 type Entry struct {
 	ID           int64           `json:"id"`
 	OccurredAt   time.Time       `json:"occurred_at"`
@@ -118,32 +119,15 @@ type Entry struct {
 	Before       json.RawMessage `json:"before,omitempty"`
 	After        json.RawMessage `json:"after,omitempty"`
 	RequestID    *string         `json:"request_id,omitempty"`
+	ChainSeq     int64           `json:"chain_seq"`
+	PrevHash     string          `json:"prev_hash"`
+	EntryHash    string          `json:"entry_hash"`
 }
 
 // List returns the tenant's entries with from <= occurred_at < to, oldest
 // first. tx must carry the tenant context (RLS).
 func List(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, from, to time.Time) ([]Entry, error) {
-	rows, err := tx.Query(ctx, `
-		SELECT id, occurred_at, tenant_id, actor, action, resource_type, resource_id, before, after, request_id
-		FROM audit_log
-		WHERE tenant_id = $1 AND occurred_at >= $2 AND occurred_at < $3
-		ORDER BY occurred_at, id`, tenantID, from, to)
-	if err != nil {
-		return nil, fmt.Errorf("audit: list: %w", err)
-	}
-	defer rows.Close()
-	var out []Entry
-	for rows.Next() {
-		var e Entry
-		var before, after []byte // nil for SQL NULL, so omitempty drops them
-		if err := rows.Scan(&e.ID, &e.OccurredAt, &e.TenantID, &e.Actor, &e.Action,
-			&e.ResourceType, &e.ResourceID, &before, &after, &e.RequestID); err != nil {
-			return nil, fmt.Errorf("audit: scan: %w", err)
-		}
-		e.Before, e.After = before, after
-		out = append(out, e)
-	}
-	return out, rows.Err()
+	return Query(ctx, tx, tenantID, Filter{From: from, To: to})
 }
 
 // RunCLI implements the `audit-log` operator subcommand shared by every
@@ -201,4 +185,22 @@ func RunCLI(ctx context.Context, args []string, schema string, stdout io.Writer)
 		}
 	}
 	return nil
+}
+
+// RunCommand runs the audit operator subcommand called name (audit-log,
+// audit-verify or audit-heads) with the service's own role and schema; service
+// names the service inside anchor files. IsCommand says whether name is one.
+func RunCommand(ctx context.Context, name string, args []string, schema, service string, stdout io.Writer) error {
+	switch name {
+	case "audit-verify":
+		return RunVerifyCLI(ctx, args, schema, service, stdout)
+	case "audit-heads":
+		return RunHeadsCLI(ctx, args, schema, service, stdout)
+	}
+	return RunCLI(ctx, args, schema, stdout)
+}
+
+// IsCommand reports whether name is an audit operator subcommand.
+func IsCommand(name string) bool {
+	return name == "audit-log" || name == "audit-verify" || name == "audit-heads"
 }

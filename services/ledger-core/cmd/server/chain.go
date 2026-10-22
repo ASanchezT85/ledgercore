@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/pgxutil"
 
 	"github.com/ASanchezT85/ledgercore/services/ledger-core/internal/adapters/postgres"
@@ -103,6 +104,15 @@ func anchorHeads(ctx context.Context, args []string, stdout io.Writer) error {
 				HeadPostedAt:  h.PostedAt,
 				AnchoredAt:    anchoredAt,
 			}); err != nil {
+				return err
+			}
+		}
+		auditHeads, err := store.AuditHeads(ctx, tenantID, anchoredAt)
+		if err != nil {
+			return err
+		}
+		for _, r := range auditHeads {
+			if err := enc.Encode(r); err != nil {
 				return err
 			}
 		}
@@ -289,6 +299,8 @@ func readAnchor(path string, ledgerID uuid.UUID) (*anchorRecord, *coverageAnchor
 			if r.LedgerID == ledgerID && cov == nil {
 				cov = &r
 			}
+		case audit.AnchorFormat:
+			// the audit chain's head: checked by audit-verify, not here
 		default:
 			return nil, nil, fmt.Errorf("anchor %s: unknown format %q", path, head.Format)
 		}

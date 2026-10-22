@@ -134,6 +134,16 @@ func (s *Service) GetCoverageSnapshot(ctx context.Context, tenantID, id uuid.UUI
 	return s.store.GetCoverageSnapshot(ctx, tenantID, id)
 }
 
+// ListAuditLog returns the tenant's audit entries matching f, oldest first.
+func (s *Service) ListAuditLog(ctx context.Context, tenantID uuid.UUID, f audit.Filter) ([]audit.Entry, error) {
+	return s.store.ListAuditLog(ctx, tenantID, f)
+}
+
+// VerifyAuditChain recomputes the tenant's audit hash chain.
+func (s *Service) VerifyAuditChain(ctx context.Context, tenantID uuid.UUID) (audit.Head, []audit.Break, error) {
+	return s.store.VerifyAuditChain(ctx, tenantID)
+}
+
 // ListCoverageSnapshots pages through a ledger's coverage snapshots, newest first.
 func (s *Service) ListCoverageSnapshots(ctx context.Context, tenantID, ledgerID uuid.UUID, page Page) ([]domain.CoverageSnapshot, error) {
 	return s.store.ListCoverageSnapshots(ctx, tenantID, ledgerID, page)

@@ -28,6 +28,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/ident"
 	"github.com/ASanchezT85/ledgercore/libs/go/money"
 
@@ -151,6 +152,12 @@ func (fakeStore) CreateCoverageSnapshot(context.Context, uuid.UUID, uuid.UUID, t
 }
 func (fakeStore) GetCoverageSnapshot(context.Context, uuid.UUID, uuid.UUID) (domain.CoverageSnapshot, error) {
 	return domain.CoverageSnapshot{}, nil
+}
+func (fakeStore) ListAuditLog(context.Context, uuid.UUID, audit.Filter) ([]audit.Entry, error) {
+	return nil, nil
+}
+func (fakeStore) VerifyAuditChain(context.Context, uuid.UUID) (audit.Head, []audit.Break, error) {
+	return audit.Head{}, nil, nil
 }
 func (fakeStore) ListCoverageSnapshots(context.Context, uuid.UUID, uuid.UUID, app.Page) ([]domain.CoverageSnapshot, error) {
 	return nil, nil

@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/ident"
 	"github.com/ASanchezT85/ledgercore/libs/go/money"
 
@@ -141,6 +142,12 @@ func (poisonStore) CreateCoverageSnapshot(context.Context, uuid.UUID, uuid.UUID,
 }
 func (poisonStore) GetCoverageSnapshot(context.Context, uuid.UUID, uuid.UUID) (r0 domain.CoverageSnapshot, err error) {
 	return r0, errPoison
+}
+func (poisonStore) ListAuditLog(context.Context, uuid.UUID, audit.Filter) (r0 []audit.Entry, err error) {
+	return r0, errPoison
+}
+func (poisonStore) VerifyAuditChain(context.Context, uuid.UUID) (r0 audit.Head, r1 []audit.Break, err error) {
+	return r0, r1, errPoison
 }
 func (poisonStore) ListCoverageSnapshots(context.Context, uuid.UUID, uuid.UUID, app.Page) (r0 []domain.CoverageSnapshot, err error) {
 	return r0, errPoison
