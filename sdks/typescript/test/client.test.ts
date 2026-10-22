@@ -297,6 +297,26 @@ describe("accounts", () => {
   });
 });
 
+describe("provider freeze", () => {
+  it("freezeProvider and unfreezeProvider POST to the provider endpoints", async () => {
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(200, { data: [{ id: "c1", status: "frozen", freeze_mode: "all" }] }),
+      () => json(200, { data: [{ id: "c1", status: "active" }] }),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const frozen = await lc.ledgers.freezeProvider("l1", "psp z", { reason: "insolvency", case_ref: "CASE-12" });
+    expect(frozen.data[0]!.status).toBe("frozen");
+    expect(calls[1]!.method).toBe("POST");
+    expect(calls[1]!.url).toBe("http://api.test/v1/ledgers/l1/providers/psp%20z/freeze");
+    expect(calls[1]!.body).toEqual({ reason: "insolvency", case_ref: "CASE-12" });
+
+    const thawed = await lc.ledgers.unfreezeProvider("l1", "psp_z", { reason: "reinstated" });
+    expect(thawed.data[0]!.status).toBe("active");
+    expect(calls[2]!.url).toBe("http://api.test/v1/ledgers/l1/providers/psp_z/unfreeze");
+  });
+});
+
 describe("ledgers", () => {
   it("setMetadataPolicy PUTs the policy and coverage GETs the report", async () => {
     const { fetchMock, calls } = makeFetch([

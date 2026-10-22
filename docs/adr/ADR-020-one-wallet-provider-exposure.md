@@ -142,7 +142,7 @@ prorated across holders.
   per asset and has no provider dimension. Modes (`debits`, `credits`, `all`),
   `reason` and `case_ref` shipped with it (6.17); see
   [invariants.md](../invariants.md) I-10b.
-- **Provider (6.26).** The same call on the provider's subtree freezes its
+- **Provider (6.26).** `POST /v1/ledgers/{id}/providers/{provider}/freeze` freezes its
   custody, receivable and payable accounts: nothing captures, dispatches or
   settles through P. Holders' wallets are **not** frozen: their money is a
   claim on the operator, not on P. Under `by_provider`, the same transaction
@@ -150,6 +150,10 @@ prorated across holders.
   `holder.provider_claim:<P>`, frozen, recorded with `frozen_override` and the
   reason. That closes the window in which Carla spent her Z portion. Under
   `pro_rata_pool`, nothing else moves until a loss is recognized (§6).
+  *Shipped:* the provider freeze (accounts picked by `domain.ProviderOf`, asset
+  and liability types; see [invariants.md](../invariants.md) I-10b). *Pending:*
+  the `by_provider` claim move, which needs the movement walk (§2) and the
+  `loss_allocation` setting (§6).
 
 ### 5. The window between converting and executing (FX)
 

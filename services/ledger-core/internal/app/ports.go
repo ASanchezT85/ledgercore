@@ -97,6 +97,11 @@ type Store interface {
 	// one ledger.account.updated event per account that changed. It returns
 	// the subtree after the change.
 	FreezeSubtree(ctx context.Context, tenantID, id uuid.UUID, c domain.FreezeChange, now time.Time) ([]domain.Account, error)
+	// FreezeProvider applies c to every asset and liability account of the
+	// ledger that identifies the provider (domain.ProviderOf), under the same
+	// locks and with the same audit and events as FreezeSubtree (6.26). A
+	// provider with no accounts is ErrNotFound.
+	FreezeProvider(ctx context.Context, tenantID, ledgerID uuid.UUID, provider string, c domain.FreezeChange, now time.Time) ([]domain.Account, error)
 	GetBalances(ctx context.Context, tenantID, accountID uuid.UUID) (domain.Account, []domain.Balance, error)
 	ListEntries(ctx context.Context, tenantID, accountID uuid.UUID, asset string, page Page) ([]domain.Entry, error)
 

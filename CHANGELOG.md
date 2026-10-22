@@ -191,6 +191,22 @@ breaking change; each one is listed here explicitly.
   `ledger:provider-backing`; the event repeats while the break lasts and only one
   unresolved exception exists per break (migration recon `0009`). Under
   `by_provider` the per-holder part of the check still waits for ADR-019 step 2.
+- **Freezing a provider** (ledger-core, roadmap 6.26,
+  [ADR-020](docs/adr/ADR-020-one-wallet-provider-exposure.md) section 4).
+  `POST /v1/ledgers/{id}/providers/{provider}/freeze` freezes, in one database
+  transaction, every `asset` and `liability` account of the ledger that
+  identifies provider `P` (`metadata.provider` or the `provider` path segment,
+  as `GET /v1/provider-positions` reads them): custody, receivable and payable.
+  It reuses the holder freeze (same locks, `mode`, required `reason`, optional
+  `case_ref`, one `account.freeze` audit row and one `ledger.account.updated`
+  event per account that changed, now with `provider` and `ledger_id`);
+  `POST …/unfreeze` is the inverse. Holders' wallets stay active, as do `P`'s
+  expense accounts and every other provider; an unknown provider is 404. Under
+  `pro_rata_pool` nothing else moves at freeze time and a loss is shared pro rata
+  when it is recognized. Moving each holder's traced portion to a frozen
+  `provider_claim:<P>` under `by_provider` waits for the movement walk and the
+  `loss_allocation` setting (6.3). TypeScript `ledgers.freezeProvider` /
+  `unfreezeProvider` and PHP `ledgers->freezeProvider()` / `unfreezeProvider()`.
 - **Exposure per provider and the provider × holder matrix** (ledger-core,
   roadmap 6.3, [ADR-020](docs/adr/ADR-020-one-wallet-provider-exposure.md)).
   `GET /v1/ledgers/{id}/provider-exposure` reports, per provider and asset, the

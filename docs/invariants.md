@@ -529,7 +529,9 @@ Every change emits `ledger.account.updated`.
 `TestFrozenOverrideReversesOntoFrozenAccount`, `TestFrozenOverrideScopeAndReason`,
 `TestCheckMovableByFreezeMode`, `TestFreezeSubtreeModes`, `TestFreezeSubtreeIsAtomic`,
 `TestFreezeSubtreeAuditAndEvents`, `TestFreezeSubtreeScope`, `TestFreezeModesAndHolds`,
-`TestFreezeModesWithFrozenOverride`, `TestFreezeRequestValidation`.
+`TestFreezeModesWithFrozenOverride`, `TestFreezeRequestValidation`,
+`TestFreezeProviderScopeAndWalletsStayActive`, `TestFreezeProviderUnfreezeAndNotFound`,
+`TestFreezeProviderAuditAndEvents`, `TestFreezeProviderIsAtomic`, `TestFreezeProviderRequestValidation`.
 
 > Capture and release of an existing hold stay allowed on a frozen account,
 > since neither moves money.
@@ -558,6 +560,27 @@ retry of the same freeze changes nothing; another mode or reason replaces them.
 frozen accounts it actually relaxed (a deposit into a `debits` freeze relaxes
 nothing). A bare `PATCH status: frozen` on a leaf keeps working: mode `all`, no
 reason.
+
+**Freezing a provider (6.26).** When a provider fails or must be cut off, the
+money it holds is stuck, but the holders' claim on the operator is not.
+`POST /v1/ledgers/{id}/providers/{provider}/freeze` (and `/unfreeze`) freezes
+every `asset` and `liability` account of the ledger that identifies provider
+`P` (`domain.ProviderOf`: `metadata.provider`, or the `provider` path segment,
+case-insensitive) in one transaction, with the locks, modes, `reason`,
+`case_ref`, audit rows (`provider` and `ledger_id` in place of
+`root_account_id`) and `ledger.account.updated` events of the holder freeze: the
+ledger `FOR KEY SHARE`, then the rows `FOR UPDATE` in id order. Nothing
+captures, dispatches or settles through `P` from the moment the call returns.
+Three things stay as they were: the **holders' wallets** (they do not carry
+`P`'s name; they keep paying, receiving and withdrawing through other
+providers), `P`'s **expense** accounts (fees and loss write-downs can still be
+booked) and every other provider. A provider with no accounts in the ledger is
+404. A loss of `P` is then recognized outside this call: under `pro_rata_pool`
+nothing moves at freeze time and the loss is shared pro rata over the pool when
+it is recognized (6.3); under `by_provider` the traced portion of each holder
+moves to a frozen `holder.provider_claim:<P>` in the same transaction (ADR-020
+§4, the next step of 6.26, which needs the movement walk of ADR-019 and the
+`loss_allocation` setting of 6.3).
 
 **Frozen override.** Some facts must be recorded on a frozen account whatever
 the customer does: a payout the bank already paid, a chargeback the PSP already
