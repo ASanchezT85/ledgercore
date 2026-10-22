@@ -71,6 +71,18 @@ git -C "$ROOT" archive "$REF" | tar -x -C "$WORK"
 echo "commit: $(git -C "$ROOT" rev-parse "$REF")" | tee -a "$LOG"
 cd "$WORK"
 
+# Two branches that each add migration NNNN merge cleanly but make goose panic
+# (#112 + #113 both added recon 0010). Check REF together with origin/main so
+# the second branch fails before it merges, rebased or not.
+say "migration versions unique (REF + origin/main)"
+dup=$( { git -C "$ROOT" ls-tree -r --name-only "$REF"
+         git -C "$ROOT" ls-tree -r --name-only origin/main 2>/dev/null; } |
+  grep -E '/migrations/[0-9]+_[^/]*\.sql$' | sort -u |
+  sed -E 's#^(.*/migrations/)([0-9]+)_.*#\1\2#' | sort | uniq -d)
+if [ -n "$dup" ]; then
+  echo "::error::duplicate migration versions (renumber yours above origin/main): $dup" | tee -a "$LOG"; fail=1
+fi
+
 # Start the throwaway databases now; they finish initdb while the Go gates run.
 PG_ADMIN="${LEDGERCORE_CI_PG_ADMIN_URL:-}"
 if ! docker info >/dev/null 2>&1; then
