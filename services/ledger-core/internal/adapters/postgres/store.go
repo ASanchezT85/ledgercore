@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -46,20 +47,35 @@ func NewStore(pool *pgxpool.Pool) *Store {
 
 // ---- shared helpers -----------------------------------------------------------
 
-// mapErr converts PostgreSQL error classes into application sentinels.
+// constraintError is a sentinel that remembers which database constraint
+// raised it. Error() is the sentinel's text only: the constraint name names a
+// table or column, so it stays out of anything a client can read; tests and the
+// log read it through errors.As.
+type constraintError struct {
+	err        error
+	Constraint string
+}
+
+func (e constraintError) Error() string { return e.err.Error() }
+func (e constraintError) Unwrap() error { return e.err }
+
+// mapErr converts PostgreSQL error classes into application sentinels. The
+// driver's message and constraint name never reach the returned text (see
+// constraintError).
 func mapErr(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code {
 		case "23505": // unique_violation
-			return fmt.Errorf("%w: %s", app.ErrConflict, pgErr.ConstraintName)
+			return constraintError{app.ErrConflict, pgErr.ConstraintName}
 		case "23503": // foreign_key_violation
-			return fmt.Errorf("%w: %s", app.ErrNotFound, pgErr.ConstraintName)
+			return constraintError{app.ErrNotFound, pgErr.ConstraintName}
 		case "23514": // check_violation
 			if sentinel, ok := checkSentinels[pgErr.ConstraintName]; ok {
-				return fmt.Errorf("%w: %s", sentinel, pgErr.Message)
+				return constraintError{sentinel, pgErr.ConstraintName}
 			}
-			return fmt.Errorf("%w: %s", app.ErrValidation, pgErr.ConstraintName)
+			slog.Warn("database check constraint rejected a request", "constraint", pgErr.ConstraintName)
+			return constraintError{fmt.Errorf("%w: the request breaks a data rule", app.ErrValidation), pgErr.ConstraintName}
 		}
 	}
 	return err

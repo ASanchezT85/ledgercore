@@ -122,6 +122,9 @@ services:
       # X-Forwarded-For with the real client IP) and the console (which forwards
       # it), so the login lockout can key on it.
       LEDGERCORE_TRUST_FORWARDED_FOR: "true"
+      # Public account signup (7.4) stays OFF on the demo: its verification codes
+      # only go to the log until SMTP/SMS providers exist. Opt in explicitly.
+      LEDGERCORE_ONBOARDING: "${LEDGERCORE_ONBOARDING:-false}"
       OTEL_EXPORTER_OTLP_ENDPOINT: "${LEDGERCORE_OTEL_ENDPOINT:-}"
     ports: !override []
 

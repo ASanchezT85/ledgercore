@@ -50,6 +50,7 @@ type config struct {
 	sweepInterval time.Duration
 	consoleURL    string // LEDGERCORE_CONSOLE_URL: base of the links in invitation/reset emails
 	trustXFF      bool   // LEDGERCORE_TRUST_FORWARDED_FOR: lockout reads the client IP from X-Forwarded-For
+	onboarding    bool   // LEDGERCORE_ONBOARDING: public account signup with email/phone verification (7.4)
 }
 
 func envOr(key, def string) string {
@@ -98,6 +99,7 @@ func loadConfig() (config, error) {
 		sweepInterval: sweep,
 		consoleURL:    envOr("LEDGERCORE_CONSOLE_URL", "http://localhost:3000"),
 		trustXFF:      os.Getenv("LEDGERCORE_TRUST_FORWARDED_FOR") == "true",
+		onboarding:    os.Getenv("LEDGERCORE_ONBOARDING") == "true",
 	}, nil
 }
 
@@ -196,10 +198,13 @@ func run() error {
 		return err
 	}
 
-	svc := app.NewService(store, store, store, issuer)
+	// Onboarding (7.4): the gate every environment of every tenant passes through.
+	// Live credentials need an approved account, sandbox ones a verified one.
+	onboarding := app.NewOnboardingService(store, app.LogMailer{}, app.LogSMS{})
+	svc := app.NewService(store, store, store, issuer).WithAccounts(store)
 	// API credentials (ADR-023): key + secret, a signature on every request.
 	// The secret is sealed with the master key, so without one they are off.
-	credSvc := app.NewCredentialService(store, store, masterCipher)
+	credSvc := app.NewCredentialService(store, store, masterCipher).WithAccounts(store)
 	go credSvc.RunNonceSweeper(ctx, time.Minute)
 	if masterCipher == nil {
 		slog.Warn("LEDGERCORE_MASTER_KEY is not set: API credentials cannot be created and signed requests are refused (dev only)")
@@ -210,7 +215,8 @@ func run() error {
 
 	// Console users. Mail goes to the log until the SMTP transport (7.9).
 	authSvc := app.NewAuthService(store, store, issuer, app.LogMailer{}, cfg.consoleURL).
-		WithTwoFactor(store, masterCipher) // TOTP is mandatory for every console user (7.3)
+		WithTwoFactor(store, masterCipher). // TOTP is mandatory for every console user (7.3)
+		WithAccounts(store, onboarding)
 	slog.Warn("no SMTP transport yet: invitation and password-reset links are written to this service's log", "console_url", cfg.consoleURL)
 
 	// Sandbox self-service: an UNAUTHENTICATED public signup endpoint plus a
@@ -260,6 +266,16 @@ func run() error {
 	api := httpadapter.New(svc, pool, cfg.adminToken).WithAuth(authSvc, cfg.trustXFF).WithCredentials(credSvc, cfg.internalToken)
 	if sandbox != nil {
 		api = api.WithSandbox(sandbox)
+	}
+	// Like the sandbox signup, the public account signup is opt-in: it lets
+	// anyone on the network create a tenant. Codes go to the log until the SMTP
+	// transport (7.9) and an SMS provider exist.
+	// The review desk: platform operators approve, reject and suspend accounts.
+	// It is inert until someone invites an operator (POST /v1/platform/operators).
+	api = api.WithBackOffice(app.NewBackOfficeService(store))
+	if cfg.onboarding {
+		api = api.WithOnboarding(onboarding)
+		slog.Warn("public account signup is enabled; verification codes are written to this service's log (no SMTP/SMS provider yet)")
 	}
 
 	server := &http.Server{
