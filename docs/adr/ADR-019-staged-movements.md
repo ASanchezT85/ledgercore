@@ -461,3 +461,12 @@ Two variants of (c) were rejected:
      ones add up to the account's balance, and the summary gives the margin
      booked. `TestMovementReturnAndFigures` is the general flow's remittance
      refunded in half (parent margin 2.70 → 1.35).
+   - **Full replay rerun** (2026-10-22, the 1,739 orders of the replay in
+     `ledgercore-cashela-sims`, adapted to open one movement per order and tag
+     every write): with **one** transit account instead of 1,658, **0 of
+     1,412** terminal movements hold transit or a residual, the 246 open ones
+     hold 4,980,389.47 USD (the shared account's balance, the same figure as
+     before), and `GET /v1/movements/summary` gives revenue 14,715.68 USD
+     (fee 11,075.90 + spread 3,634.53 + markup 5.25, to the cent) and cost
+     4,000.88 (provider fees 3,999.44 plus 1.44 of FX loss, also an expense
+     account) by service, which the replayer had to compute by itself.

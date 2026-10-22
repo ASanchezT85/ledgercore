@@ -17,9 +17,11 @@ breaking change; each one is listed here explicitly.
   `parent_movement_id` to open a return of a completed movement, built on
   the partial linked reversal of 6.12. New `GET /v1/movements/summary` sums
   closed movements by type and asset over `[from, to)` on `closed_at`.
-  Migration ledger-core `0036` (index on `parent_movement_id`). The replay's
-  claim (terminal movements leave no transit with one shared transit account
-  instead of one per order) is a golden test, `TestReplayOneTransitAccount`.
+  Migration ledger-core `0036` (index on `parent_movement_id`). Acceptance:
+  the replay of the 1,739 orders rerun with movements and **one** transit
+  account (was 1,658) leaves 0 of 1,412 terminal movements with transit, and
+  the summary's revenue matches the replay's to the cent; the claim is also
+  pinned by a golden test, `TestReplayOneTransitAccount`.
 
 - **Partial linked reversals** (ledger-core, roadmap 6.12).
   `POST /v1/transactions/{id}/reverse` takes `amount` to reverse part of a
