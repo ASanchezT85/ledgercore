@@ -276,7 +276,7 @@ func TestProviderAccountBalances(t *testing.T) {
 	post("pp-2", acmepayMXN.ID, f.wallet.ID, "MXN", 30000)
 	post("pp-3", f.cash.ID, nordpay.ID, "USD", 1200)
 
-	rows, err := s.ProviderAccountBalances(ctx, f.tenantID)
+	rows, err := s.ProviderAccountBalances(ctx, f.tenantID, uuid.Nil)
 	if err != nil {
 		t.Fatalf("provider account balances: %v", err)
 	}

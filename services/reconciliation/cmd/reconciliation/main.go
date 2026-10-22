@@ -130,6 +130,12 @@ func run(logger *slog.Logger) error {
 		}
 		defer checkedSub.Unsubscribe() //nolint:errcheck // best-effort on shutdown
 
+		intercompanySub, err := natsconsumer.StartIntercompany(ctx, nc, svc, logger)
+		if err != nil {
+			return err
+		}
+		defer intercompanySub.Unsubscribe() //nolint:errcheck // best-effort on shutdown
+
 		movementsSub, err := natsconsumer.StartMovements(ctx, nc, svc, logger)
 		if err != nil {
 			return err

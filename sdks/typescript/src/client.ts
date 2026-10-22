@@ -721,7 +721,9 @@ export class LedgerCore {
   };
 
   readonly providerPositions = {
-    get: (): Promise<ProviderPositions> => this.request("/v1/provider-positions"),
+    /** Without `ledgerId` the positions are consolidated over every ledger of the tenant. */
+    get: (params: { ledgerId?: string } = {}): Promise<ProviderPositions> =>
+      this.request("/v1/provider-positions", { query: { ledger_id: params.ledgerId } }),
   };
 
   readonly webhooks = {

@@ -502,6 +502,10 @@ func (t *txStore) UnresolvedBackingBreaks(ctx context.Context, ledgerID uuid.UUI
 	return t.unresolved(ctx, "backing breaks", `kind = 'provider_backing_break' AND details->>'ledger_id' = $1`, ledgerID.String())
 }
 
+func (t *txStore) UnresolvedIntercompanyBreaks(ctx context.Context) ([]domain.Discrepancy, error) {
+	return t.unresolved(ctx, "intercompany breaks", `kind = 'intercompany_break'`)
+}
+
 func uuidStrings(ids []uuid.UUID) []string {
 	out := make([]string, len(ids))
 	for i, id := range ids {

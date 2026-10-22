@@ -100,6 +100,10 @@ const (
 	// stale_movement_after (ADR-019 section 8). Opened by
 	// ledger.movement.stale, resolved by ledger.movement.closed.
 	KindMovementStale DiscrepancyKind = "movement_stale"
+	// KindIntercompanyBreak: the due accounts of a transfer between ledgers do
+	// not eliminate for an asset (ADR-015). Opened and closed by
+	// ledger.intercompany.checked.
+	KindIntercompanyBreak DiscrepancyKind = "intercompany_break"
 )
 
 // DiscrepancyStatus is the triage state of a discrepancy.
@@ -251,7 +255,7 @@ func SLA(s Severity) time.Duration {
 // missing counterpart is medium (it is often only a timing difference).
 func DefaultSeverity(k DiscrepancyKind) Severity {
 	switch k {
-	case KindBalanceMismatch, KindProviderBackingBreak:
+	case KindBalanceMismatch, KindProviderBackingBreak, KindIntercompanyBreak:
 		return SeverityCritical
 	case KindAmountMismatch, KindDuplicate, KindSettlementMismatch, KindMovementTransitResidual:
 		return SeverityHigh

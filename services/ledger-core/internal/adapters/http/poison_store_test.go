@@ -127,7 +127,13 @@ func (poisonStore) TrialBalance(context.Context, uuid.UUID, uuid.UUID, *time.Tim
 func (poisonStore) Statement(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time, *app.MetadataMatch, app.Page) (r0 domain.Statement, err error) {
 	return r0, errPoison
 }
-func (poisonStore) ProviderAccountBalances(context.Context, uuid.UUID) (r0 []domain.ProviderAccountBalance, err error) {
+func (poisonStore) FXConversionNets(context.Context, uuid.UUID, uuid.UUID) (r0 []domain.AssetNet, err error) {
+	return r0, errPoison
+}
+func (poisonStore) IntercompanyDueAccounts(context.Context, uuid.UUID) (r0 []uuid.UUID, err error) {
+	return r0, errPoison
+}
+func (poisonStore) ProviderAccountBalances(context.Context, uuid.UUID, uuid.UUID) (r0 []domain.ProviderAccountBalance, err error) {
 	return r0, errPoison
 }
 func (poisonStore) VerifyBalances(context.Context, uuid.UUID, uuid.UUID) (r0 []domain.BalanceDiscrepancy, err error) {
@@ -226,6 +232,15 @@ func (poisonStore) GetPostingEvent(context.Context, uuid.UUID, uuid.UUID) (r0 do
 func (poisonStore) CreateLedgerTransfer(_ context.Context, t domain.LedgerTransfer) (r0 domain.LedgerTransfer, r1 bool, err error) {
 	return r0, r1, errPoison
 }
+func (poisonStore) ReverseLedgerTransfer(context.Context, uuid.UUID, uuid.UUID, string, string, string, map[string]string, *money.Amount, time.Time) (r0 domain.LedgerTransferReversal, r1 bool, err error) {
+	return r0, r1, errPoison
+}
+func (poisonStore) IntercompanyTenants(context.Context) (r0 []uuid.UUID, err error) {
+	return r0, errPoison
+}
+func (poisonStore) CheckIntercompany(context.Context, uuid.UUID, time.Time) (r0 []domain.IntercompanyBreak, err error) {
+	return r0, errPoison
+}
 func (poisonStore) GetLedgerTransfer(context.Context, uuid.UUID, uuid.UUID) (r0 domain.LedgerTransfer, err error) {
 	return r0, errPoison
 }
@@ -254,7 +269,7 @@ func TestNoInternalDetailsInErrors(t *testing.T) {
 	id := uuid.NewString()
 	paths := []string{
 		"/v1/ledgers", "/v1/ledgers/" + id, "/v1/ledgers/" + id + "/coverage",
-		"/v1/ledgers/" + id + "/provider-exposure", "/v1/ledgers/" + id + "/exposure-matrix",
+		"/v1/ledgers/" + id + "/provider-exposure", "/v1/ledgers/" + id + "/exposure-matrix", "/v1/ledgers/" + id + "/fx-position",
 		"/v1/ledgers/" + id + "/coverage-snapshots", "/v1/coverage-snapshots/" + id,
 		"/v1/accounts", "/v1/accounts/" + id, "/v1/accounts/" + id + "/balances", "/v1/accounts/" + id + "/entries",
 		"/v1/transactions", "/v1/transactions/" + id, "/v1/periods", "/v1/adjustment-requests",

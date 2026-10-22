@@ -345,6 +345,32 @@ func (h *handler) coverage(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, v)
 }
 
+func (h *handler) fxPosition(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var quotes []uuid.UUID
+	for _, v := range r.URL.Query()["quote_id"] {
+		q, err := uuid.Parse(v)
+		if err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "quote_id must be a UUID")
+			return
+		}
+		quotes = append(quotes, q)
+	}
+	rep, err := h.svc.FXPosition(r.Context(), tenantID, id, r.URL.Query().Get("reporting_asset"), quotes)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newFXPositionView(rep))
+}
+
 type createCoverageSnapshotRequest struct {
 	AsOf time.Time `json:"as_of"`
 }
@@ -1261,6 +1287,41 @@ func (h *handler) trialBalance(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, newTrialBalanceView(tb))
 }
 
+func (h *handler) consolidatedTrialBalance(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	var ids []uuid.UUID
+	for _, v := range r.URL.Query()["ledger_id"] {
+		id, err := uuid.Parse(v)
+		if err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "ledger_id must be a UUID")
+			return
+		}
+		ids = append(ids, id)
+	}
+	var from, asOf *time.Time
+	for _, p := range []struct {
+		name string
+		dst  **time.Time
+	}{{"from", &from}, {"as_of", &asOf}} {
+		t, ok := optionalTime(w, r, r.URL.Query().Get(p.name), p.name)
+		if !ok {
+			return
+		}
+		if !t.IsZero() {
+			*p.dst = &t
+		}
+	}
+	tb, err := h.svc.ConsolidatedTrialBalance(r.Context(), tenantID, ids, from, asOf)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newConsolidatedTrialBalanceView(tb))
+}
+
 func (h *handler) statement(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := h.tenant(w, r)
 	if !ok {
@@ -1300,7 +1361,16 @@ func (h *handler) providerPositions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	positions, err := h.svc.ProviderPositions(r.Context(), tenantID)
+	var ledgerID uuid.UUID
+	if v := r.URL.Query().Get("ledger_id"); v != "" {
+		id, err := uuid.Parse(v)
+		if err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "ledger_id must be a UUID")
+			return
+		}
+		ledgerID = id
+	}
+	positions, err := h.svc.ProviderPositions(r.Context(), tenantID, ledgerID)
 	if err != nil {
 		writeErr(w, r, err)
 		return
@@ -2044,4 +2114,65 @@ func (h *handler) getLedgerTransfer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, newLedgerTransferView(tr))
+}
+
+type reverseLedgerTransferRequest struct {
+	IdempotencyKey string              `json:"idempotency_key"`
+	Reason         string              `json:"reason"`
+	FrozenOverride *frozenOverrideBody `json:"frozen_override"`
+	Metadata       metadataBody        `json:"metadata"`
+	// Amount reverses only part of the transfer, in the source side's asset.
+	Amount *moneyBody `json:"amount"`
+}
+
+// reverseLedgerTransfer serves POST /v1/ledger-transfers/{id}/reverse: both
+// sides of a transfer in one call and one database transaction (6.22).
+func (h *handler) reverseLedgerTransfer(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req reverseLedgerTransferRequest
+	if r.ContentLength != 0 {
+		if err := httpx.DecodeJSON(w, r, &req); err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+			return
+		}
+	}
+	if req.IdempotencyKey == "" {
+		req.IdempotencyKey = r.Header.Get("Idempotency-Key")
+	}
+	override, ok := frozenOverride(w, r, req.FrozenOverride)
+	if !ok {
+		return
+	}
+	md, err := req.Metadata.toMap()
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	in := app.ReverseLedgerTransferInput{IdempotencyKey: req.IdempotencyKey, Reason: req.Reason, FrozenOverride: override, Metadata: md}
+	if req.Amount != nil {
+		amount, err := req.Amount.toAmount()
+		if err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "amount.amount must be a string-encoded integer")
+			return
+		}
+		in.Amount = &amount
+	}
+	rev, replayed, err := h.svc.ReverseLedgerTransfer(r.Context(), tenantID, id, in)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	status := http.StatusCreated
+	if replayed {
+		w.Header().Set(idempotencyReplayHeader, "true")
+		status = http.StatusOK
+	}
+	httpx.WriteJSON(w, status, newLedgerTransferReversalView(rev))
 }

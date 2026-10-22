@@ -2133,134 +2133,7 @@ func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, 
 	var out domain.Transaction
 	replayed := false
 	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
-		// Idempotency first: a stored reversal under this key replays when the
-		// request matches its fingerprint; a different target/reason is a 409.
-		stored, storedHash, ok, err := lookupIdempotentTx(ctx, tx, effectiveKey)
-		if err != nil {
-			return err
-		}
-		if ok {
-			if len(storedHash) > 0 && !bytes.Equal(storedHash, fingerprint) {
-				return fmt.Errorf("%w: reversal idempotency key reused with a different request", app.ErrIdempotencyConflict)
-			}
-			out, replayed = stored, true
-			return nil
-		}
-
-		original, err := loadTransactionTx(ctx, tx, id, true)
-		if err != nil {
-			return err
-		}
-		revID, err := uuid.NewV7()
-		if err != nil {
-			return fmt.Errorf("generate reversal id: %w", err)
-		}
-		rev, err := domain.Reverse(original, revID, now)
-		if err != nil {
-			switch {
-			case errors.Is(err, domain.ErrAlreadyReversed):
-				return fmt.Errorf("%w: transaction is already reversed", app.ErrInvalidState)
-			case errors.Is(err, domain.ErrNotPosted):
-				return fmt.Errorf("%w: only posted transactions can be reversed", app.ErrInvalidState)
-			}
-			return err
-		}
-		// A partial reversal leaves the original posted until the reversals in
-		// force cover all of it (6.12); the original's row lock serializes them.
-		reversed, err := effectiveReversedTx(ctx, tx, original.ID)
-		if err != nil {
-			return err
-		}
-		full, err := domain.ApplyReversalScope(&rev, original, scope, reversed)
-		if err != nil {
-			if errors.Is(err, domain.ErrReversalExceedsRemain) {
-				return fmt.Errorf("%w: %v", app.ErrInvalidState, err)
-			}
-			return fmt.Errorf("%w: %v", app.ErrValidation, err)
-		}
-		partial := !full || reversed > 0
-		if idempotencyKey != "" {
-			rev.IdempotencyKey = idempotencyKey
-		} else if partial {
-			// The default key names only the original; a second partial
-			// reversal would collide with the first.
-			return fmt.Errorf("%w: a partial reversal needs an idempotency_key", app.ErrValidation)
-		}
-		rev.Description = "Reversal of " + original.IdempotencyKey
-		if reason != "" {
-			rev.Description += ": " + reason
-		}
-		rev.FrozenOverrideReason = frozenOverride
-		rev.Metadata = metadata
-		rev.Movement = movement
-		// The movement, when named, comes first (see createTransactionTx).
-		if movement != nil {
-			if _, err := enterMovementTx(ctx, tx, movement, original.LedgerID, now); err != nil {
-				return err
-			}
-		}
-		// The allowlist is judged before the row is written, as for any
-		// transaction (see createTransactionTx).
-		policy, err := lockLedgerPolicy(ctx, tx, original.LedgerID, "KEY SHARE")
-		if err != nil {
-			return err
-		}
-		if err := domain.CheckAllowedKeys(rev.Metadata, policy.TransactionKeys); err != nil {
-			return err
-		}
-		accounts, err := lockPostingAccountsOverride(ctx, tx, original.LedgerID, rev.Postings, frozenOverride != "")
-		if err != nil {
-			return err
-		}
-		if err := checkPeriodTx(ctx, tx, rev); err != nil {
-			return err
-		}
-		if err := checkStepUp(ctx, tx, rev.LedgerID, rev.Postings); err != nil {
-			return err
-		}
-		if err := insertTransactionTx(ctx, tx, rev); err != nil {
-			return err
-		}
-		if err := postBalances(ctx, tx, rev.TenantID, accounts, rev.Postings, nil); err != nil {
-			return err
-		}
-		if full {
-			if _, err := tx.Exec(ctx, `
-				UPDATE transactions SET status = 'reversed', reversed_by_id = $2 WHERE id = $1`, id, rev.ID); err != nil {
-				return err
-			}
-		}
-		if movement != nil {
-			if err := finishMovementTx(ctx, tx, movement, rev.ID, now); err != nil {
-				return err
-			}
-		}
-		if err := storeIdempotentResponse(ctx, tx, rev.TenantID, rev.IdempotencyKey, 201, rev, fingerprint); err != nil {
-			return err
-		}
-		// The reversal is a posted transaction of its own: emit .posted for
-		// it like any other, so consumers that mirror postings (reconciliation)
-		// see the compensating legs (ADR-009 follow-up #2).
-		if err := insertOutbox(ctx, tx, events.TopicTransactionPosted, rev.TenantID, app.NewTransactionPostedEvent(rev, now)); err != nil {
-			return err
-		}
-		payload := app.TransactionReversedEvent{
-			TransactionID:         original.ID,
-			ReversalTransactionID: rev.ID,
-			LedgerID:              original.LedgerID,
-			Reason:                reason,
-			Metadata:              metadata,
-			ReversedAt:            now,
-		}
-		if partial {
-			asset, units, _ := domain.PostingTotal(rev)
-			payload.Partial, payload.Asset, payload.Amount = true, asset, strconv.FormatInt(units, 10)
-		}
-		if err := insertOutbox(ctx, tx, events.TopicTransactionReversed, rev.TenantID, payload); err != nil {
-			return err
-		}
-		out = rev
-		return auditFrozenOverride(ctx, tx, rev, accounts, map[string]any{"reverses": original.ID.String()})
+		return reverseTx(ctx, tx, id, idempotencyKey, reason, frozenOverride, metadata, movement, scope, now, &out, &replayed)
 	})
 	if err != nil {
 		// Concurrent duplicate reversal: another request with the same key won
@@ -2283,9 +2156,153 @@ func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, 
 				return stored, true, nil
 			}
 		}
-		return domain.Transaction{}, false, mapErr(err)
+		err = mapErr(err)
+		if errors.Is(err, domain.ErrTransferUnbalanced) {
+			// Only a leg of a transfer can trip the elimination check on a
+			// reversal: refuse the one-sided reversal and say what to call.
+			err = fmt.Errorf("%w: a side of a ledger transfer cannot be reversed alone; reverse the pair with POST /v1/ledger-transfers/{id}/reverse", err)
+		}
+		return domain.Transaction{}, false, err
 	}
 	return out, replayed, nil
+}
+
+// reverseTx is one reversal inside an open tenant transaction: ReverseTransaction
+// runs it alone, ReverseLedgerTransfer once per side of a transfer.
+func reverseTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, idempotencyKey, reason, frozenOverride string, metadata map[string]string, movement *domain.MovementRef, scope domain.ReversalScope, now time.Time, out *domain.Transaction, replayed *bool) error {
+	effectiveKey := idempotencyKey
+	if effectiveKey == "" {
+		effectiveKey = domain.ReversalReferencePrefix + id.String()
+	}
+	fingerprint := reverseFingerprint(id, reason, frozenOverride, metadata, movement, scope)
+	// Idempotency first: a stored reversal under this key replays when the
+	// request matches its fingerprint; a different target/reason is a 409.
+	stored, storedHash, ok, err := lookupIdempotentTx(ctx, tx, effectiveKey)
+	if err != nil {
+		return err
+	}
+	if ok {
+		if len(storedHash) > 0 && !bytes.Equal(storedHash, fingerprint) {
+			return fmt.Errorf("%w: reversal idempotency key reused with a different request", app.ErrIdempotencyConflict)
+		}
+		*out, *replayed = stored, true
+		return nil
+	}
+
+	original, err := loadTransactionTx(ctx, tx, id, true)
+	if err != nil {
+		return err
+	}
+	revID, err := uuid.NewV7()
+	if err != nil {
+		return fmt.Errorf("generate reversal id: %w", err)
+	}
+	rev, err := domain.Reverse(original, revID, now)
+	if err != nil {
+		switch {
+		case errors.Is(err, domain.ErrAlreadyReversed):
+			return fmt.Errorf("%w: transaction is already reversed", app.ErrInvalidState)
+		case errors.Is(err, domain.ErrNotPosted):
+			return fmt.Errorf("%w: only posted transactions can be reversed", app.ErrInvalidState)
+		}
+		return err
+	}
+	// A partial reversal leaves the original posted until the reversals in
+	// force cover all of it (6.12); the original's row lock serializes them.
+	reversed, err := effectiveReversedTx(ctx, tx, original.ID)
+	if err != nil {
+		return err
+	}
+	full, err := domain.ApplyReversalScope(&rev, original, scope, reversed)
+	if err != nil {
+		if errors.Is(err, domain.ErrReversalExceedsRemain) {
+			return fmt.Errorf("%w: %v", app.ErrInvalidState, err)
+		}
+		return fmt.Errorf("%w: %v", app.ErrValidation, err)
+	}
+	partial := !full || reversed > 0
+	if idempotencyKey != "" {
+		rev.IdempotencyKey = idempotencyKey
+	} else if partial {
+		// The default key names only the original; a second partial
+		// reversal would collide with the first.
+		return fmt.Errorf("%w: a partial reversal needs an idempotency_key", app.ErrValidation)
+	}
+	rev.Description = "Reversal of " + original.IdempotencyKey
+	if reason != "" {
+		rev.Description += ": " + reason
+	}
+	rev.FrozenOverrideReason = frozenOverride
+	rev.Metadata = metadata
+	rev.Movement = movement
+	// The movement, when named, comes first (see createTransactionTx).
+	if movement != nil {
+		if _, err := enterMovementTx(ctx, tx, movement, original.LedgerID, now); err != nil {
+			return err
+		}
+	}
+	// The allowlist is judged before the row is written, as for any
+	// transaction (see createTransactionTx).
+	policy, err := lockLedgerPolicy(ctx, tx, original.LedgerID, "KEY SHARE")
+	if err != nil {
+		return err
+	}
+	if err := domain.CheckAllowedKeys(rev.Metadata, policy.TransactionKeys); err != nil {
+		return err
+	}
+	accounts, err := lockPostingAccountsOverride(ctx, tx, original.LedgerID, rev.Postings, frozenOverride != "")
+	if err != nil {
+		return err
+	}
+	if err := checkPeriodTx(ctx, tx, rev); err != nil {
+		return err
+	}
+	if err := checkStepUp(ctx, tx, rev.LedgerID, rev.Postings); err != nil {
+		return err
+	}
+	if err := insertTransactionTx(ctx, tx, rev); err != nil {
+		return err
+	}
+	if err := postBalances(ctx, tx, rev.TenantID, accounts, rev.Postings, nil); err != nil {
+		return err
+	}
+	if full {
+		if _, err := tx.Exec(ctx, `
+			UPDATE transactions SET status = 'reversed', reversed_by_id = $2 WHERE id = $1`, id, rev.ID); err != nil {
+			return err
+		}
+	}
+	if movement != nil {
+		if err := finishMovementTx(ctx, tx, movement, rev.ID, now); err != nil {
+			return err
+		}
+	}
+	if err := storeIdempotentResponse(ctx, tx, rev.TenantID, rev.IdempotencyKey, 201, rev, fingerprint); err != nil {
+		return err
+	}
+	// The reversal is a posted transaction of its own: emit .posted for
+	// it like any other, so consumers that mirror postings (reconciliation)
+	// see the compensating legs (ADR-009 follow-up #2).
+	if err := insertOutbox(ctx, tx, events.TopicTransactionPosted, rev.TenantID, app.NewTransactionPostedEvent(rev, now)); err != nil {
+		return err
+	}
+	payload := app.TransactionReversedEvent{
+		TransactionID:         original.ID,
+		ReversalTransactionID: rev.ID,
+		LedgerID:              original.LedgerID,
+		Reason:                reason,
+		Metadata:              metadata,
+		ReversedAt:            now,
+	}
+	if partial {
+		asset, units, _ := domain.PostingTotal(rev)
+		payload.Partial, payload.Asset, payload.Amount = true, asset, strconv.FormatInt(units, 10)
+	}
+	if err := insertOutbox(ctx, tx, events.TopicTransactionReversed, rev.TenantID, payload); err != nil {
+		return err
+	}
+	*out = rev
+	return auditFrozenOverride(ctx, tx, rev, accounts, map[string]any{"reverses": original.ID.String()})
 }
 
 // ---- holds --------------------------------------------------------------------
@@ -3301,8 +3318,9 @@ func (s *Store) ChainEntryHash(ctx context.Context, tenantID, ledgerID uuid.UUID
 
 // ProviderAccountBalances returns the per-account/asset posted sums of every
 // asset- or liability-type account of the tenant, straight from
-// account_balances (never postings).
-func (s *Store) ProviderAccountBalances(ctx context.Context, tenantID uuid.UUID) ([]domain.ProviderAccountBalance, error) {
+// account_balances (never postings). A non-nil ledgerID keeps that ledger's
+// accounts only.
+func (s *Store) ProviderAccountBalances(ctx context.Context, tenantID, ledgerID uuid.UUID) ([]domain.ProviderAccountBalance, error) {
 	var out []domain.ProviderAccountBalance
 	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
@@ -3310,7 +3328,8 @@ func (s *Store) ProviderAccountBalances(ctx context.Context, tenantID uuid.UUID)
 			FROM account_balances b
 			JOIN accounts a ON a.id = b.account_id
 			WHERE a.type IN ('asset', 'liability')
-			ORDER BY a.path, b.asset`)
+			  AND ($1::uuid = '00000000-0000-0000-0000-000000000000' OR a.ledger_id = $1)
+			ORDER BY a.path, b.asset`, ledgerID)
 		if err != nil {
 			return err
 		}
@@ -3324,6 +3343,57 @@ func (s *Store) ProviderAccountBalances(ctx context.Context, tenantID uuid.UUID)
 			}
 			r.Type = domain.AccountType(typ)
 			out = append(out, r)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// FXConversionNets sums the posted debits - credits of the ledger's
+// conversion accounts per asset, from account_balances.
+func (s *Store) FXConversionNets(ctx context.Context, tenantID, ledgerID uuid.UUID) ([]domain.AssetNet, error) {
+	var out []domain.AssetNet
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT b.asset, SUM(b.posted_debits - b.posted_credits)::bigint
+			FROM account_balances b
+			WHERE b.account_id IN (SELECT fx_account_id FROM posting_groups
+			                       WHERE ledger_id = $1 AND fx_account_id IS NOT NULL)
+			GROUP BY b.asset ORDER BY b.asset`, ledgerID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var n domain.AssetNet
+			if err := rows.Scan(&n.Asset, &n.Net); err != nil {
+				return err
+			}
+			out = append(out, n)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// IntercompanyDueAccounts lists the due accounts, both sides, of the tenant's
+// ledger transfers.
+func (s *Store) IntercompanyDueAccounts(ctx context.Context, tenantID uuid.UUID) ([]uuid.UUID, error) {
+	var out []uuid.UUID
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT source_due_account_id FROM ledger_transfers
+			UNION SELECT target_due_account_id FROM ledger_transfers`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id uuid.UUID
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			out = append(out, id)
 		}
 		return rows.Err()
 	})

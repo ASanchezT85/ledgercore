@@ -19,6 +19,37 @@ breaking change; each one is listed here explicitly.
   webhook topic). It works the same on movement-tagged holds (the tag and the
   movement's status stay) and on the custody liquidity hold of a provider.
 
+- **Country by IP, offline** (identity, roadmap 7.8). `internal/geoip` reads an
+  IPinfo Lite MMDB from `LEDGERCORE_GEOIP_DB` (no call per request, cached,
+  "unknown" for private, unlisted or malformed addresses and when the file is
+  missing or unreadable). Login signals now carry the country.
+  `scripts/geoip-refresh.sh` downloads the file with the `ipinfo` token;
+  `*.mmdb` is git-ignored. Trusted-device 2FA and the per-tenant country
+  policy build on this resolver.
+
+- **Custody screen: positions per ledger and FX position** (console, roadmap
+  6.8). `/providers` shows the provider positions of the selected ledger with
+  a switch to the consolidated view of every ledger of the tenant (6.23), and
+  an FX position card (6.16) that values the conversion accounts and customer
+  funds in a reporting asset with the quote ids the user enters.
+
+- **FX position report and valuation in a reporting asset** (ledger-core,
+  roadmap 6.16). `GET /v1/ledgers/{id}/fx-position` reports, per asset, the net
+  of the ledger's conversion accounts (the open position) next to the customer
+  funds and liabilities of `/coverage`. With `reporting_asset` and the
+  `quote_id` of one or more FX quotes it also values each row and a `total` in
+  that asset (half-even rounding, a quote usable in either direction); assets
+  no quote reaches are in `unvalued`. Derived: it books nothing and sources no
+  rates.
+
+- **Provider positions per ledger and consolidated trial balance** (ledger-core,
+  roadmap 6.23). `GET /v1/provider-positions` accepts `ledger_id` (404 when the
+  ledger does not exist); without it the position is consolidated over every
+  ledger of the tenant, as before, so a provider with accounts in two ledgers
+  is no longer unseparable. New `GET /v1/trial-balance/consolidated` adds the
+  trial balances of 2 to 20 ledgers (repeat `ledger_id`) and takes out the due
+  accounts of the tenant's ledger transfers, reported apart in `eliminated`.
+  The TypeScript and PHP SDKs take the `ledger_id` filter.
 - **Period close checklist** (ledger-core + reconciliation, roadmap 6.19,
   ADR-029). `GET /v1/periods/{id}/close-checklist` lists what is still open
   for a period, each line with its count, the date and age of the oldest and
@@ -70,6 +101,31 @@ breaking change; each one is listed here explicitly.
   `ledger.step_up_policy.update`. Signed requests with API credentials are
   never asked. The ledger view gains `step_up_thresholds`. The console asks
   for the code when a write is refused and retries it.
+
+- **Reversing a transfer between ledgers as a pair, and intercompany
+  verification** (ledger-core + reconciliation, roadmap 6.22,
+  [ADR-015](docs/adr/ADR-015-transfers-between-ledgers.md) amendment, invariant
+  I-16). `POST /v1/ledger-transfers/{id}/reverse` reverses both sides in one
+  call and one database transaction, keeping each `reverses` link, in full or
+  in part (`amount`, in the source side's asset; the target side is scaled by
+  the same proportion, 6.12); the sides' reversals are keyed `<key>/source` and
+  `<key>/target`, so a retry replays. **Behaviour change:** reversing one side
+  of a transfer with `POST /v1/transactions/{id}/reverse` used to be accepted
+  and left due-to / due-from apart for good; it is now refused with 422
+  `transfer_unbalanced` (migration `0042`: the deferred check of ADR-015 also
+  runs on reversals and counts the whole family of the transfer). Transfers
+  already broken before the migration are not rewritten; reversing their
+  remaining leg is allowed because it restores elimination. New periodic
+  check: every `LEDGERCORE_INTERCOMPANY_CHECK_INTERVAL` (default `10m`)
+  ledger-core publishes `ledger.intercompany.checked` per tenant with
+  transfers (new event, healthy or not, listing the transfers whose due
+  accounts do not eliminate per asset); tenants are found through
+  `intercompany_tenants()`, a `SECURITY DEFINER` function owned by
+  `ledgercore_maint`. Reconciliation consumes it (durable `recon-intercompany`),
+  opens a `critical` `intercompany_break` discrepancy on the tenant's system
+  source `ledger:intercompany` (one unresolved per transfer and asset, recon
+  migration `0014`) and closes it as `auto_resolved` when a later check no
+  longer lists it.
 
 - **Console: reconciliation on the real service** (console, roadmap 7.11,
   slice 7). With a session, `/reconciliation` shows the per-source report

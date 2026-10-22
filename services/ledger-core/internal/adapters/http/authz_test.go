@@ -135,7 +135,13 @@ func (fakeStore) TrialBalance(context.Context, uuid.UUID, uuid.UUID, *time.Time,
 func (fakeStore) Statement(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time, *app.MetadataMatch, app.Page) (domain.Statement, error) {
 	return domain.Statement{}, nil
 }
-func (fakeStore) ProviderAccountBalances(context.Context, uuid.UUID) ([]domain.ProviderAccountBalance, error) {
+func (fakeStore) FXConversionNets(context.Context, uuid.UUID, uuid.UUID) ([]domain.AssetNet, error) {
+	return nil, nil
+}
+func (fakeStore) IntercompanyDueAccounts(context.Context, uuid.UUID) ([]uuid.UUID, error) {
+	return nil, nil
+}
+func (fakeStore) ProviderAccountBalances(context.Context, uuid.UUID, uuid.UUID) ([]domain.ProviderAccountBalance, error) {
 	return nil, nil
 }
 func (fakeStore) VerifyBalances(context.Context, uuid.UUID, uuid.UUID) ([]domain.BalanceDiscrepancy, error) {
@@ -233,6 +239,13 @@ func (fakeStore) GetPostingEvent(context.Context, uuid.UUID, uuid.UUID) (domain.
 }
 func (fakeStore) CreateLedgerTransfer(_ context.Context, t domain.LedgerTransfer) (domain.LedgerTransfer, bool, error) {
 	return t, false, nil
+}
+func (fakeStore) ReverseLedgerTransfer(context.Context, uuid.UUID, uuid.UUID, string, string, string, map[string]string, *money.Amount, time.Time) (domain.LedgerTransferReversal, bool, error) {
+	return domain.LedgerTransferReversal{}, false, nil
+}
+func (fakeStore) IntercompanyTenants(context.Context) ([]uuid.UUID, error) { return nil, nil }
+func (fakeStore) CheckIntercompany(context.Context, uuid.UUID, time.Time) ([]domain.IntercompanyBreak, error) {
+	return nil, nil
 }
 func (fakeStore) GetLedgerTransfer(context.Context, uuid.UUID, uuid.UUID) (domain.LedgerTransfer, error) {
 	return domain.LedgerTransfer{}, nil
