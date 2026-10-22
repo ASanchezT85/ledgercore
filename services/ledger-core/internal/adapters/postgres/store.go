@@ -410,17 +410,19 @@ func (s *Store) CreateAccount(ctx context.Context, a domain.Account) (domain.Acc
 // "C" collation (';' is the byte after ':'), served by
 // accounts_ledger_path_c_idx.
 const accountColumns = `id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, fund_class, liquidity, transit, metadata, created_at,
+	COALESCE(freeze_mode, ''), COALESCE(freeze_reason, ''), COALESCE(freeze_case_ref, ''),
 	NOT EXISTS (SELECT 1 FROM accounts c WHERE c.ledger_id = accounts.ledger_id
 		AND c.path COLLATE "C" >= accounts.path || ':' AND c.path COLLATE "C" < accounts.path || ';') AS postable`
 
 func scanAccount(row pgx.Row) (domain.Account, error) {
 	var a domain.Account
-	var typ, nb, fc, lq string
-	err := row.Scan(&a.ID, &a.TenantID, &a.LedgerID, &a.Name, &a.Path, &typ, &nb, &a.Status, &a.AllowNegative, &fc, &lq, &a.Transit, &a.Metadata, &a.CreatedAt, &a.Postable)
+	var typ, nb, fc, lq, fm string
+	err := row.Scan(&a.ID, &a.TenantID, &a.LedgerID, &a.Name, &a.Path, &typ, &nb, &a.Status, &a.AllowNegative, &fc, &lq, &a.Transit, &a.Metadata, &a.CreatedAt, &fm, &a.FreezeReason, &a.FreezeCaseRef, &a.Postable)
 	a.Type = domain.AccountType(typ)
 	a.NormalBalance = domain.NormalBalance(nb)
 	a.FundClass = domain.FundClass(fc)
 	a.Liquidity = domain.Liquidity(lq)
+	a.FreezeMode = domain.FreezeMode(fm)
 	return a, err
 }
 
@@ -531,8 +533,10 @@ func (s *Store) UpdateAccount(ctx context.Context, tenantID, id uuid.UUID, u dom
 			return nil
 		}
 		if _, err := tx.Exec(ctx,
-			`UPDATE accounts SET status = $2, allow_negative = $3, fund_class = $4, liquidity = $5 WHERE id = $1`,
-			id, after.Status, after.AllowNegative, string(after.FundClass), string(after.Liquidity)); err != nil {
+			`UPDATE accounts SET status = $2, allow_negative = $3, fund_class = $4, liquidity = $5,
+				freeze_mode = NULLIF($6, ''), freeze_reason = NULLIF($7, ''), freeze_case_ref = NULLIF($8, '') WHERE id = $1`,
+			id, after.Status, after.AllowNegative, string(after.FundClass), string(after.Liquidity),
+			string(after.FreezeMode), after.FreezeReason, after.FreezeCaseRef); err != nil {
 			return err
 		}
 		if err := audit.Record(ctx, tx, audit.Event{
@@ -545,6 +549,104 @@ func (s *Store) UpdateAccount(ctx context.Context, tenantID, id uuid.UUID, u dom
 			app.NewAccountUpdatedEvent(before, after, now))
 	})
 	return out, mapErr(err)
+}
+
+// FreezeSubtree freezes (or unfreezes) the account and every account under its
+// path in ONE database transaction, so no movement commits between the first
+// leaf and the last (6.17, ADR-020 §4).
+//
+// Lock order is the one every movement uses: the ledger FOR KEY SHARE (a
+// concurrent child creation, which takes it FOR UPDATE, waits, so no leaf
+// appears mid-freeze), then the account rows FOR UPDATE in id order. A posting
+// holds its accounts FOR SHARE, so the freeze waits for the ones in flight and
+// the ones that arrive afterwards wait and then see the new state.
+//
+// Closed accounts are left as they are. Each account that changes gets its
+// own account.freeze / account.unfreeze audit row and ledger.account.updated
+// event; one that is already in the requested state gets neither, so a retry
+// is a no-op. The result is every account of the subtree after the change.
+func (s *Store) FreezeSubtree(ctx context.Context, tenantID, id uuid.UUID, c domain.FreezeChange, now time.Time) ([]domain.Account, error) {
+	var out []domain.Account
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		root, err := getAccountTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if err := lockLedger(ctx, tx, root.LedgerID, "KEY SHARE"); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `
+			SELECT `+accountColumns+` FROM accounts
+			WHERE id = $1
+			   OR (ledger_id = $2 AND path COLLATE "C" >= $3::text || ':' AND path COLLATE "C" < $3::text || ';')
+			ORDER BY id FOR UPDATE`, id, root.LedgerID, root.Path)
+		if err != nil {
+			return err
+		}
+		var locked []domain.Account
+		for rows.Next() {
+			a, err := scanAccount(rows)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			locked = append(locked, a)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		action := "account.freeze"
+		if c.Unfreeze {
+			action = "account.unfreeze"
+		}
+		out = make([]domain.Account, 0, len(locked))
+		for _, before := range locked {
+			after, changed := before.Freeze(c)
+			out = append(out, after)
+			if !changed {
+				continue
+			}
+			if _, err := tx.Exec(ctx, `
+				UPDATE accounts SET status = $2, freeze_mode = NULLIF($3, ''), freeze_reason = NULLIF($4, ''), freeze_case_ref = NULLIF($5, '')
+				WHERE id = $1`,
+				after.ID, after.Status, string(after.FreezeMode), after.FreezeReason, after.FreezeCaseRef); err != nil {
+				return err
+			}
+			if err := audit.Record(ctx, tx, audit.Event{
+				TenantID: tenantID, Action: action, ResourceType: "account", ResourceID: after.ID.String(),
+				Before: freezeState(before, nil, id),
+				After:  freezeState(after, &c, id),
+			}); err != nil {
+				return err
+			}
+			ev := app.NewAccountUpdatedEvent(before, after, now)
+			ev.Reason, ev.CaseRef = c.Reason, c.CaseRef
+			// ponytail: one outbox row per changed account; batch if a subtree ever has hundreds.
+			if err := insertOutbox(ctx, tx, events.TopicAccountUpdated, tenantID, ev); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return out, mapErr(err)
+}
+
+// freezeState is the audited freeze state of an account; with the change that
+// made it, also the account the call was made on, the reason and the case.
+func freezeState(a domain.Account, c *domain.FreezeChange, root uuid.UUID) map[string]any {
+	m := map[string]any{"status": a.Status}
+	if a.FreezeMode != "" {
+		m["freeze_mode"] = a.FreezeMode
+	}
+	if c != nil {
+		m["root_account_id"] = root
+		m["reason"] = c.Reason
+		if c.CaseRef != "" {
+			m["case_ref"] = c.CaseRef
+		}
+	}
+	return m
 }
 
 // accountControls is the audited state of an account: the fields PATCH changes.
@@ -953,19 +1055,28 @@ func lockPostingAccountsOverride(ctx context.Context, tx pgx.Tx, ledgerID uuid.U
 		if a.LedgerID != ledgerID {
 			return nil, fmt.Errorf("%w: account %s belongs to another ledger", app.ErrValidation, id)
 		}
-		if err := a.CheckMovable(frozenOverride); err != nil {
+	}
+	// Each posting is judged by its own direction: a debits freeze refuses
+	// the money going out of a wallet and still takes the money coming in.
+	for _, p := range postings {
+		if err := found[p.AccountID].CheckMovable(frozenOverride, p.Direction); err != nil {
 			return nil, err
 		}
 	}
 	return found, nil
 }
 
-// frozenAccountIDs lists, in id order, the frozen accounts among those locked.
-func frozenAccountIDs(accounts map[uuid.UUID]domain.Account) []string {
+// frozenAccountIDs lists, in id order, the frozen accounts the postings could
+// not have touched without the override: a debits freeze that only takes a
+// credit relaxed nothing.
+func frozenAccountIDs(accounts map[uuid.UUID]domain.Account, postings []domain.Posting) []string {
+	seen := make(map[string]bool)
 	var out []string
-	for id, a := range accounts {
-		if a.Status == domain.AccountFrozen {
-			out = append(out, id.String())
+	for _, p := range postings {
+		a := accounts[p.AccountID]
+		if a.Status == domain.AccountFrozen && a.FreezeMode.Blocks(p.Direction) && !seen[a.ID.String()] {
+			seen[a.ID.String()] = true
+			out = append(out, a.ID.String())
 		}
 	}
 	sort.Strings(out)
@@ -976,7 +1087,7 @@ func frozenAccountIDs(accounts map[uuid.UUID]domain.Account) []string {
 // a frozen-account override relaxed the check. No frozen account touched means
 // nothing was relaxed, so no row.
 func auditFrozenOverride(ctx context.Context, tx pgx.Tx, t domain.Transaction, accounts map[uuid.UUID]domain.Account, extra map[string]any) error {
-	frozen := frozenAccountIDs(accounts)
+	frozen := frozenAccountIDs(accounts, t.Postings)
 	if t.FrozenOverrideReason == "" || len(frozen) == 0 {
 		return nil
 	}
@@ -1707,7 +1818,7 @@ func (s *Store) CreateHold(ctx context.Context, h domain.Hold) (domain.Hold, boo
 		if account, err = getAccountLockedTx(ctx, tx, h.AccountID, "FOR SHARE"); err != nil {
 			return err
 		}
-		if err := account.CheckActive(); err != nil {
+		if err := account.CheckActive(account.ReservingDirection()); err != nil {
 			return err
 		}
 		if err := account.CheckPostable(); err != nil {

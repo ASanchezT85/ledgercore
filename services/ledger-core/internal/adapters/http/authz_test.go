@@ -60,6 +60,9 @@ func (fakeStore) ListAccounts(context.Context, uuid.UUID, app.AccountFilter, app
 func (fakeStore) UpdateAccount(context.Context, uuid.UUID, uuid.UUID, domain.AccountUpdate, time.Time) (domain.Account, error) {
 	return domain.Account{}, nil
 }
+func (fakeStore) FreezeSubtree(context.Context, uuid.UUID, uuid.UUID, domain.FreezeChange, time.Time) ([]domain.Account, error) {
+	return nil, nil
+}
 func (fakeStore) GetBalances(context.Context, uuid.UUID, uuid.UUID) (domain.Account, []domain.Balance, error) {
 	return domain.Account{}, nil, nil
 }

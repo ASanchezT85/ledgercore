@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://contracts.ledgercore.dev/events/ledger.account.updated.schema.json",
   "title": "LedgerAccountUpdated",
-  "description": "Payload of ledger.account.updated: an account's status, overdraft policy or fund class changed (PATCH /v1/accounts/{id}). Carries the new and the previous values; a request that changes nothing emits no event.",
+  "description": "Payload of ledger.account.updated: an account's status, overdraft policy or fund class changed (PATCH /v1/accounts/{id}, or POST /v1/accounts/{id}/freeze and /unfreeze, once per account of the subtree). Carries the new and the previous values; a request that changes nothing emits no event.",
   "type": "object",
   "required": ["account_id", "ledger_id", "status", "allow_negative", "previous_status", "previous_allow_negative", "updated_at"],
   "properties": {
@@ -35,6 +35,24 @@
       "description": "Liquidity after the change. Present on every event emitted since the field exists (6.27)."
     },
     "previous_liquidity": { "type": "string", "enum": ["liquid", "claim"] },
+    "freeze_mode": {
+      "type": "string",
+      "enum": ["all", "debits", "credits"],
+      "description": "Which postings the account refuses after the change. Present only while it is frozen (6.17)."
+    },
+    "previous_freeze_mode": {
+      "type": "string",
+      "enum": ["all", "debits", "credits"],
+      "description": "The mode before the change. Present only if the account was frozen."
+    },
+    "reason": {
+      "type": "string",
+      "description": "Why, for a change made by POST /v1/accounts/{id}/freeze or /unfreeze. Absent on a PATCH."
+    },
+    "case_ref": {
+      "type": "string",
+      "description": "Case or ticket number given with a freeze or unfreeze, if any."
+    },
     "updated_at": { "type": "string", "format": "date-time" }
   },
   "additionalProperties": false,
