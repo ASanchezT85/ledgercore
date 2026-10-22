@@ -5,6 +5,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"sort"
 	"strconv"
@@ -310,5 +311,80 @@ func TestConcurrentRulePublishesGetDistinctVersions(t *testing.T) {
 		if !seen[v] {
 			t.Errorf("version %d missing: %v", v, seen)
 		}
+	}
+}
+
+// Golden: the fingerprint of an ADR-014 event (no lists) is the one stored
+// before ADR-027, so retries of events booked earlier still replay. No
+// database needed.
+func TestEventFingerprintGoldenADR014(t *testing.T) {
+	ev := domain.PostingEvent{
+		LedgerID: uuid.MustParse("00000000-0000-0000-0000-000000000001"), EventType: "deposit.settled",
+		Params: domain.EventParams{Asset: "USD", Amounts: map[string]int64{"gross": 10000, "net": 9700, "fee": 300},
+			Accounts: map[string]uuid.UUID{"wallet": uuid.MustParse("00000000-0000-0000-0000-000000000002")}},
+	}
+	got := hex.EncodeToString(eventFingerprint(ev, 0, domain.Transaction{Reference: "r-1", Metadata: map[string]string{"k": "v"}}))
+	if want := "1fba61eda05bd3145dfcac3b1d6a3f7f7c6f08ca487d8ed3943cf2907f14dac1"; got != want {
+		t.Fatalf("ADR-014 event fingerprint changed: %s, want %s", got, want)
+	}
+	ev.Params.Lists = map[string][]domain.EventItem{"sellers": {}}
+	if hex.EncodeToString(eventFingerprint(ev, 0, domain.Transaction{Reference: "r-1", Metadata: map[string]string{"k": "v"}})) == got {
+		t.Fatal("fingerprint ignores the event's lists")
+	}
+}
+
+// An order with two sellers and a 12 % commission, booked through one rule
+// (ADR-027): repeated lines, computed amounts, stored and replayable.
+func TestPostingEventWithRepeatedLines(t *testing.T) {
+	s, _ := newTestStore(t)
+	f := newFixture(t, s)
+	svc := app.NewService(s)
+	ctx := context.Background()
+	s1, s2 := mustAccount(t, s, f, "liabilities:seller:a"), mustAccount(t, s, f, "liabilities:seller:b")
+	rule, err := svc.CreatePostingRule(ctx, f.tenantID, app.CreatePostingRuleInput{
+		LedgerID: f.ledger.ID, EventType: "order.paid",
+		Computed: []domain.RuleAmount{
+			{Name: "commission", Each: "sellers", Op: domain.OpMul, Of: []string{"amount"}, Factor: "0.12", Rounding: domain.RoundHalfUp},
+			{Name: "payout", Each: "sellers", Op: domain.OpSub, Of: []string{"amount", "commission"}},
+			{Name: "gross", Op: domain.OpSum, Of: []string{"sellers.amount"}},
+		},
+		Lines: []domain.RuleLine{
+			{AccountID: &f.cash.ID, Direction: domain.DirectionDebit, Amount: "gross"},
+			{Each: "sellers", Account: "seller", Direction: domain.DirectionCredit, Amount: "payout"},
+			{Each: "sellers", AccountID: &f.fees.ID, Direction: domain.DirectionCredit, Amount: "commission"},
+		}})
+	if err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	item := func(acc uuid.UUID, units int64) domain.EventItem {
+		return domain.EventItem{Amounts: map[string]int64{"amount": units}, Accounts: map[string]uuid.UUID{"seller": acc}}
+	}
+	in := app.CreatePostingEventInput{
+		LedgerID: f.ledger.ID, EventType: "order.paid", IdempotencyKey: "order-1",
+		Params: domain.EventParams{Asset: "USD", Lists: map[string][]domain.EventItem{
+			"sellers": {item(s1.ID, 60_005), item(s2.ID, 40_000)}}},
+	}
+	ev, tx, replayed, err := svc.CreatePostingEvent(ctx, f.tenantID, in)
+	if err != nil || replayed || len(tx.Postings) != 5 || *tx.PostingRuleID != rule.ID {
+		t.Fatalf("book = (%+v, %v, %v)", tx, replayed, err)
+	}
+	if b := balanceFor(t, s, f.tenantID, f.fees.ID, "USD"); b.PostedNet(domain.NormalCredit) != 12_001 {
+		t.Errorf("fees = %d, want 12001", b.PostedNet(domain.NormalCredit))
+	}
+	again, _, replayed, err := svc.CreatePostingEvent(ctx, f.tenantID, in)
+	if err != nil || !replayed || again.ID != ev.ID {
+		t.Fatalf("replay = (%v, %v)", replayed, err)
+	}
+	stored, storedTx, err := svc.GetPostingEvent(ctx, f.tenantID, ev.ID)
+	if err != nil || len(stored.Params.Lists["sellers"]) != 2 {
+		t.Fatalf("stored event = (%+v, %v)", stored.Params, err)
+	}
+	got, err := svc.GetPostingRule(ctx, f.tenantID, rule.ID)
+	if err != nil || len(got.Computed) != 3 {
+		t.Fatalf("stored rule = (%+v, %v)", got.Computed, err)
+	}
+	reapplied, err := got.Apply(stored.Params)
+	if err != nil || strings.Join(postingKeys(reapplied), ",") != strings.Join(postingKeys(storedTx.Postings), ",") {
+		t.Fatalf("re-applied %v (%v), stored %v", postingKeys(reapplied), err, postingKeys(storedTx.Postings))
 	}
 }

@@ -1688,10 +1688,11 @@ func (h *handler) getPostingGroup(w http.ResponseWriter, r *http.Request) {
 // ---- posting rules and canonical events (ADR-014) -----------------------------------
 
 type createPostingRuleRequest struct {
-	LedgerID    uuid.UUID         `json:"ledger_id"`
-	EventType   string            `json:"event_type"`
-	Description string            `json:"description"`
-	Lines       []domain.RuleLine `json:"lines"`
+	LedgerID    uuid.UUID           `json:"ledger_id"`
+	EventType   string              `json:"event_type"`
+	Description string              `json:"description"`
+	Computed    []domain.RuleAmount `json:"computed"`
+	Lines       []domain.RuleLine   `json:"lines"`
 }
 
 func (h *handler) createPostingRule(w http.ResponseWriter, r *http.Request) {
@@ -1708,7 +1709,8 @@ func (h *handler) createPostingRule(w http.ResponseWriter, r *http.Request) {
 		req.Lines[i].Direction = domain.Direction(strings.ToUpper(string(req.Lines[i].Direction)))
 	}
 	rule, err := h.svc.CreatePostingRule(r.Context(), tenantID, app.CreatePostingRuleInput{
-		LedgerID: req.LedgerID, EventType: req.EventType, Description: req.Description, Lines: req.Lines,
+		LedgerID: req.LedgerID, EventType: req.EventType, Description: req.Description, Computed: req.Computed,
+		Lines: req.Lines,
 	})
 	if err != nil {
 		writeErr(w, r, err)
@@ -1764,20 +1766,43 @@ func (h *handler) getPostingRule(w http.ResponseWriter, r *http.Request) {
 }
 
 type createPostingEventRequest struct {
-	LedgerID       uuid.UUID            `json:"ledger_id"`
-	EventType      string               `json:"event_type"`
-	IdempotencyKey string               `json:"idempotency_key"`
-	RuleVersion    int                  `json:"rule_version"`
-	Reference      string               `json:"reference"`
-	Description    string               `json:"description"`
-	EffectiveAt    *time.Time           `json:"effective_at"`
-	Metadata       metadataBody         `json:"metadata"`
-	Asset          string               `json:"asset"`
-	Amounts        map[string]string    `json:"amounts"`
-	Accounts       map[string]uuid.UUID `json:"accounts"`
-	HoldID         *uuid.UUID           `json:"hold_id"`
+	LedgerID       uuid.UUID                  `json:"ledger_id"`
+	EventType      string                     `json:"event_type"`
+	IdempotencyKey string                     `json:"idempotency_key"`
+	RuleVersion    int                        `json:"rule_version"`
+	Reference      string                     `json:"reference"`
+	Description    string                     `json:"description"`
+	EffectiveAt    *time.Time                 `json:"effective_at"`
+	Metadata       metadataBody               `json:"metadata"`
+	Asset          string                     `json:"asset"`
+	Amounts        map[string]string          `json:"amounts"`
+	Accounts       map[string]uuid.UUID       `json:"accounts"`
+	Lists          map[string][]eventItemBody `json:"lists"`
+	HoldID         *uuid.UUID                 `json:"hold_id"`
 	// Movement books the event under a staged movement (ADR-019).
 	Movement *domain.MovementRef `json:"movement"`
+}
+
+// eventItemBody is one item of an event's list (ADR-027).
+type eventItemBody struct {
+	Amounts  map[string]string    `json:"amounts"`
+	Accounts map[string]uuid.UUID `json:"accounts"`
+}
+
+// parseEventAmounts reads string-encoded integer amounts; at names the field
+// in the error.
+func parseEventAmounts(w http.ResponseWriter, r *http.Request, at string, raw map[string]string) (map[string]int64, bool) {
+	amounts := make(map[string]int64, len(raw))
+	for name, v := range raw {
+		units, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+		if err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed,
+				at+"."+name+" must be a string-encoded integer")
+			return nil, false
+		}
+		amounts[name] = units
+	}
+	return amounts, true
 }
 
 func (h *handler) createPostingEvent(w http.ResponseWriter, r *http.Request) {
@@ -1798,21 +1823,28 @@ func (h *handler) createPostingEvent(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
-	amounts := make(map[string]int64, len(req.Amounts))
-	for name, raw := range req.Amounts {
-		units, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
-		if err != nil {
-			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed,
-				"amounts."+name+" must be a string-encoded integer")
-			return
+	amounts, ok := parseEventAmounts(w, r, "amounts", req.Amounts)
+	if !ok {
+		return
+	}
+	var lists map[string][]domain.EventItem
+	for name, items := range req.Lists {
+		if lists == nil {
+			lists = map[string][]domain.EventItem{}
 		}
-		amounts[name] = units
+		lists[name] = make([]domain.EventItem, len(items))
+		for i, it := range items {
+			if lists[name][i].Amounts, ok = parseEventAmounts(w, r, fmt.Sprintf("lists.%s[%d].amounts", name, i), it.Amounts); !ok {
+				return
+			}
+			lists[name][i].Accounts = it.Accounts
+		}
 	}
 	ev, t, replayed, err := h.svc.CreatePostingEvent(r.Context(), tenantID, app.CreatePostingEventInput{
 		LedgerID: req.LedgerID, EventType: req.EventType, IdempotencyKey: req.IdempotencyKey,
 		RuleVersion: req.RuleVersion, Reference: req.Reference, Description: req.Description,
 		EffectiveAt: req.EffectiveAt, Metadata: md, HoldID: req.HoldID, Movement: req.Movement,
-		Params: domain.EventParams{Asset: req.Asset, Amounts: amounts, Accounts: req.Accounts},
+		Params: domain.EventParams{Asset: req.Asset, Amounts: amounts, Accounts: req.Accounts, Lists: lists},
 	})
 	if err != nil {
 		writeErr(w, r, err)
