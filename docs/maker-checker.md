@@ -6,6 +6,9 @@ ledger-core `0018` ningún ajuste se escribe directo: sale de ejecutar una
 **solicitud de ajuste** que crea una identidad (el *maker*) y aprueban otras
 dos distintas (los *checkers*).
 
+> Los lotes grandes (posting groups de hasta 5,000 miembros) usan el mismo
+> mecanismo con `POST /v1/posting-group-requests`: ver [batches.md](batches.md).
+
 ## Qué es un ajuste y qué no
 
 - **Exigen maker-checker:** todos los asientos con `adjusts_period_id`. Eso

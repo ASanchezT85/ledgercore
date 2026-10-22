@@ -112,6 +112,21 @@ func (fakeStore) GetHold(context.Context, uuid.UUID, uuid.UUID) (domain.Hold, er
 func (fakeStore) ExtendHold(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time) (domain.Hold, bool, error) {
 	return domain.Hold{}, false, nil
 }
+func (fakeStore) CreatePostingGroupRequest(context.Context, domain.PostingGroupRequest, domain.PostingGroup) (domain.PostingGroupRequest, bool, error) {
+	return domain.PostingGroupRequest{}, false, nil
+}
+func (fakeStore) GetPostingGroupRequest(context.Context, uuid.UUID, uuid.UUID) (domain.PostingGroupRequest, error) {
+	return domain.PostingGroupRequest{}, nil
+}
+func (fakeStore) ApprovePostingGroupRequest(context.Context, uuid.UUID, uuid.UUID, string, []byte, time.Time) (domain.PostingGroupRequest, error) {
+	return domain.PostingGroupRequest{}, nil
+}
+func (fakeStore) ClosePostingGroupRequest(context.Context, uuid.UUID, uuid.UUID, domain.AdjustmentStatus, time.Time) (domain.PostingGroupRequest, error) {
+	return domain.PostingGroupRequest{}, nil
+}
+func (fakeStore) ExecutePostingGroupRequest(context.Context, uuid.UUID, uuid.UUID, time.Time, func([]byte, time.Time) (domain.PostingGroup, error)) (domain.PostingGroup, bool, error) {
+	return domain.PostingGroup{}, false, nil
+}
 func (fakeStore) ProviderLedgers(context.Context) ([]app.LedgerRef, error) { return nil, nil }
 func (fakeStore) PublishBackingBreaks(context.Context, uuid.UUID, uuid.UUID, []domain.BackingBreak, time.Time) error {
 	return nil
@@ -404,7 +419,7 @@ func TestLedgerAuthorization(t *testing.T) {
 
 	t.Run("fx quotes, posting groups, rules and events with read-only token are 403", func(t *testing.T) {
 		tok := mint([]string{ident.ScopeLedgerRead}, goodAud)
-		for _, path := range []string{"/v1/fx-quotes", "/v1/posting-groups", "/v1/posting-rules", "/v1/posting-events", "/v1/ledger-transfers"} {
+		for _, path := range []string{"/v1/fx-quotes", "/v1/posting-groups", "/v1/posting-group-requests", "/v1/posting-rules", "/v1/posting-events", "/v1/ledger-transfers"} {
 			if code := call(http.MethodPost, path, tok); code != http.StatusForbidden {
 				t.Errorf("POST %s with read-only scope = %d, want 403", path, code)
 			}

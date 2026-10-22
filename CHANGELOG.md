@@ -9,6 +9,15 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Large batches and their approval** (ledger-core, roadmap 6.32). A posting
+  group now takes up to 5,000 members (was 100), still one atomic transaction:
+  all members or none, in the order sent. The group routes accept 4 MiB bodies.
+  Measured at about 10 ms per member (5,000 in 54 s), written down with the
+  semantics and the cost of hot rows in `docs/batches.md`. A batch can go
+  through the maker-checker before it books: `POST /v1/posting-group-requests`
+  stores it pending with a `request_hash`, two identities other than the maker
+  approve (`/approve`), and `/execute` writes the group once (`/reject`,
+  `/cancel` and `GET` as for adjustment requests). Audited. Migration `0045`.
 - **One-call onboarding of a holder and of a provider** (ledger-core, roadmap
   6.5, ADR-020). `POST /v1/ledgers/{id}/holders` creates a holder's fixed
   subtree in one transaction: the parent `liabilities:holder:<h>` and the leaves

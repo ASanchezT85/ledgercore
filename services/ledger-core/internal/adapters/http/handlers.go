@@ -1802,20 +1802,22 @@ type createPostingGroupRequest struct {
 	Transactions []groupTransactionRequest `json:"transactions"`
 }
 
-func (h *handler) createPostingGroup(w http.ResponseWriter, r *http.Request) {
-	tenantID, ok := h.tenant(w, r)
-	if !ok {
-		return
-	}
+// MaxGroupBodyBytes is the body limit of the posting group routes: a payroll
+// of domain.MaxGroupMembers members at about 400 bytes each (6.32).
+const MaxGroupBodyBytes = 4 << 20
+
+// decodeGroupInput reads a posting group body into the service input; it has
+// written the error response when ok is false.
+func decodeGroupInput(w http.ResponseWriter, r *http.Request) (in app.CreatePostingGroupInput, ok bool) {
 	var req createPostingGroupRequest
-	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+	if err := httpx.DecodeJSONLimit(w, r, &req, MaxGroupBodyBytes); err != nil {
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
-		return
+		return in, false
 	}
 	if req.IdempotencyKey == "" {
 		req.IdempotencyKey = r.Header.Get("Idempotency-Key")
 	}
-	in := app.CreatePostingGroupInput{
+	in = app.CreatePostingGroupInput{
 		LedgerID: req.LedgerID, IdempotencyKey: req.IdempotencyKey, Reference: req.Reference,
 		Description: req.Description, EffectiveAt: req.EffectiveAt, FX: req.FX, Movement: req.Movement,
 		Transactions: make([]app.GroupTransactionInput, len(req.Transactions)),
@@ -1824,7 +1826,7 @@ func (h *handler) createPostingGroup(w http.ResponseWriter, r *http.Request) {
 		md, err := m.Metadata.toMap()
 		if err != nil {
 			writeErr(w, r, err)
-			return
+			return in, false
 		}
 		in.Transactions[i] = app.GroupTransactionInput{
 			Reference: m.Reference, Description: m.Description, Metadata: md,
@@ -1835,7 +1837,7 @@ func (h *handler) createPostingGroup(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed,
 					"transactions["+strconv.Itoa(i)+"].postings["+strconv.Itoa(j)+"].amount.amount must be a string-encoded integer")
-				return
+				return in, false
 			}
 			in.Transactions[i].Postings[j] = app.PostingInput{
 				AccountID: p.AccountID,
@@ -1844,7 +1846,129 @@ func (h *handler) createPostingGroup(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	return in, true
+}
+
+func (h *handler) createPostingGroup(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	in, ok := decodeGroupInput(w, r)
+	if !ok {
+		return
+	}
 	g, replayed, err := h.svc.CreatePostingGroup(r.Context(), tenantID, in)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	status := http.StatusCreated
+	if replayed {
+		w.Header().Set(idempotencyReplayHeader, "true")
+		status = http.StatusOK
+	}
+	httpx.WriteJSON(w, status, newPostingGroupView(g))
+}
+
+// ---- posting group requests (6.32) ---------------------------------------------------
+
+func (h *handler) createPostingGroupRequest(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	in, ok := decodeGroupInput(w, r)
+	if !ok {
+		return
+	}
+	gr, replayed, err := h.svc.CreatePostingGroupRequest(r.Context(), tenantID, in)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	status := http.StatusCreated
+	if replayed {
+		w.Header().Set(idempotencyReplayHeader, "true")
+		status = http.StatusOK
+	}
+	httpx.WriteJSON(w, status, newPostingGroupRequestView(gr))
+}
+
+func (h *handler) getPostingGroupRequest(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	gr, err := h.svc.GetPostingGroupRequest(r.Context(), tenantID, id)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newPostingGroupRequestView(gr))
+}
+
+func (h *handler) approvePostingGroupRequest(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req approveAdjustmentRequestRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	hash, err := hex.DecodeString(req.RequestHash)
+	if err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "request_hash must be hex-encoded")
+		return
+	}
+	gr, err := h.svc.ApprovePostingGroupRequest(r.Context(), tenantID, id, hash)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newPostingGroupRequestView(gr))
+}
+
+// closePostingGroupRequest serves reject and cancel.
+func (h *handler) closePostingGroupRequest(close func(*app.Service, context.Context, uuid.UUID, uuid.UUID) (domain.PostingGroupRequest, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		tenantID, ok := h.tenant(w, r)
+		if !ok {
+			return
+		}
+		id, ok := pathID(w, r)
+		if !ok {
+			return
+		}
+		gr, err := close(h.svc, r.Context(), tenantID, id)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, newPostingGroupRequestView(gr))
+	}
+}
+
+func (h *handler) executePostingGroupRequest(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	g, replayed, err := h.svc.ExecutePostingGroupRequest(r.Context(), tenantID, id)
 	if err != nil {
 		writeErr(w, r, err)
 		return
