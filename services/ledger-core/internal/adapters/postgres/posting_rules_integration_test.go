@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -192,6 +193,90 @@ func TestPostingEventsRejectWithoutWriting(t *testing.T) {
 		}); err == nil {
 			t.Errorf("%s: committed, want refused", name)
 		}
+	}
+}
+
+// TestPostingEventSettlesItsHold: an event that names hold_id books the
+// settlement and captures the hold in the same commit, as a transaction with
+// hold_id does. Its key is part of the fingerprint, so a replay with another
+// hold is a conflict, and a due hold refuses the event whole.
+func TestPostingEventSettlesItsHold(t *testing.T) {
+	s, pool := newTestStore(t)
+	f := newFixture(t, s)
+	svc := app.NewService(s)
+	ctx := context.Background()
+	if _, _, err := s.CreateTransaction(ctx, postedTx(f, "fund", 10000)); err != nil { // wallet 9700
+		t.Fatalf("fund: %v", err)
+	}
+	if _, err := svc.CreatePostingRule(ctx, f.tenantID, app.CreatePostingRuleInput{
+		LedgerID: f.ledger.ID, EventType: "payment.settled", Lines: []domain.RuleLine{
+			{Account: "wallet", Direction: domain.DirectionDebit, Amount: "gross"},
+			{AccountID: &f.cash.ID, Direction: domain.DirectionCredit, Amount: "gross"},
+		}}); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	payment := func(key string, hold *uuid.UUID) app.CreatePostingEventInput {
+		return app.CreatePostingEventInput{
+			LedgerID: f.ledger.ID, EventType: "payment.settled", IdempotencyKey: key, HoldID: hold,
+			Params: domain.EventParams{Asset: "USD", Amounts: map[string]int64{"gross": 6000}, Accounts: map[string]uuid.UUID{"wallet": f.wallet.ID}},
+		}
+	}
+	hold, _, err := s.CreateHold(ctx, holdExpiring(f, "auth", 9700, time.Now().UTC().Add(time.Hour))) // available 0
+	if err != nil {
+		t.Fatalf("hold: %v", err)
+	}
+
+	// Without the link the payment would spend reserved funds.
+	if _, _, _, err := svc.CreatePostingEvent(ctx, f.tenantID, payment("pay-unlinked", nil)); !errors.Is(err, domain.ErrOverdraft) {
+		t.Fatalf("unlinked payment = %v, want ErrOverdraft", err)
+	}
+
+	// Linked, the event captures the hold in its transaction: partial capture,
+	// the remainder is released.
+	ev, tx, replayed, err := svc.CreatePostingEvent(ctx, f.tenantID, payment("pay-1", &hold.ID))
+	if err != nil || replayed || tx.HoldID == nil || *tx.HoldID != hold.ID {
+		t.Fatalf("settle = (%+v, %+v, %v, %v)", ev, tx, replayed, err)
+	}
+	if b := balanceFor(t, s, f.tenantID, f.wallet.ID, "USD"); b.Held != 0 || b.PostedNet(domain.NormalCredit) != 3700 {
+		t.Errorf("wallet held=%d posted=%d, want held=0 posted=3700", b.Held, b.PostedNet(domain.NormalCredit))
+	}
+	if got, err := s.GetHold(ctx, f.tenantID, hold.ID); err != nil || got.Status != domain.HoldCaptured || got.CapturedTransactionID == nil || *got.CapturedTransactionID != tx.ID {
+		t.Errorf("hold after settlement = %+v (%v), want captured by %s", got, err, tx.ID)
+	}
+
+	// Replay returns the stored event; the same key with no hold, or with
+	// another hold, is a conflict and captures nothing.
+	again, _, replayed, err := svc.CreatePostingEvent(ctx, f.tenantID, payment("pay-1", &hold.ID))
+	if err != nil || !replayed || again.ID != ev.ID {
+		t.Fatalf("replay = (%+v, %v, %v), want the stored event", again, replayed, err)
+	}
+	other, _, err := s.CreateHold(ctx, holdExpiring(f, "other", 100, time.Now().UTC().Add(time.Hour)))
+	if err != nil {
+		t.Fatalf("other hold: %v", err)
+	}
+	if _, _, _, err := svc.CreatePostingEvent(ctx, f.tenantID, payment("pay-1", &other.ID)); !errors.Is(err, app.ErrIdempotencyConflict) {
+		t.Fatalf("same key, other hold = %v, want ErrIdempotencyConflict", err)
+	}
+	if _, _, _, err := svc.CreatePostingEvent(ctx, f.tenantID, payment("pay-1", nil)); !errors.Is(err, app.ErrIdempotencyConflict) {
+		t.Fatalf("same key, no hold = %v, want ErrIdempotencyConflict", err)
+	}
+	if got, err := s.GetHold(ctx, f.tenantID, other.ID); err != nil || got.Status != domain.HoldActive {
+		t.Errorf("other hold = %+v (%v), want still active", got, err)
+	}
+
+	// A due hold refuses the event, and the whole booking rolls back.
+	due, _, err := s.CreateHold(ctx, holdExpiring(f, "due", 100, time.Now().UTC().Add(-time.Minute)))
+	if err != nil {
+		t.Fatalf("due hold: %v", err)
+	}
+	if _, _, _, err := svc.CreatePostingEvent(ctx, f.tenantID, payment("pay-due", &due.ID)); !errors.Is(err, domain.ErrHoldExpired) {
+		t.Fatalf("due hold = %v, want ErrHoldExpired", err)
+	}
+	var events int
+	if err := pgxutil.WithTenantTx(ctx, pool, f.tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM posting_events`).Scan(&events)
+	}); err != nil || events != 1 {
+		t.Fatalf("events written = %d (%v), want 1 (pay-1 only)", events, err)
 	}
 }
 

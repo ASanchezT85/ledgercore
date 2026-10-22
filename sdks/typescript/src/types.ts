@@ -473,6 +473,8 @@ export interface PostingEventCreateParams {
   amounts: Record<string, string>;
   /** Account role to account id; exactly the roles the rule uses. */
   accounts?: Record<string, string>;
+  /** An active hold this event settles: captured and linked in the same booking, as `hold_id` on a transaction. */
+  hold_id?: string;
 }
 
 // ---- Transfers between ledgers --------------------------------------------

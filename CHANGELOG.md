@@ -79,6 +79,14 @@ breaking change; each one is listed here explicitly.
   reversals without `metadata` keep their fingerprint. A chargeback can now carry
   the `settlement_id` of the batch it was deducted in, so reconciliation finds it.
   The TypeScript and PHP SDKs expose the field on `transactions.reverse`.
+- **`hold_id` on `POST /v1/posting-events`** (roadmap 6.1). An event can settle
+  an active hold, as `hold_id` does on `POST /v1/transactions`: the rule's
+  transaction captures and links the hold in the same database transaction, so
+  "capture from the wallet" can go through a versioned rule. `hold_id` is part of
+  the event's idempotency fingerprint (omitted when unset, so existing
+  fingerprints do not change): the same key with another hold is
+  `idempotency_conflict`, and a hold past `expires_at` is `hold_expired`. The
+  TypeScript and PHP SDKs take `hold_id` on posting events.
 
 - **Console users** (identity, roadmap 7.2). `users` per tenant (email unique
   across the platform, Argon2id hash — 19 MiB, t=2, p=1 — and status `invited` /
