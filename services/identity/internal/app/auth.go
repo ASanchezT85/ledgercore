@@ -98,16 +98,18 @@ func (noSecondFactor) Required(context.Context, domain.User) bool { return false
 
 // AuthService implements the console-user use cases.
 type AuthService struct {
-	repo    AuthRepository
-	tenants TenantRepository
-	issuer  *TokenIssuer
-	mailer  Mailer
-	second  SecondFactor
-	tf      TwoFactorRepository // nil until WithTwoFactor
-	box     *keycrypt.Cipher    // seals TOTP secrets; nil only in dev
-	console string              // base URL of the console, for links in emails
-	now     func() time.Time
-	async   func(func()) // runs mail sends that must not be timed; tests run it inline
+	repo     AuthRepository
+	tenants  TenantRepository
+	issuer   *TokenIssuer
+	mailer   Mailer
+	second   SecondFactor
+	tf       TwoFactorRepository // nil until WithTwoFactor
+	box      *keycrypt.Cipher    // seals TOTP secrets; nil only in dev
+	console  string              // base URL of the console, for links in emails
+	accounts AccountReader       // nil: every tenant counts as approved (tests, legacy wiring)
+	advancer AccountAdvancer     // told when an authenticator is confirmed
+	now      func() time.Time
+	async    func(func()) // runs mail sends that must not be timed; tests run it inline
 }
 
 // NewAuthService wires the use cases. consoleURL is where the invitation and
@@ -128,11 +130,36 @@ func (a *AuthService) WithSecondFactor(sf SecondFactor) *AuthService {
 	return a
 }
 
+// AccountAdvancer moves a tenant's onboarding status forward once a new fact
+// (an authenticator confirmed, a code verified) is in; *OnboardingService
+// implements it.
+type AccountAdvancer interface {
+	Advance(ctx context.Context, tenantID uuid.UUID) error
+}
+
+// WithAccounts makes sessions carry the tenant's onboarding status (which
+// decides the environment of the JWT they mint) and advances it when the user
+// confirms their authenticator.
+func (a *AuthService) WithAccounts(r AccountReader, adv AccountAdvancer) *AuthService {
+	a.accounts, a.advancer = r, adv
+	return a
+}
+
 // Authenticated is a resolved, active session.
 type Authenticated struct {
 	Session domain.Session
 	User    domain.User
 	Tenant  domain.Tenant
+	Account domain.AccountStatus
+}
+
+// Environment is the environment this session's JWT is minted for: live only
+// for a tenant without a TTL whose account was approved.
+func (au Authenticated) Environment() string {
+	if au.Tenant.ExpiresAt != nil || !au.Account.AllowsLive() {
+		return domain.EnvironmentSandbox
+	}
+	return domain.EnvironmentLive
 }
 
 // ValidatePassword applies the password policy for the given email.
@@ -276,12 +303,18 @@ func (a *AuthService) AuthenticatePending(ctx context.Context, cookie string) (A
 	if err != nil || !t.Active() {
 		return Authenticated{}, ErrInvalidCredentials
 	}
+	account := domain.AccountApproved
+	if a.accounts != nil {
+		if account, err = accountStatus(ctx, a.accounts, t.ID); err != nil {
+			return Authenticated{}, fmt.Errorf("app: load account: %w", err)
+		}
+	}
 	if now.Sub(s.LastSeenAt) > time.Minute { // not on every request
 		if err := a.repo.TouchSession(ctx, s.ID, now); err != nil {
 			slog.Warn("touch session", "error", err)
 		}
 	}
-	return Authenticated{Session: s, User: u, Tenant: t}, nil
+	return Authenticated{Session: s, User: u, Tenant: t, Account: account}, nil
 }
 
 // Logout ends the session behind the cookie. Unknown cookies are ignored.
@@ -301,14 +334,10 @@ func (a *AuthService) Logout(ctx context.Context, cookie string) error {
 
 // MintToken issues the 15-minute JWT the console uses against the other
 // services: the user's tenant, the role's scopes, and "sandbox" for tenants
-// with a TTL (public sandbox) or "live" for the rest. Nothing else in the
+// with a TTL (public sandbox) or an account not yet approved, "live" for the rest. Nothing else in the
 // platform changes: the services validate it like any API-key token.
 func (a *AuthService) MintToken(au Authenticated) (IssuedToken, error) {
-	env := domain.EnvironmentLive
-	if au.Tenant.ExpiresAt != nil {
-		env = domain.EnvironmentSandbox
-	}
-	return a.issuer.IssueFor("user:"+au.User.ID.String(), au.Tenant.ID, env, au.User.Role.Scopes())
+	return a.issuer.IssueFor("user:"+au.User.ID.String(), au.Tenant.ID, au.Environment(), au.User.Role.Scopes())
 }
 
 func userCtx(ctx context.Context, id uuid.UUID) context.Context {

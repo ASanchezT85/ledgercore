@@ -187,12 +187,13 @@ func toUserResponse(u domain.User) userResponse {
 }
 
 type sessionResponse struct {
-	User        userResponse  `json:"user"`
-	Tenant      sessionTenant `json:"tenant"`
-	Environment string        `json:"environment"`
-	Scopes      []string      `json:"scopes"`
-	CSRFToken   string        `json:"csrf_token"`
-	ExpiresAt   time.Time     `json:"expires_at"`
+	User          userResponse  `json:"user"`
+	Tenant        sessionTenant `json:"tenant"`
+	Environment   string        `json:"environment"`
+	AccountStatus string        `json:"account_status"`
+	Scopes        []string      `json:"scopes"`
+	CSRFToken     string        `json:"csrf_token"`
+	ExpiresAt     time.Time     `json:"expires_at"`
 }
 
 type sessionTenant struct {
@@ -202,17 +203,14 @@ type sessionTenant struct {
 }
 
 func toSessionResponse(au app.Authenticated) sessionResponse {
-	env := domain.EnvironmentLive
-	if au.Tenant.ExpiresAt != nil {
-		env = domain.EnvironmentSandbox
-	}
 	return sessionResponse{
-		User:        toUserResponse(au.User),
-		Tenant:      sessionTenant{ID: au.Tenant.ID, Name: au.Tenant.Name, Slug: au.Tenant.Slug},
-		Environment: env,
-		Scopes:      au.User.Role.Scopes(),
-		CSRFToken:   au.Session.CSRFSecret,
-		ExpiresAt:   au.Session.ExpiresAt,
+		User:          toUserResponse(au.User),
+		Tenant:        sessionTenant{ID: au.Tenant.ID, Name: au.Tenant.Name, Slug: au.Tenant.Slug},
+		Environment:   au.Environment(),
+		AccountStatus: string(au.Account),
+		Scopes:        au.User.Role.Scopes(),
+		CSRFToken:     au.Session.CSRFSecret,
+		ExpiresAt:     au.Session.ExpiresAt,
 	}
 }
 
