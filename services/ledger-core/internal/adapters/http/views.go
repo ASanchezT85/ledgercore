@@ -104,6 +104,9 @@ type ledgerView struct {
 	// MetadataPolicy lists are null when no allowlist is configured.
 	MetadataPolicy domain.MetadataPolicy `json:"metadata_policy"`
 	RequireFXQuote bool                  `json:"require_fx_quote"`
+	// AutoApproveReconciliation: the reconciliation rule approves the
+	// adjustment requests it covers (6.20).
+	AutoApproveReconciliation bool `json:"auto_approve_reconciliation"`
 	// LossAllocation is null until the tenant configures it: there is no default.
 	LossAllocation *domain.LossAllocation `json:"loss_allocation"`
 	// StaleMovementAfter is null while the stale check is off (ADR-019 §8).
@@ -140,17 +143,18 @@ func newLedgerView(l domain.Ledger) ledgerView {
 		stale = &s
 	}
 	return ledgerView{
-		StaleMovementAfter: stale,
-		LossAllocation:     loss,
-		ID:                 l.ID,
-		Name:               l.Name,
-		Description:        l.Description,
-		Environment:        l.Environment,
-		Metadata:           orEmpty(l.Metadata),
-		MetadataPolicy:     l.MetadataPolicy,
-		RequireFXQuote:     l.RequireFXQuote,
-		StepUpThresholds:   stepUp,
-		CreatedAt:          l.CreatedAt,
+		StaleMovementAfter:        stale,
+		LossAllocation:            loss,
+		ID:                        l.ID,
+		Name:                      l.Name,
+		Description:               l.Description,
+		Environment:               l.Environment,
+		Metadata:                  orEmpty(l.Metadata),
+		MetadataPolicy:            l.MetadataPolicy,
+		RequireFXQuote:            l.RequireFXQuote,
+		StepUpThresholds:          stepUp,
+		CreatedAt:                 l.CreatedAt,
+		AutoApproveReconciliation: l.AutoApproveReconciliation,
 	}
 }
 
@@ -285,6 +289,8 @@ type accountView struct {
 	Liquidity     string            `json:"liquidity"`
 	Transit       bool              `json:"transit"`
 	Suspense      bool              `json:"suspense"`
+	Provider      string            `json:"provider,omitempty"`
+	ClaimProvider string            `json:"claim_provider,omitempty"`
 	Postable      bool              `json:"postable"`
 	Metadata      map[string]string `json:"metadata"`
 	CreatedAt     time.Time         `json:"created_at"`
@@ -310,6 +316,8 @@ func newAccountView(a domain.Account) accountView {
 		Liquidity:     string(a.Liquidity),
 		Transit:       a.Transit,
 		Suspense:      a.Suspense,
+		Provider:      a.Provider,
+		ClaimProvider: a.ClaimProvider,
 		Postable:      a.Postable,
 		Metadata:      orEmpty(a.Metadata),
 		CreatedAt:     a.CreatedAt,
@@ -828,12 +836,28 @@ type adjustmentRequestView struct {
 	Postings        []requestPostingView `json:"postings"`
 	Approvals       []approvalView       `json:"approvals"`
 	TransactionID   *uuid.UUID           `json:"transaction_id"`
-	CreatedAt       time.Time            `json:"created_at"`
-	UpdatedAt       time.Time            `json:"updated_at"`
+	// Origin and AutoApproved: the reconciliation rule (6.20).
+	Origin       *originView `json:"origin"`
+	AutoApproved bool        `json:"auto_approved"`
+	CreatedAt    time.Time   `json:"created_at"`
+	UpdatedAt    time.Time   `json:"updated_at"`
+}
+
+type originView struct {
+	SourceID    uuid.UUID `json:"source_id"`
+	ExternalRef string    `json:"external_ref"`
+}
+
+func newOriginView(o *domain.AdjustmentOrigin) *originView {
+	if o == nil {
+		return nil
+	}
+	return &originView{SourceID: o.SourceID, ExternalRef: o.ExternalRef}
 }
 
 func newAdjustmentRequestView(r domain.AdjustmentRequest) adjustmentRequestView {
 	v := adjustmentRequestView{
+		AutoApproved:    r.AutoApproved(),
 		ID:              r.ID,
 		LedgerID:        r.LedgerID,
 		IdempotencyKey:  r.IdempotencyKey,
@@ -844,6 +868,7 @@ func newAdjustmentRequestView(r domain.AdjustmentRequest) adjustmentRequestView 
 		Description:     r.Description,
 		EffectiveAt:     r.EffectiveAt,
 		AdjustsPeriodID: r.AdjustsPeriodID,
+		Origin:          newOriginView(r.Origin),
 		Metadata:        orEmpty(r.Metadata),
 		Postings:        make([]requestPostingView, len(r.Postings)),
 		Approvals:       make([]approvalView, len(r.Approvals)),

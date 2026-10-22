@@ -135,7 +135,8 @@ se rechaza con `403`.
   comunes (`internal/domain/common_passwords.txt`), no un solo carácter
   repetido, no el email.
 - **Roles → scopes** (el JWT lleva los scopes que los servicios ya exigen; el
-  comodín y `ledger:frozen_override` no se dan a ningún usuario):
+  comodín, `ledger:frozen_override` y `ledger:reconciliation_source` no se dan
+  a ningún usuario):
 
   | Rol | Scopes | Gestiona usuarios |
   | --- | --- | --- |

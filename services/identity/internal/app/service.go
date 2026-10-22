@@ -39,6 +39,7 @@ var AllowedScopes = map[string]bool{
 	ident.ScopeLedgerRead:           true,
 	ident.ScopeLedgerWrite:          true,
 	ident.ScopeLedgerFrozenOverride: true,
+	ident.ScopeLedgerReconSource:    true,
 	ident.ScopeReconRead:            true,
 	ident.ScopeReconWrite:           true,
 	ident.ScopeWebhooksRead:         true,
@@ -58,7 +59,7 @@ func normalizeScopes(requested []string) ([]string, error) {
 	for _, s := range requested {
 		s = strings.TrimSpace(s)
 		if !AllowedScopes[s] {
-			return nil, ValidationError{Msg: fmt.Sprintf("unknown or forbidden scope %q; allowed: ledger:read, ledger:write, ledger:frozen_override, reconciliation:read, reconciliation:write, webhooks:read, webhooks:write", s)}
+			return nil, ValidationError{Msg: fmt.Sprintf("unknown or forbidden scope %q; allowed: ledger:read, ledger:write, ledger:frozen_override, ledger:reconciliation_source, reconciliation:read, reconciliation:write, webhooks:read, webhooks:write", s)}
 		}
 		if !seen[s] {
 			seen[s] = true

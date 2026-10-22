@@ -108,6 +108,9 @@ type Store interface {
 	// committed before it.
 	SetMetadataPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, p domain.MetadataPolicy) (domain.Ledger, error)
 	// SetFXPolicy sets require_fx_quote the same way (ADR-018).
+	// SetAdjustmentPolicy turns the reconciliation auto-approval rule on or
+	// off, audited (6.20).
+	SetAdjustmentPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, autoApprove bool) (domain.Ledger, error)
 	SetFXPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, require bool) (domain.Ledger, error)
 	// SetLossAllocation sets loss_allocation the same way (ADR-020 §6).
 	SetLossAllocation(ctx context.Context, tenantID, ledgerID uuid.UUID, rule domain.LossAllocation) (domain.Ledger, error)
@@ -140,7 +143,7 @@ type Store interface {
 	// the subtree after the change.
 	FreezeSubtree(ctx context.Context, tenantID, id uuid.UUID, c domain.FreezeChange, now time.Time) ([]domain.Account, error)
 	// FreezeProvider applies c to every asset and liability account of the
-	// ledger that identifies the provider (domain.ProviderOf), under the same
+	// ledger that identifies the provider (accounts.provider), under the same
 	// locks and with the same audit and events as FreezeSubtree (6.26). A
 	// provider with no accounts is ErrNotFound.
 	FreezeProvider(ctx context.Context, tenantID, ledgerID uuid.UUID, provider string, c domain.FreezeChange, now time.Time) ([]domain.Account, error)

@@ -70,8 +70,43 @@ type AdjustmentRequest struct {
 	Status          AdjustmentStatus
 	Approvals       []AdjustmentApproval
 	TransactionID   *uuid.UUID
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	// Origin is the reconciliation source line the request books, set only
+	// by a key with ledger:reconciliation_source. Immutable, outside
+	// RequestHash.
+	Origin    *AdjustmentOrigin
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// AdjustmentOrigin names the statement line of a reconciliation source that
+// a request books (6.20).
+type AdjustmentOrigin struct {
+	SourceID    uuid.UUID
+	ExternalRef string
+}
+
+// RuleApprover is the approver of record when the reconciliation rule
+// approves a request. No actor can approve under that name (Approve).
+const RuleApprover = "system:reconciliation_rule"
+
+// AutoApproves reports whether the reconciliation rule approves r (6.20,
+// ADR-029 addendum): the ledger opted in, r books a reconciliation source
+// line, and r is dated in the soft-closed period it adjusts. period is the
+// period containing r.EffectiveAt (nil when none does). A hard close ends
+// it: nothing is dated in a hard-closed period.
+func AutoApproves(optedIn bool, period *AccountingPeriod, r AdjustmentRequest) bool {
+	return optedIn && r.Origin != nil && period != nil && period.Status == PeriodSoftClosed &&
+		r.AdjustsPeriodID != nil && *r.AdjustsPeriodID == period.ID && period.Contains(r.EffectiveAt)
+}
+
+// AutoApproved reports whether the reconciliation rule approved r.
+func (r AdjustmentRequest) AutoApproved() bool {
+	for _, a := range r.Approvals {
+		if a.Approver == RuleApprover {
+			return true
+		}
+	}
+	return false
 }
 
 // CheckNotDraftAdjustment enforces ADR-009 for maker-checker: an adjustment
@@ -111,6 +146,9 @@ func (r AdjustmentRequest) Approve(approver string, hash []byte, now time.Time) 
 	}
 	if approver == r.Maker {
 		return r, AdjustmentApproval{}, fmt.Errorf("%w: %s", ErrSelfApproval, approver)
+	}
+	if approver == RuleApprover {
+		return r, AdjustmentApproval{}, fmt.Errorf("%w: %s is reserved for the reconciliation rule", ErrSelfApproval, approver)
 	}
 	for _, a := range r.Approvals {
 		if a.Approver == approver {

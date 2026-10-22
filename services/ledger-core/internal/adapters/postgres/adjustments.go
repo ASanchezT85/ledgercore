@@ -40,15 +40,22 @@ func requestPostings(ps []domain.Posting) []requestPosting {
 }
 
 const adjustmentColumns = `id, tenant_id, ledger_id, idempotency_key, reference, description, effective_at,
-	adjusts_period_id, metadata, postings, request_hash, maker, status, transaction_id, created_at, updated_at`
+	adjusts_period_id, metadata, postings, request_hash, maker, status, transaction_id, created_at, updated_at,
+	origin_source_id, origin_external_ref`
 
 func scanAdjustment(row pgx.Row) (domain.AdjustmentRequest, error) {
 	var r domain.AdjustmentRequest
 	var status string
 	var ps []requestPosting
+	var originSource *uuid.UUID
+	var originRef *string
 	err := row.Scan(&r.ID, &r.TenantID, &r.LedgerID, &r.IdempotencyKey, &r.Reference, &r.Description, &r.EffectiveAt,
-		&r.AdjustsPeriodID, &r.Metadata, &ps, &r.RequestHash, &r.Maker, &status, &r.TransactionID, &r.CreatedAt, &r.UpdatedAt)
+		&r.AdjustsPeriodID, &r.Metadata, &ps, &r.RequestHash, &r.Maker, &status, &r.TransactionID, &r.CreatedAt, &r.UpdatedAt,
+		&originSource, &originRef)
 	r.Status = domain.AdjustmentStatus(status)
+	if originSource != nil && originRef != nil {
+		r.Origin = &domain.AdjustmentOrigin{SourceID: *originSource, ExternalRef: *originRef}
+	}
 	r.Postings = make([]domain.Posting, len(ps))
 	for i, p := range ps {
 		r.Postings[i] = domain.Posting{AccountID: p.AccountID, Direction: domain.Direction(p.Direction),
@@ -125,10 +132,66 @@ func replayAdjustmentTx(ctx context.Context, tx pgx.Tx, r domain.AdjustmentReque
 		requestPostings(r.Postings), meta(r.Metadata)).Scan(&hash); err != nil {
 		return r, false, err
 	}
-	if !bytes.Equal(hash, stored.RequestHash) {
+	if !bytes.Equal(hash, stored.RequestHash) || !sameOrigin(r.Origin, stored.Origin) {
 		return r, false, fmt.Errorf("%w: idempotency key reused with a different payload", app.ErrIdempotencyConflict)
 	}
 	return stored, true, nil
+}
+
+func sameOrigin(a, b *domain.AdjustmentOrigin) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func originArgs(o *domain.AdjustmentOrigin) (*uuid.UUID, *string) {
+	if o == nil {
+		return nil, nil
+	}
+	return &o.SourceID, &o.ExternalRef
+}
+
+// autoApproveTx applies the reconciliation rule to a request just created
+// (domain.AutoApproves): the rule's approval and the move to approved, with
+// an adjustment_request.auto_approve audit row. The caller holds the ledger
+// FOR KEY SHARE (a policy change waits) and the period FOR SHARE (a close
+// waits); the database guards check the same conditions again.
+func autoApproveTx(ctx context.Context, tx pgx.Tx, r domain.AdjustmentRequest, now time.Time) (domain.AdjustmentRequest, error) {
+	if r.Origin == nil {
+		return r, nil
+	}
+	var optedIn bool
+	if err := tx.QueryRow(ctx, `SELECT auto_approve_reconciliation FROM ledgers WHERE id = $1`, r.LedgerID).Scan(&optedIn); err != nil {
+		return r, err
+	}
+	period, err := optionalPeriod(tx.QueryRow(ctx, `
+		SELECT `+periodColumns+` FROM accounting_periods
+		WHERE ledger_id = $1 AND starts_at <= $2 AND $2 < ends_at`, r.LedgerID, r.EffectiveAt))
+	if err != nil || !domain.AutoApproves(optedIn, period, r) {
+		return r, err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO adjustment_approvals (request_id, tenant_id, request_hash, maker, approver, approved_at)
+		VALUES ($1, $2, $3, $4, $5, $6)`, r.ID, r.TenantID, r.RequestHash, r.Maker, domain.RuleApprover, now); err != nil {
+		return r, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE adjustment_requests SET status = 'approved', updated_at = $2 WHERE id = $1`, r.ID, now); err != nil {
+		return r, err
+	}
+	before := adjustmentAudit(r)
+	out, err := loadAdjustmentTx(ctx, tx, r.ID, false)
+	if err != nil {
+		return r, err
+	}
+	after := adjustmentAudit(out)
+	after["rule"] = "reconciliation_auto_approval"
+	after["origin_source_id"] = r.Origin.SourceID.String()
+	after["origin_external_ref"] = r.Origin.ExternalRef
+	return out, audit.Record(ctx, tx, audit.Event{
+		TenantID: r.TenantID, Action: "adjustment_request.auto_approve", ResourceType: "adjustment_request",
+		ResourceID: r.ID.String(), Before: before, After: after,
+	})
 }
 
 // adjustmentAudit is the state an audit row keeps of a request: never its
@@ -153,6 +216,7 @@ func (s *Store) CreateAdjustmentRequest(ctx context.Context, r domain.Adjustment
 		if err != nil {
 			return err
 		}
+		originSource, originRef := originArgs(r.Origin)
 		if err := domain.CheckAllowedKeys(r.Metadata, policy.TransactionKeys); err != nil {
 			return err
 		}
@@ -170,12 +234,14 @@ func (s *Store) CreateAdjustmentRequest(ctx context.Context, r domain.Adjustment
 		}
 		rows, err := tx.Query(ctx, `
 			INSERT INTO adjustment_requests (id, tenant_id, ledger_id, idempotency_key, reference, description,
-				effective_at, adjusts_period_id, metadata, postings, maker, status, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+				effective_at, adjusts_period_id, metadata, postings, maker, status, created_at, updated_at,
+				origin_source_id, origin_external_ref)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 			ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
 			RETURNING `+adjustmentColumns,
 			r.ID, r.TenantID, r.LedgerID, r.IdempotencyKey, r.Reference, r.Description, r.EffectiveAt,
-			r.AdjustsPeriodID, meta(r.Metadata), requestPostings(r.Postings), r.Maker, string(r.Status), r.CreatedAt, r.UpdatedAt)
+			r.AdjustsPeriodID, meta(r.Metadata), requestPostings(r.Postings), r.Maker, string(r.Status), r.CreatedAt, r.UpdatedAt,
+			originSource, originRef)
 		if err != nil {
 			return err
 		}
@@ -190,10 +256,14 @@ func (s *Store) CreateAdjustmentRequest(ctx context.Context, r domain.Adjustment
 			return err
 		}
 		out = created[0]
-		return audit.Record(ctx, tx, audit.Event{
+		if err := audit.Record(ctx, tx, audit.Event{
 			TenantID: r.TenantID, Action: "adjustment_request.create", ResourceType: "adjustment_request",
 			ResourceID: out.ID.String(), After: adjustmentAudit(out),
-		})
+		}); err != nil {
+			return err
+		}
+		out, err = autoApproveTx(ctx, tx, out, r.CreatedAt)
+		return err
 	})
 	return out, replayed, mapErr(err)
 }

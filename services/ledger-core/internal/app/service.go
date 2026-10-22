@@ -107,6 +107,13 @@ func (s *Service) SetFXPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID,
 	return s.store.SetFXPolicy(ctx, tenantID, ledgerID, require)
 }
 
+// SetAdjustmentPolicy turns a ledger's reconciliation auto-approval rule on
+// or off (6.20, ADR-029 addendum). Audited; setting the current value is a
+// no-op.
+func (s *Service) SetAdjustmentPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, autoApprove bool) (domain.Ledger, error) {
+	return s.store.SetAdjustmentPolicy(ctx, tenantID, ledgerID, autoApprove)
+}
+
 // Coverage reports, per asset of a ledger, whether the customer-class asset
 // accounts cover the customer-class liabilities (see domain.CoverageRow).
 // With asOf it is the report as it stood then, with the fund_class in force
@@ -167,7 +174,11 @@ type CreateAccountInput struct {
 	Liquidity     *domain.Liquidity // nil: domain.LiquidityLiquid
 	Transit       bool              // ADR-019: a transit account, fixed at creation
 	Suspense      bool              // 6.19: parks unidentified money
-	Metadata      map[string]string
+	// Provider (6.6) names the counterparty the account is with. nil: inferred
+	// from the name (domain.ProviderOf) unless the account is transit; "" says
+	// none, whatever the name.
+	Provider *string
+	Metadata map[string]string
 }
 
 // CreateAccount creates an account inside an existing ledger. The account
@@ -216,12 +227,28 @@ func (s *Service) CreateAccount(ctx context.Context, tenantID uuid.UUID, in Crea
 	if in.FundClass != nil {
 		fundClass = *in.FundClass
 	}
+	provider := ""
+	switch {
+	case in.Provider != nil:
+		provider = strings.ToLower(strings.TrimSpace(*in.Provider))
+		if provider != "" && in.Transit {
+			return domain.Account{}, fmt.Errorf("%w: a transit account cannot name a provider", ErrValidation)
+		}
+	case !in.Transit:
+		provider, _ = domain.ProviderOf(in.Name, in.Metadata)
+	}
+	claimProvider := ""
+	if provider == "" && !in.Transit {
+		claimProvider, _ = domain.ClaimProviderOf(in.Name)
+	}
 	a := domain.Account{
 		ID:            id,
 		TenantID:      tenantID,
 		LedgerID:      in.LedgerID,
 		Name:          in.Name,
 		Path:          in.Name,
+		Provider:      provider,
+		ClaimProvider: claimProvider,
 		Type:          in.Type,
 		NormalBalance: in.NormalBalance,
 		Status:        domain.AccountActive,
@@ -728,12 +755,20 @@ type CreateAdjustmentRequestInput struct {
 	AdjustsPeriodID *uuid.UUID
 	Metadata        map[string]string
 	Postings        []PostingInput
+	// Origin is the reconciliation source line the request books; only a key
+	// with ledger:reconciliation_source may set it (the HTTP layer checks).
+	Origin *domain.AdjustmentOrigin
 }
 
 // CreateAdjustmentRequest records a proposed adjustment made by the calling
 // actor (the maker). Its request_hash is computed when it is stored and its
 // content never changes after. Two other actors must approve it before it can
 // be executed. The bool result reports an idempotent replay.
+//
+// A request with an Origin that the reconciliation rule covers
+// (domain.AutoApproves) is approved by the rule when it is created and
+// executed right away (6.20): the response is the executed request. If the
+// execution is refused the request stays approved, as after two approvals.
 func (s *Service) CreateAdjustmentRequest(ctx context.Context, tenantID uuid.UUID, in CreateAdjustmentRequestInput) (domain.AdjustmentRequest, bool, error) {
 	if in.IdempotencyKey == "" || len(in.IdempotencyKey) > 255 {
 		return domain.AdjustmentRequest{}, false, fmt.Errorf("%w: idempotency_key must be 1-255 characters", ErrValidation)
@@ -747,6 +782,9 @@ func (s *Service) CreateAdjustmentRequest(ctx context.Context, tenantID uuid.UUI
 	if err := domain.ValidateMetadata(in.Metadata); err != nil {
 		return domain.AdjustmentRequest{}, false, err
 	}
+	if o := in.Origin; o != nil && (o.SourceID == uuid.Nil || o.ExternalRef == "" || len(o.ExternalRef) > 255) {
+		return domain.AdjustmentRequest{}, false, fmt.Errorf("%w: origin needs source_id and an external_ref of 1-255 characters", ErrValidation)
+	}
 	postings, err := buildPostings(in.Postings)
 	if err != nil {
 		return domain.AdjustmentRequest{}, false, err
@@ -756,7 +794,7 @@ func (s *Service) CreateAdjustmentRequest(ctx context.Context, tenantID uuid.UUI
 		return domain.AdjustmentRequest{}, false, err
 	}
 	now := s.now()
-	return s.store.CreateAdjustmentRequest(ctx, domain.AdjustmentRequest{
+	r, replayed, err := s.store.CreateAdjustmentRequest(ctx, domain.AdjustmentRequest{
 		ID:              id,
 		TenantID:        tenantID,
 		LedgerID:        in.LedgerID,
@@ -769,9 +807,18 @@ func (s *Service) CreateAdjustmentRequest(ctx context.Context, tenantID uuid.UUI
 		Postings:        postings,
 		Maker:           audit.ActorFromContext(ctx),
 		Status:          domain.AdjustmentPending,
+		Origin:          in.Origin,
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	})
+	if err != nil || r.Status != domain.AdjustmentApproved || !r.AutoApproved() {
+		return r, replayed, err
+	}
+	if _, _, err := s.store.ExecuteAdjustmentRequest(ctx, tenantID, r.ID, s.now()); err != nil {
+		return r, replayed, err
+	}
+	r, err = s.store.GetAdjustmentRequest(ctx, tenantID, r.ID)
+	return r, replayed, err
 }
 
 // GetAdjustmentRequest fetches one request with its approvals.
@@ -1170,8 +1217,8 @@ func (s *Service) ProviderPositions(ctx context.Context, tenantID, ledgerID uuid
 	providers := make(map[string][]string) // provider -> ordered asset keys
 	var order []string
 	for _, r := range rows {
-		provider, ok := domain.ProviderOf(r.Path, r.Metadata)
-		if !ok {
+		provider := r.Provider
+		if provider == "" {
 			continue
 		}
 		k := key{provider, r.Asset}

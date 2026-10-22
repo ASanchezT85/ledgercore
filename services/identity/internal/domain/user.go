@@ -30,8 +30,8 @@ const (
 )
 
 // roleScopes maps a role to the JWT scopes its sessions mint. The wildcard
-// and ledger:frozen_override are never granted to a user: frozen overrides
-// stay an explicit, API-key-only capability (see ident).
+// ledger:frozen_override and ledger:reconciliation_source are never granted
+// to a user: they stay explicit, API-key-only capabilities (see ident).
 var roleScopes = map[Role][]string{
 	RoleOwner: {
 		ident.ScopeLedgerRead, ident.ScopeLedgerWrite,

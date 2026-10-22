@@ -162,6 +162,9 @@ func (fakeStore) PeriodChecklist(context.Context, uuid.UUID, uuid.UUID, time.Tim
 func (fakeStore) SetMetadataPolicy(context.Context, uuid.UUID, uuid.UUID, domain.MetadataPolicy) (domain.Ledger, error) {
 	return domain.Ledger{}, nil
 }
+func (fakeStore) SetAdjustmentPolicy(context.Context, uuid.UUID, uuid.UUID, bool) (domain.Ledger, error) {
+	return domain.Ledger{}, nil
+}
 func (fakeStore) SetFXPolicy(context.Context, uuid.UUID, uuid.UUID, bool) (domain.Ledger, error) {
 	return domain.Ledger{}, nil
 }
