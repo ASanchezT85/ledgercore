@@ -614,51 +614,132 @@ func (s *Store) FreezeSubtree(ctx context.Context, tenantID, id uuid.UUID, c dom
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		action := "account.freeze"
-		if c.Unfreeze {
-			action = "account.unfreeze"
-		}
-		out = make([]domain.Account, 0, len(locked))
-		for _, before := range locked {
-			after, changed := before.Freeze(c)
-			out = append(out, after)
-			if !changed {
-				continue
-			}
-			if _, err := tx.Exec(ctx, `
-				UPDATE accounts SET status = $2, freeze_mode = NULLIF($3, ''), freeze_reason = NULLIF($4, ''), freeze_case_ref = NULLIF($5, '')
-				WHERE id = $1`,
-				after.ID, after.Status, string(after.FreezeMode), after.FreezeReason, after.FreezeCaseRef); err != nil {
-				return err
-			}
-			if err := audit.Record(ctx, tx, audit.Event{
-				TenantID: tenantID, Action: action, ResourceType: "account", ResourceID: after.ID.String(),
-				Before: freezeState(before, nil, id),
-				After:  freezeState(after, &c, id),
-			}); err != nil {
-				return err
-			}
-			ev := app.NewAccountUpdatedEvent(before, after, now)
-			ev.Reason, ev.CaseRef = c.Reason, c.CaseRef
-			// ponytail: one outbox row per changed account; batch if a subtree ever has hundreds.
-			if err := insertOutbox(ctx, tx, events.TopicAccountUpdated, tenantID, ev); err != nil {
-				return err
-			}
-		}
-		return nil
+		out, err = freezeLocked(ctx, tx, tenantID, locked, c, now, map[string]any{"root_account_id": id})
+		return err
 	})
 	return out, mapErr(err)
 }
 
+// FreezeProvider freezes (or unfreezes) every asset and liability account of
+// the ledger that identifies provider P (domain.ProviderOf: custody,
+// receivable, payable) in ONE transaction, with the locks and the audit trail
+// of FreezeSubtree. The holders' wallets do not carry P's name and stay as they
+// are (6.26, ADR-020 §4). An unknown provider is not found.
+//
+// ponytail: the provider's accounts are picked by reading every asset and
+// liability account of the ledger. Fine for thousands; give accounts a stored
+// provider column (6.6) and filter in SQL if a ledger ever has millions.
+func (s *Store) FreezeProvider(ctx context.Context, tenantID, ledgerID uuid.UUID, provider string, c domain.FreezeChange, now time.Time) ([]domain.Account, error) {
+	var out []domain.Account
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		// Under the ledger lock no account appears (or turns into a parent)
+		// between the selection and the row locks.
+		if err := lockLedger(ctx, tx, ledgerID, "KEY SHARE"); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT `+accountColumns+` FROM accounts
+			WHERE ledger_id = $1 AND type IN ('asset', 'liability')`, ledgerID)
+		if err != nil {
+			return err
+		}
+		var ids []uuid.UUID
+		for rows.Next() {
+			a, err := scanAccount(rows)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			if p, ok := domain.ProviderOf(a.Path, a.Metadata); ok && p == provider {
+				ids = append(ids, a.ID)
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return fmt.Errorf("provider %q has no accounts in ledger %s: %w", provider, ledgerID, app.ErrNotFound)
+		}
+		locked, err := lockAccountsInOrder(ctx, tx, ids)
+		if err != nil {
+			return err
+		}
+		out, err = freezeLocked(ctx, tx, tenantID, locked, c, now, map[string]any{"provider": provider, "ledger_id": ledgerID})
+		return err
+	})
+	return out, mapErr(err)
+}
+
+// lockAccountsInOrder reads the accounts FOR UPDATE in id order, the lock
+// order every movement uses.
+func lockAccountsInOrder(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) ([]domain.Account, error) {
+	rows, err := tx.Query(ctx, `SELECT `+accountColumns+` FROM accounts WHERE id = ANY($1) ORDER BY id FOR UPDATE`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var locked []domain.Account
+	for rows.Next() {
+		a, err := scanAccount(rows)
+		if err != nil {
+			return nil, err
+		}
+		locked = append(locked, a)
+	}
+	return locked, rows.Err()
+}
+
+// freezeLocked applies c to accounts the caller holds FOR UPDATE. Each one that
+// changes gets its own audit row and ledger.account.updated event; one already
+// in the requested state gets neither. scope is recorded in every row (the
+// root account, or the provider) so a bulk freeze can be told from a single one.
+func freezeLocked(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, locked []domain.Account, c domain.FreezeChange, now time.Time, scope map[string]any) ([]domain.Account, error) {
+	action := "account.freeze"
+	if c.Unfreeze {
+		action = "account.unfreeze"
+	}
+	out := make([]domain.Account, 0, len(locked))
+	for _, before := range locked {
+		after, changed := before.Freeze(c)
+		out = append(out, after)
+		if !changed {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE accounts SET status = $2, freeze_mode = NULLIF($3, ''), freeze_reason = NULLIF($4, ''), freeze_case_ref = NULLIF($5, '')
+			WHERE id = $1`,
+			after.ID, after.Status, string(after.FreezeMode), after.FreezeReason, after.FreezeCaseRef); err != nil {
+			return nil, err
+		}
+		if err := audit.Record(ctx, tx, audit.Event{
+			TenantID: tenantID, Action: action, ResourceType: "account", ResourceID: after.ID.String(),
+			Before: freezeState(before, nil, nil),
+			After:  freezeState(after, &c, scope),
+		}); err != nil {
+			return nil, err
+		}
+		ev := app.NewAccountUpdatedEvent(before, after, now)
+		ev.Reason, ev.CaseRef = c.Reason, c.CaseRef
+		// ponytail: one outbox row per changed account; batch if a subtree ever has hundreds.
+		if err := insertOutbox(ctx, tx, events.TopicAccountUpdated, tenantID, ev); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 // freezeState is the audited freeze state of an account; with the change that
-// made it, also the account the call was made on, the reason and the case.
-func freezeState(a domain.Account, c *domain.FreezeChange, root uuid.UUID) map[string]any {
+// made it, also the reason, the case and the scope of the call (the account it
+// was made on, or the provider).
+func freezeState(a domain.Account, c *domain.FreezeChange, scope map[string]any) map[string]any {
 	m := map[string]any{"status": a.Status}
 	if a.FreezeMode != "" {
 		m["freeze_mode"] = a.FreezeMode
 	}
 	if c != nil {
-		m["root_account_id"] = root
+		for k, v := range scope {
+			m[k] = v
+		}
 		m["reason"] = c.Reason
 		if c.CaseRef != "" {
 			m["case_ref"] = c.CaseRef

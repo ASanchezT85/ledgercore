@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -356,6 +357,10 @@ func TestFreezeSubtreeIsAtomic(t *testing.T) {
 	h := newHolder(t, s, f, "beto")
 	ctx := context.Background()
 
+	// A FOR UPDATE can starve behind an unbroken stream of FOR SHARE payments (a
+	// hot account), so new payments pause while the freeze is pending; the ones
+	// already in flight still race it.
+	var freezing atomic.Bool
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -376,6 +381,9 @@ func TestFreezeSubtreeIsAtomic(t *testing.T) {
 				case <-stop:
 					return
 				default:
+				}
+				for freezing.Load() {
+					time.Sleep(time.Millisecond)
 				}
 				_, _, err := s.CreateTransaction(ctx, move(f, domain.TransactionPosted, f.cash, w, 1))
 				switch {
@@ -410,7 +418,16 @@ func TestFreezeSubtreeIsAtomic(t *testing.T) {
 	}
 
 	time.Sleep(150 * time.Millisecond)
-	mustFreeze(t, s, f, h.parent.ID, freezeAll("race"))
+	freezeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	freezing.Store(true)
+	_, err := s.FreezeSubtree(freezeCtx, f.tenantID, h.parent.ID, freezeAll("race"), time.Now().UTC())
+	freezing.Store(false)
+	if err != nil {
+		close(stop)
+		wg.Wait()
+		t.Fatalf("FreezeSubtree under load: %v", err)
+	}
 	mu.Lock()
 	after := map[uuid.UUID]int{h.usd.ID: landed[h.usd.ID], h.eur.ID: landed[h.eur.ID]}
 	mu.Unlock()
