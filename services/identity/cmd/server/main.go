@@ -37,20 +37,21 @@ const (
 )
 
 type config struct {
-	httpAddr      string
-	databaseURL   string
-	natsURL       string
-	adminToken    string
-	masterKey     string // LEDGERCORE_MASTER_KEY: 32-byte hex; encrypts signing keys and API secrets at rest
-	internalToken string // LEDGERCORE_INTERNAL_TOKEN: how the other services authenticate to /internal routes
-	autoMigrate   bool
-	env           string // LEDGERCORE_ENV: dev (default) or sandbox-public
-	authDisabled  bool
-	signupsPerDay int
-	sweepInterval time.Duration
-	consoleURL    string // LEDGERCORE_CONSOLE_URL: base of the links in invitation/reset emails
-	trustXFF      bool   // LEDGERCORE_TRUST_FORWARDED_FOR: lockout reads the client IP from X-Forwarded-For
-	onboarding    bool   // LEDGERCORE_ONBOARDING: public account signup with email/phone verification (7.4)
+	httpAddr       string
+	databaseURL    string
+	natsURL        string
+	adminToken     string
+	masterKey      string // LEDGERCORE_MASTER_KEY: 32-byte hex; encrypts signing keys and API secrets at rest
+	internalToken  string // LEDGERCORE_INTERNAL_TOKEN: how the other services authenticate to /internal routes
+	autoMigrate    bool
+	env            string // LEDGERCORE_ENV: dev (default) or sandbox-public
+	authDisabled   bool
+	signupsPerDay  int
+	sweepInterval  time.Duration
+	consoleURL     string // LEDGERCORE_CONSOLE_URL: base of the links in invitation/reset emails
+	trustXFF       bool   // LEDGERCORE_TRUST_FORWARDED_FOR: lockout reads the client IP from X-Forwarded-For
+	onboarding     bool   // LEDGERCORE_ONBOARDING: public account signup with email/phone verification (7.4)
+	integrationEnv string // LEDGERCORE_INTEGRATION_ENV: the environment whose integration secrets fall back to LEDGERCORE_<PROVIDER>_<KEY> (live by default)
 }
 
 func envOr(key, def string) string {
@@ -86,20 +87,21 @@ func loadConfig() (config, error) {
 		sweep = d
 	}
 	return config{
-		httpAddr:      addr,
-		databaseURL:   os.Getenv("LEDGERCORE_DATABASE_URL"),
-		natsURL:       os.Getenv("LEDGERCORE_NATS_URL"),
-		adminToken:    os.Getenv("LEDGERCORE_ADMIN_TOKEN"),
-		masterKey:     os.Getenv("LEDGERCORE_MASTER_KEY"),
-		internalToken: os.Getenv("LEDGERCORE_INTERNAL_TOKEN"),
-		autoMigrate:   os.Getenv("LEDGERCORE_AUTO_MIGRATE") == "true",
-		env:           env,
-		authDisabled:  os.Getenv("LEDGERCORE_AUTH_DISABLED") == "true",
-		signupsPerDay: signups,
-		sweepInterval: sweep,
-		consoleURL:    envOr("LEDGERCORE_CONSOLE_URL", "http://localhost:3000"),
-		trustXFF:      os.Getenv("LEDGERCORE_TRUST_FORWARDED_FOR") == "true",
-		onboarding:    os.Getenv("LEDGERCORE_ONBOARDING") == "true",
+		httpAddr:       addr,
+		databaseURL:    os.Getenv("LEDGERCORE_DATABASE_URL"),
+		natsURL:        os.Getenv("LEDGERCORE_NATS_URL"),
+		adminToken:     os.Getenv("LEDGERCORE_ADMIN_TOKEN"),
+		masterKey:      os.Getenv("LEDGERCORE_MASTER_KEY"),
+		internalToken:  os.Getenv("LEDGERCORE_INTERNAL_TOKEN"),
+		autoMigrate:    os.Getenv("LEDGERCORE_AUTO_MIGRATE") == "true",
+		env:            env,
+		authDisabled:   os.Getenv("LEDGERCORE_AUTH_DISABLED") == "true",
+		signupsPerDay:  signups,
+		sweepInterval:  sweep,
+		consoleURL:     envOr("LEDGERCORE_CONSOLE_URL", "http://localhost:3000"),
+		trustXFF:       os.Getenv("LEDGERCORE_TRUST_FORWARDED_FOR") == "true",
+		onboarding:     os.Getenv("LEDGERCORE_ONBOARDING") == "true",
+		integrationEnv: envOr("LEDGERCORE_INTEGRATION_ENV", "live"),
 	}, nil
 }
 
@@ -274,6 +276,9 @@ func run() error {
 	// The review desk: platform operators approve, reject and suspend accounts.
 	// It is inert until someone invites an operator (POST /v1/platform/operators).
 	api = api.WithBackOffice(app.NewBackOfficeService(store))
+	// Integration secrets (7.9): SMTP, SMS and IPinfo credentials live sealed in the
+	// database; the LEDGERCORE_<PROVIDER>_<KEY> variables stay as the fallback.
+	api = api.WithIntegrations(app.NewIntegrationService(store, masterCipher, cfg.integrationEnv, os.Getenv))
 	if cfg.onboarding {
 		api = api.WithOnboarding(onboarding)
 		slog.Warn("public account signup is enabled; verification codes are written to this service's log (no SMTP/SMS provider yet)")

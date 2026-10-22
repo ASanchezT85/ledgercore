@@ -9,6 +9,21 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Integration credentials in the database, not in `.env`** (7.9, ADR-026,
+  identity). New `integration_secrets` table (migration `0013`): provider,
+  environment, key name, value sealed with the master key (same AES-256-GCM
+  envelope as the TOTP and callback secrets, bound to its row), who rotated it
+  and when. A resolver reads the database first and falls back to
+  `LEDGERCORE_<PROVIDER>_<KEY>` for the environment the process serves
+  (`LEDGERCORE_INTEGRATION_ENV`, default `live`), with a 30 s cache that a
+  rotation invalidates. Contracts for `smtp`, `sms` and `ipinfo` say which keys
+  each needs and whether it is ready. Platform operators get
+  `GET /v1/backoffice/integrations` and `PUT`/`DELETE
+  /v1/backoffice/integrations/{provider}/{environment}/{name}`; no response ever
+  carries a value, and each change is an `integration_secret.*` audit entry (in
+  the hash chain) with the operator as actor. Real SMTP/SMS transports are not
+  part of this.
+
 - **Audit trail hash chain and read endpoint** (6.35, I-2c). Every tenant's
   `audit_log`, in ledger-core, identity, webhooks and reconciliation, is now a
   hash chain like the journal's: `chain_seq`, `prev_hash` and `entry_hash`
