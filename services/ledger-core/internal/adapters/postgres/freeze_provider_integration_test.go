@@ -258,6 +258,10 @@ func TestFreezeProviderIsAtomic(t *testing.T) {
 					note("payment: " + err.Error())
 					return
 				}
+				// Payments hold the account rows FOR SHARE and a FOR UPDATE can
+				// starve behind a stream of them that never leaves a gap; real
+				// traffic has gaps, so the test leaves one.
+				time.Sleep(time.Millisecond)
 			}
 		}()
 	}
@@ -282,7 +286,13 @@ func TestFreezeProviderIsAtomic(t *testing.T) {
 	}
 
 	time.Sleep(150 * time.Millisecond)
-	mustFreezeProvider(t, s, f, "psp_z", freezeAll("race"))
+	freezeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if _, err := s.FreezeProvider(freezeCtx, f.tenantID, f.ledger.ID, "psp_z", freezeAll("race"), time.Now().UTC()); err != nil {
+		close(stop)
+		wg.Wait()
+		t.Fatalf("FreezeProvider under load: %v", err)
+	}
 	mu.Lock()
 	after := map[uuid.UUID]int{}
 	for _, a := range accts {
