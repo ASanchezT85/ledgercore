@@ -1057,6 +1057,7 @@ type CreatePostingEventInput struct {
 	EffectiveAt    *time.Time
 	Metadata       map[string]string
 	Params         domain.EventParams
+	HoldID         *uuid.UUID // optional active hold the posted transaction captures
 }
 
 // CreatePostingEvent books a canonical event through its posting rule: one
@@ -1094,7 +1095,7 @@ func (s *Service) CreatePostingEvent(ctx context.Context, tenantID uuid.UUID, in
 	t := domain.Transaction{
 		ID: txID, TenantID: tenantID, LedgerID: in.LedgerID, Reference: in.Reference, Description: in.Description,
 		IdempotencyKey: in.IdempotencyKey, Status: domain.TransactionPosted, EffectiveAt: now,
-		PostedAt: &postedAt, Metadata: in.Metadata, CreatedAt: now,
+		PostedAt: &postedAt, Metadata: in.Metadata, CreatedAt: now, HoldID: in.HoldID,
 	}
 	if in.EffectiveAt != nil {
 		t.EffectiveAt, t.EffectiveAtProvided = in.EffectiveAt.UTC(), true

@@ -129,7 +129,8 @@ func (s *Store) ListPostingRules(ctx context.Context, tenantID, ledgerID uuid.UU
 
 // eventFingerprint is the SHA-256 of the semantic event request (R-008). The
 // rule version is hashed as requested (0 = latest), so a retry still replays
-// after a newer version was published.
+// after a newer version was published. hold_id is omitted when unset, so the
+// fingerprints of events without a hold are unchanged.
 func eventFingerprint(ev domain.PostingEvent, requestedVersion int, t domain.Transaction) []byte {
 	var effectiveAt *string
 	if t.EffectiveAtProvided {
@@ -145,7 +146,8 @@ func eventFingerprint(ev domain.PostingEvent, requestedVersion int, t domain.Tra
 		EffectiveAt *string            `json:"effective_at"`
 		Metadata    map[string]string  `json:"metadata"`
 		Params      domain.EventParams `json:"params"`
-	}{ev.LedgerID.String(), ev.EventType, requestedVersion, t.Reference, t.Description, effectiveAt, meta(t.Metadata), ev.Params})
+		HoldID      *uuid.UUID         `json:"hold_id,omitempty"`
+	}{ev.LedgerID.String(), ev.EventType, requestedVersion, t.Reference, t.Description, effectiveAt, meta(t.Metadata), ev.Params, t.HoldID})
 	sum := sha256.Sum256(body)
 	return sum[:]
 }
