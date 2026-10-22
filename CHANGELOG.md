@@ -9,6 +9,15 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Console: posting rules and webhooks** (console, roadmap 7.11, slice 6).
+  `/rules` lists the versions of every posting rule, publishes a new version
+  and creates posting groups from a JSON body (their contract is deeply
+  nested; the API validates), books an event from a form (amounts, accounts,
+  advanced JSON), and looks up events and groups by id. `/webhooks` creates
+  endpoints, pauses and resumes them, rotates the signing secret and lists
+  deliveries with retry; a secret is shown once and never kept. No backend
+  change.
+
 - **Console: periods, adjustments, FX and transfers, audit log** (console,
   roadmap 7.11, slice 5). `/periods` creates periods and closes them (soft,
   hard) after a confirmation. `/adjustments` files adjustment requests and
