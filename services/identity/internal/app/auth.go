@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/go-webauthn/webauthn/webauthn"
 	"log/slog"
 	"net/url"
 	"strings"
@@ -106,10 +107,12 @@ type AuthService struct {
 	second   SecondFactor
 	tf       TwoFactorRepository // nil until WithTwoFactor
 	box      *keycrypt.Cipher    // seals TOTP secrets; nil only in dev
-	console  string              // base URL of the console, for links in emails
-	accounts AccountReader       // nil: every tenant counts as approved (tests, legacy wiring)
-	advancer AccountAdvancer     // told when an authenticator is confirmed
-	geo      geoip.Resolver // nil: no country on login signals
+	pk       PasskeyRepository   // nil until WithPasskeys
+	wa       *webauthn.WebAuthn
+	console  string          // base URL of the console, for links in emails
+	accounts AccountReader   // nil: every tenant counts as approved (tests, legacy wiring)
+	advancer AccountAdvancer // told when an authenticator is confirmed
+	geo      geoip.Resolver  // nil: no country on login signals
 	now      func() time.Time
 	async    func(func()) // runs mail sends that must not be timed; tests run it inline
 }

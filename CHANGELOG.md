@@ -9,6 +9,18 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Passkeys (WebAuthn) as a second 2FA method** (identity + console, roadmap
+  decision D2). A user adds as many passkeys as they like (up to 10) from their
+  profile, proving a fresh TOTP code first, and revokes them one by one. A
+  passkey answers the second factor at login (`POST /v1/auth/2fa/verify`) and
+  the step-up of ADR-030 (`POST /v1/auth/2fa/step-up`), with the same lockout
+  as a wrong code; a clone (sign counter that does not advance) is refused.
+  TOTP stays the mandatory baseline and the 2FA reset also removes the
+  passkeys. Registered, used and revoked passkeys are audited in the hash
+  chain. New routes under `/v1/auth/passkeys`; the relying party comes from
+  `LEDGERCORE_WEBAUTHN_RP_ID` and `LEDGERCORE_WEBAUTHN_ORIGINS` (default: the
+  console URL). Uses `github.com/go-webauthn/webauthn`. Migration `0014`
+  (identity).
 - **Large batches and their approval** (ledger-core, roadmap 6.32). A posting
   group now takes up to 5,000 members (was 100), still one atomic transaction:
   all members or none, in the order sent. The group routes accept 4 MiB bodies.

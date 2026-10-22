@@ -154,6 +154,7 @@ func (a *AuthService) verifyTOTP(ctx context.Context, u domain.User, code, actio
 type TwoFactorStatus struct {
 	Enabled                bool
 	RecoveryCodesRemaining int
+	Passkeys               int
 }
 
 // TwoFactorStatus reports whether the user has an authenticator and how many
@@ -166,7 +167,11 @@ func (a *AuthService) TwoFactorStatus(ctx context.Context, au Authenticated) (Tw
 	if err != nil {
 		return TwoFactorStatus{}, err
 	}
-	return TwoFactorStatus{Enabled: true, RecoveryCodesRemaining: n}, nil
+	keys, err := a.ListPasskeys(ctx, au)
+	if err != nil {
+		return TwoFactorStatus{}, err
+	}
+	return TwoFactorStatus{Enabled: true, RecoveryCodesRemaining: n, Passkeys: len(keys)}, nil
 }
 
 // Enrollment is what the console renders as a QR code (URI) and as text (Secret).
@@ -265,10 +270,12 @@ func (a *AuthService) ConfirmEnrollment(ctx context.Context, au Authenticated, c
 	return plain, nil
 }
 
-// SecondFactorInput carries exactly one of a TOTP code or a recovery code.
+// SecondFactorInput carries exactly one of a TOTP code, a recovery code or a
+// passkey assertion.
 type SecondFactorInput struct {
 	Code         string
 	RecoveryCode string
+	Passkey      *PasskeyAssertion
 }
 
 // VerifySecondFactor checks a TOTP code (±1 step, never the same step twice) or
@@ -296,20 +303,35 @@ func (a *AuthService) VerifySecondFactor(ctx context.Context, au Authenticated, 
 			return -1, a.failSecondFactor(ctx, u, ip, "bad_recovery_code")
 		}
 		recoveryRemaining = remaining
-	} else {
-		ok, err := a.verifyTOTP(ctx, u, in.Code, "2fa.verified")
-		if err != nil {
-			return -1, err
-		}
-		if !ok {
-			return -1, a.failSecondFactor(ctx, u, ip, "bad_totp")
-		}
+	} else if err := a.checkFactor(ctx, u, in, "2fa.verified", ip); err != nil {
+		return -1, err
 	}
 	if err := a.CompleteSecondFactor(ctx, au.Session.ID); err != nil {
 		return -1, err
 	}
 	a.clearAccountThrottle(ctx, u)
 	return recoveryRemaining, nil
+}
+
+// checkFactor verifies the passkey assertion or the TOTP code in in, counting a
+// failure against the lockout. action is audited on success.
+func (a *AuthService) checkFactor(ctx context.Context, u domain.User, in SecondFactorInput, action, ip string) error {
+	var ok bool
+	var err error
+	reason := "bad_totp"
+	if in.Passkey != nil {
+		ok, err = a.verifyPasskey(ctx, u, in.Passkey, action)
+		reason = "bad_passkey"
+	} else {
+		ok, err = a.verifyTOTP(ctx, u, in.Code, action)
+	}
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return a.failSecondFactor(ctx, u, ip, reason)
+	}
+	return nil
 }
 
 // RegenerateRecoveryCodes replaces the user's recovery codes after a fresh TOTP
@@ -340,9 +362,9 @@ func (a *AuthService) RegenerateRecoveryCodes(ctx context.Context, au Authentica
 // StepUp proves a fresh TOTP code from an active session and returns a token
 // that carries the elevation ledger-core asks for before a write over a
 // ledger's threshold (ADR-030). Same lock, counters and single-use steps as
-// the login factor; recovery codes are not accepted, they exist to get back
+// the login factor (a passkey assertion works too); recovery codes are not accepted, they exist to get back
 // in, not to move money. Audited as 2fa.step_up (2fa.failed on a wrong code).
-func (a *AuthService) StepUp(ctx context.Context, au Authenticated, code, ip string) (IssuedToken, error) {
+func (a *AuthService) StepUp(ctx context.Context, au Authenticated, in SecondFactorInput, ip string) (IssuedToken, error) {
 	u := au.User
 	ctx = userCtx(ctx, u.ID)
 	if au.Session.State != domain.SessionActive {
@@ -354,12 +376,9 @@ func (a *AuthService) StepUp(ctx context.Context, au Authenticated, code, ip str
 	if err := a.checkSecondFactorLock(ctx, u, ip); err != nil {
 		return IssuedToken{}, err
 	}
-	ok, err := a.verifyTOTP(ctx, u, code, "2fa.step_up")
-	if err != nil {
+	in.RecoveryCode = ""
+	if err := a.checkFactor(ctx, u, in, "2fa.step_up", ip); err != nil {
 		return IssuedToken{}, err
-	}
-	if !ok {
-		return IssuedToken{}, a.failSecondFactor(ctx, u, ip, "bad_totp")
 	}
 	a.clearAccountThrottle(ctx, u)
 	return a.issuer.IssueStepUp("user:"+u.ID.String(), au.Tenant.ID, au.Environment(), u.Role.Scopes())

@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/go-webauthn/webauthn/webauthn"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -107,7 +108,11 @@ func newEnvWith(t *testing.T, twoFactor bool) *env {
 		if err != nil {
 			t.Fatal(err)
 		}
-		authSvc.WithTwoFactor(store, cipher)
+		wa, err := webauthn.New(&webauthn.Config{RPID: "console.example.test", RPDisplayName: "LedgerCore", RPOrigins: []string{"https://console.example.test"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		authSvc.WithTwoFactor(store, cipher).WithPasskeys(store, wa)
 	}
 	api := httpadapter.New(app.NewService(store, store, store, issuer), pool, adminToken).WithAuth(authSvc, false)
 	return &env{t: t, pool: pool, store: store, handler: api.Handler(), mail: mail, suffix: uuid.NewString()[:8]}
