@@ -62,6 +62,61 @@ to stay the same.
   no balance goes wrong. A real fee or omnibus account this busy is the case
   for batching its postings.
 
+## One provider account under a peak (2026-10-22)
+
+Every deposit a payment provider receives credits that provider's account, so
+its row is the ceiling of one provider in a peak, whatever the model. Reproduce
+with [`scripts/bench-hot-account.sh`](../scripts/bench-hot-account.sh): it
+starts a throwaway ledger-core and PostgreSQL on a private docker network
+(nothing else is touched, so it runs on any server with Docker) and drives
+`cmd/bench -scenarios independent,provider-hot,provider-sharded`. Each deposit
+debits the payer's own account and credits the provider: `provider-hot` credits
+ONE account, `provider-sharded` spreads the same workers over 8 sub-accounts.
+
+| scenario | concurrency | tx/s | p50 ms | p95 ms | p99 ms | errors |
+|---|---:|---:|---:|---:|---:|---:|
+| independent | 32 | 148 | 146.5 | 540.6 | 1150.6 | 0 |
+| independent | 64 | 207 | 276.3 | 476.1 | 668.0 | 0 |
+| provider-hot (1 account) | 8 | 187 | 33.8 | 115.4 | 182.6 | 0 |
+| provider-hot (1 account) | 32 | 132 | 159.0 | 605.2 | 1317.0 | 0 |
+| provider-hot (1 account) | 64 | 143 | 380.5 | 794.8 | 1122.2 | 0 |
+| provider-sharded (8 accounts) | 8 | 250 | 28.8 | 46.4 | 62.6 | 0 |
+| provider-sharded (8 accounts) | 32 | 282 | 107.8 | 141.6 | 172.3 | 0 |
+| provider-sharded (8 accounts) | 64 | 258 | 228.5 | 345.9 | 449.7 | 0 |
+
+**Caveat: these numbers are low and noisy.** They were taken on the same
+laptop as the 2026-10-19 table while several other build and test jobs shared
+the Docker VM (`independent` at 1 worker did 37 tx/s there against 137 above).
+Read them as a comparison between rows of this run, not as capacity; rerun the
+script on a quiet server for absolute figures. It was not run on the demo
+server: it needs no state there, but a load test the day of a presentation is
+the owner's call.
+
+What it shows:
+
+- **The bottleneck is the single account row, then the ledger's journal lock.**
+  One provider account at 32 workers: ~130 tx/s, p99 1.3 s, no errors. Eight
+  sub-accounts: ~280 tx/s, p99 0.17 s — about 2× the throughput and 7× lower
+  tail. The hot row serialises the commits that queue behind it; removing it
+  moves the limit to the journal-chain lock shared by the whole ledger (the
+  `independent` row, which has no shared account at all).
+- **No amount of sharding passes the ledger's ceiling** (~390 tx/s on the quiet
+  machine above): sub-accounts share one ledger and so one journal lock. Past
+  that point only more ledgers help.
+- **Correctness is unchanged**: zero errors in every row; the hot account is a
+  latency problem, not a data problem.
+
+### Sharding a provider's account
+
+If a provider's expected peak is above what one account sustains (measure with
+the script at your concurrency), split it: N sub-accounts under the same parent
+(`liabilities:provider:<name>:s0` … `sN-1`), pick the shard per deposit
+(`hash(deposit id) mod N`, stable so retries hit the same shard), and report
+the provider's balance as the sum of its shards. Roll the balance up by account
+parent in reports rather than reading one row. Start with N = 4–8; more shards
+past the journal-lock ceiling only add accounts. The ledger's locking is not
+changed by this; it is a modelling choice made by the integrator.
+
 ## Not measured
 
 Reads, holds, reversals, the outbox → NATS → webhooks path, the gateway and JWT

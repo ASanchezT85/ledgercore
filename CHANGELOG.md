@@ -9,6 +9,13 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Hot-account benchmark** (ledger-core, roadmap 6.28). `cmd/bench` gains
+  `-scenarios` and `-shards` plus the `provider-hot` and `provider-sharded`
+  scenarios; `scripts/bench-hot-account.sh` runs them against a throwaway
+  ledger-core and PostgreSQL in Docker. `docs/benchmark.md` records the
+  measurement, the bottleneck (the account row, then the journal lock) and how
+  to shard a provider account.
+
 - **Provider conventions as data** (ledger-core, roadmap 6.6, I-17). Accounts
   carry a stored `provider` (and `claim_provider` for a holder's frozen claim)
   instead of the code reading it from the name: `/provider-positions`,
