@@ -171,6 +171,9 @@ type Store interface {
 	CaptureHold(ctx context.Context, tenantID, id uuid.UUID, amount *money.Amount, transactionID *uuid.UUID, movement *domain.MovementRef, now time.Time) (domain.Hold, error)
 	ReleaseHold(ctx context.Context, tenantID, id uuid.UUID, movement *domain.MovementRef, now time.Time) (domain.Hold, error)
 	GetHold(ctx context.Context, tenantID, id uuid.UUID) (domain.Hold, error)
+	// ExtendHold moves an active hold's expires_at forward in place. The bool is
+	// true when expiresAt already was the hold's expiry (an idempotent replay).
+	ExtendHold(ctx context.Context, tenantID, id uuid.UUID, expiresAt, now time.Time) (domain.Hold, bool, error)
 	// DueHolds lists active holds past expires_at at now, across tenants.
 	DueHolds(ctx context.Context, now time.Time, limit int) ([]HoldRef, error)
 	// ProviderLedgers lists, across tenants, the ledgers that have accounts

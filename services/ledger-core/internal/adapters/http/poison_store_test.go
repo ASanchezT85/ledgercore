@@ -91,6 +91,9 @@ func (poisonStore) CaptureHold(context.Context, uuid.UUID, uuid.UUID, *money.Amo
 func (poisonStore) ReleaseHold(context.Context, uuid.UUID, uuid.UUID, *domain.MovementRef, time.Time) (r0 domain.Hold, err error) {
 	return r0, errPoison
 }
+func (poisonStore) ExtendHold(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time) (r0 domain.Hold, r1 bool, err error) {
+	return r0, r1, errPoison
+}
 func (poisonStore) GetHold(context.Context, uuid.UUID, uuid.UUID) (r0 domain.Hold, err error) {
 	return r0, errPoison
 }

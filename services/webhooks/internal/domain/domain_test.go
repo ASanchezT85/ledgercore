@@ -22,6 +22,7 @@ func TestKnownEventTypesStayInSyncWithEventsLib(t *testing.T) {
 		events.TopicHoldCaptured,
 		events.TopicHoldReleased,
 		events.TopicHoldExpired,
+		events.TopicHoldExtended,
 		events.TopicAccountUpdated,
 		events.TopicDiscrepancyDetected,
 	}

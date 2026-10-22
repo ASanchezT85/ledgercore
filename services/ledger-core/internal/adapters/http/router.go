@@ -116,6 +116,7 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("GET /v1/holds/{id}", read(http.HandlerFunc(h.getHold)))
 	api.Handle("POST /v1/holds/{id}/capture", write(http.HandlerFunc(h.captureHold)))
 	api.Handle("POST /v1/holds/{id}/release", write(http.HandlerFunc(h.releaseHold)))
+	api.Handle("POST /v1/holds/{id}/extend", write(http.HandlerFunc(h.extendHold)))
 
 	// Audit trail (hash chain, roadmap 6.35).
 	api.Handle("GET /v1/audit-log", read(http.HandlerFunc(h.listAuditLog)))
