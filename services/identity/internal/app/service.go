@@ -116,7 +116,16 @@ type Service struct {
 	keys    APIKeyRepository
 	signing SigningKeyRepository
 	issuer  *TokenIssuer
-	now     func() time.Time
+	// accounts gates API keys by environment, like CredentialService; nil leaves
+	// them ungated (tests).
+	accounts AccountReader
+	now      func() time.Time
+}
+
+// WithAccounts turns on the onboarding gate for the legacy "lk_" API keys.
+func (s *Service) WithAccounts(r AccountReader) *Service {
+	s.accounts = r
+	return s
 }
 
 // NewService wires the use cases with their ports.
@@ -264,6 +273,9 @@ func (s *Service) CreateAPIKey(ctx context.Context, tenantID uuid.UUID, environm
 	if _, err := s.tenants.GetTenant(ctx, tenantID); err != nil {
 		return domain.APIKey{}, "", err // domain.ErrNotFound -> 404 at the edge
 	}
+	if err := requireAccountFor(ctx, s.accounts, tenantID, environment); err != nil {
+		return domain.APIKey{}, "", err
+	}
 	secret, err := domain.NewAPIKeySecret(environment)
 	if err != nil {
 		return domain.APIKey{}, "", err
@@ -335,6 +347,13 @@ func (s *Service) IssueToken(ctx context.Context, secret string) (IssuedToken, e
 	if !tenant.Active() {
 		slog.Info("token denied: tenant not active", "tenant_id", tenant.ID, "status", tenant.Status)
 		return IssuedToken{}, ErrInvalidCredentials
+	}
+	if err := requireAccountFor(ctx, s.accounts, tenant.ID, match.Environment); err != nil {
+		if errors.Is(err, domain.ErrAccountNotApproved) || errors.Is(err, domain.ErrAccountNotVerified) {
+			slog.Info("token denied: account not cleared for the environment", "tenant_id", tenant.ID, "environment", match.Environment)
+			return IssuedToken{}, ErrInvalidCredentials
+		}
+		return IssuedToken{}, err
 	}
 	// Mint the token with the key's own scopes. Legacy keys stored before
 	// scoped issuance carry none; fall back to DefaultScopes for them.

@@ -73,6 +73,7 @@ func NewHandler(svc *app.Service, pool *pgxpool.Pool, cfg config.Config) http.Ha
 	h = httpx.Logger(h)
 	h = httpx.Recover(h)
 	h = httpx.RequestID(h)
+	h = httpx.SecurityHeaders(h)
 	return h
 }
 

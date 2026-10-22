@@ -27,6 +27,8 @@ type CredentialPort interface {
 	List(ctx context.Context, tenantID uuid.UUID) ([]domain.APICredential, error)
 	Rotate(ctx context.Context, tenantID, id uuid.UUID, actor string, overlap time.Duration, expiresInDays int) (domain.APICredential, string, error)
 	Revoke(ctx context.Context, tenantID, id uuid.UUID) error
+	UpdateIPAllowlist(ctx context.Context, tenantID, id uuid.UUID, cidrs *[]string, mode string) (domain.APICredential, error)
+	ListIPEvents(ctx context.Context, tenantID, id uuid.UUID) ([]domain.IPEvent, error)
 	Verify(ctx context.Context, in reqsig.VerifyRequest) (reqsig.VerifyResponse, error)
 }
 
@@ -48,6 +50,8 @@ func (s *Server) registerCredentials(mux *http.ServeMux) {
 		mux.Handle("POST /v1/api-credentials", s.session(s.handleCreateCredential))
 		mux.Handle("POST /v1/api-credentials/{id}/rotate", s.session(s.handleRotateCredential))
 		mux.Handle("DELETE /v1/api-credentials/{id}", s.session(s.handleRevokeCredential))
+		mux.Handle("PUT /v1/api-credentials/{id}/ip-allowlist", s.session(s.handleUpdateIPAllowlist))
+		mux.Handle("GET /v1/api-credentials/{id}/ip-events", s.session(s.handleListIPEvents))
 	}
 	// Bootstrap and incident response (admin token).
 	mux.Handle("POST /v1/tenants/{id}/api-credentials", s.admin(s.handleAdminCreateCredential))
@@ -99,7 +103,8 @@ type credentialResponse struct {
 	APIKey       string     `json:"api_key"`
 	Scopes       []string   `json:"scopes"`
 	AllowedCIDRs []string   `json:"allowed_cidrs"`
-	Status       string     `json:"status"` // active | expired | revoked
+	IPMode       string     `json:"ip_mode"` // observe | enforce; only matters while allowed_cidrs is not empty
+	Status       string     `json:"status"`  // active | expired | revoked
 	CreatedBy    string     `json:"created_by"`
 	CreatedAt    time.Time  `json:"created_at"`
 	ExpiresAt    time.Time  `json:"expires_at"`
@@ -118,7 +123,7 @@ func toCredentialResponse(c domain.APICredential, secret string, now time.Time) 
 	}
 	return credentialResponse{
 		ID: c.ID, TenantID: c.TenantID, Environment: c.Environment, Name: c.Name, APIKey: c.APIKey,
-		Scopes: c.Scopes, AllowedCIDRs: c.AllowedCIDRs, Status: status, CreatedBy: c.CreatedBy,
+		Scopes: c.Scopes, AllowedCIDRs: c.AllowedCIDRs, IPMode: c.IPMode, Status: status, CreatedBy: c.CreatedBy,
 		CreatedAt: c.CreatedAt, ExpiresAt: c.ExpiresAt, RevokedAt: c.RevokedAt, RotatedTo: c.RotatedTo,
 		APISecret: secret,
 	}
@@ -129,6 +134,22 @@ type createCredentialRequest struct {
 	Name          string   `json:"name"`
 	Scopes        []string `json:"scopes"`
 	ExpiresInDays int      `json:"expires_in_days"`
+	AllowedCIDRs  []string `json:"allowed_cidrs"`
+	IPMode        string   `json:"ip_mode"`
+}
+
+type ipAllowlistRequest struct {
+	// AllowedCIDRs nil keeps the list; [] clears it.
+	AllowedCIDRs *[]string `json:"allowed_cidrs"`
+	IPMode       string    `json:"ip_mode"`
+}
+
+type ipEventResponse struct {
+	IP          string    `json:"ip"`
+	Outcome     string    `json:"outcome"`
+	Hits        int64     `json:"hits"`
+	FirstSeenAt time.Time `json:"first_seen_at"`
+	LastSeenAt  time.Time `json:"last_seen_at"`
 }
 
 type rotateCredentialRequest struct {
@@ -182,6 +203,7 @@ func (s *Server) handleCreateCredential(w http.ResponseWriter, r *http.Request, 
 	}
 	c, secret, err := s.creds.Create(r.Context(), au.Tenant.ID, credentialActor(au), app.CredentialInput{
 		Environment: req.Environment, Name: req.Name, Scopes: req.Scopes, ExpiresInDays: req.ExpiresInDays,
+		AllowedCIDRs: req.AllowedCIDRs, IPMode: req.IPMode,
 	})
 	if err != nil {
 		writeServiceError(w, r, err)
@@ -231,6 +253,49 @@ func (s *Server) handleRevokeCredential(w http.ResponseWriter, r *http.Request, 
 	httpx.WriteJSON(w, http.StatusNoContent, nil)
 }
 
+func (s *Server) handleUpdateIPAllowlist(w http.ResponseWriter, r *http.Request, au app.Authenticated) {
+	if !au.User.Role.CanManageCredentials() {
+		writeServiceError(w, r, app.ErrForbidden)
+		return
+	}
+	id, ok := pathUUID(w, r)
+	if !ok {
+		return
+	}
+	var req ipAllowlistRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	c, err := s.creds.UpdateIPAllowlist(r.Context(), au.Tenant.ID, id, req.AllowedCIDRs, req.IPMode)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, toCredentialResponse(c, "", time.Now()))
+}
+
+func (s *Server) handleListIPEvents(w http.ResponseWriter, r *http.Request, au app.Authenticated) {
+	if !au.User.Role.CanManageCredentials() {
+		writeServiceError(w, r, app.ErrForbidden)
+		return
+	}
+	id, ok := pathUUID(w, r)
+	if !ok {
+		return
+	}
+	events, err := s.creds.ListIPEvents(r.Context(), au.Tenant.ID, id)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	out := make([]ipEventResponse, 0, len(events))
+	for _, e := range events {
+		out = append(out, ipEventResponse{IP: e.IP, Outcome: e.Outcome, Hits: e.Hits, FirstSeenAt: e.FirstSeenAt, LastSeenAt: e.LastSeenAt})
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": out})
+}
+
 // ---- Admin handlers ----------------------------------------------------------
 
 func (s *Server) handleAdminCreateCredential(w http.ResponseWriter, r *http.Request) {
@@ -245,6 +310,7 @@ func (s *Server) handleAdminCreateCredential(w http.ResponseWriter, r *http.Requ
 	}
 	c, secret, err := s.creds.Create(r.Context(), tenantID, audit.ActorAdmin, app.CredentialInput{
 		Environment: req.Environment, Name: req.Name, Scopes: req.Scopes, ExpiresInDays: req.ExpiresInDays,
+		AllowedCIDRs: req.AllowedCIDRs, IPMode: req.IPMode,
 	})
 	if err != nil {
 		writeServiceError(w, r, err)

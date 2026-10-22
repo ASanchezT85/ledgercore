@@ -181,8 +181,12 @@ func TestJWKSIsPublic(t *testing.T) {
 
 func TestHealthEndpoints(t *testing.T) {
 	h := newTestHandler(&stubService{})
-	if rec := do(t, h, http.MethodGet, "/healthz", "", nil); rec.Code != http.StatusOK {
+	rec := do(t, h, http.MethodGet, "/healthz", "", nil)
+	if rec.Code != http.StatusOK {
 		t.Errorf("healthz: status %d, want 200", rec.Code)
+	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" || rec.Header().Get("Strict-Transport-Security") == "" {
+		t.Errorf("security headers missing: %v", rec.Header())
 	}
 	if rec := do(t, h, http.MethodGet, "/readyz", "", nil); rec.Code != http.StatusOK {
 		t.Errorf("readyz: status %d, want 200", rec.Code)

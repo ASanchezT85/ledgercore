@@ -53,6 +53,12 @@ func (s *Store) ProvisionSandboxTenant(ctx context.Context, email string, t doma
 			}
 			return fmt.Errorf("postgres: insert sandbox tenant: %w", err)
 		}
+		// The public sandbox gives sandbox keys at once and never live ones.
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO tenant_accounts (tenant_id, status, created_at) VALUES ($1, 'sandbox', $2)`,
+			t.ID, t.CreatedAt); err != nil {
+			return fmt.Errorf("postgres: insert sandbox account: %w", err)
+		}
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO api_keys (id, tenant_id, environment, name, key_prefix, secret_hash, created_at)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7)`,

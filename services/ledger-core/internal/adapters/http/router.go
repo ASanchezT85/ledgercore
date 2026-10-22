@@ -157,5 +157,5 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	// CORS handler could answer them. The console is a cross-origin browser
 	// client in every deployment.
 	handler = httpx.CORSDev(handler)
-	return httpx.RequestID(httpx.Recover(httpx.Logger(handler)))
+	return httpx.SecurityHeaders(httpx.RequestID(httpx.Recover(httpx.Logger(handler))))
 }
