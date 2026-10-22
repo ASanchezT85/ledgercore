@@ -112,6 +112,7 @@ func (s *Server) Handler() http.Handler {
 	h = httpx.Logger(h)
 	h = httpx.RequestID(h)
 	h = httpx.Recover(h)
+	h = httpx.SecurityHeaders(h)
 	return h
 }
 
