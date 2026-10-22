@@ -345,6 +345,32 @@ func (h *handler) coverage(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, v)
 }
 
+func (h *handler) fxPosition(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var quotes []uuid.UUID
+	for _, v := range r.URL.Query()["quote_id"] {
+		q, err := uuid.Parse(v)
+		if err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "quote_id must be a UUID")
+			return
+		}
+		quotes = append(quotes, q)
+	}
+	rep, err := h.svc.FXPosition(r.Context(), tenantID, id, r.URL.Query().Get("reporting_asset"), quotes)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newFXPositionView(rep))
+}
+
 type createCoverageSnapshotRequest struct {
 	AsOf time.Time `json:"as_of"`
 }
@@ -1227,6 +1253,41 @@ func (h *handler) trialBalance(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, newTrialBalanceView(tb))
 }
 
+func (h *handler) consolidatedTrialBalance(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	var ids []uuid.UUID
+	for _, v := range r.URL.Query()["ledger_id"] {
+		id, err := uuid.Parse(v)
+		if err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "ledger_id must be a UUID")
+			return
+		}
+		ids = append(ids, id)
+	}
+	var from, asOf *time.Time
+	for _, p := range []struct {
+		name string
+		dst  **time.Time
+	}{{"from", &from}, {"as_of", &asOf}} {
+		t, ok := optionalTime(w, r, r.URL.Query().Get(p.name), p.name)
+		if !ok {
+			return
+		}
+		if !t.IsZero() {
+			*p.dst = &t
+		}
+	}
+	tb, err := h.svc.ConsolidatedTrialBalance(r.Context(), tenantID, ids, from, asOf)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newConsolidatedTrialBalanceView(tb))
+}
+
 func (h *handler) statement(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := h.tenant(w, r)
 	if !ok {
@@ -1266,7 +1327,16 @@ func (h *handler) providerPositions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	positions, err := h.svc.ProviderPositions(r.Context(), tenantID)
+	var ledgerID uuid.UUID
+	if v := r.URL.Query().Get("ledger_id"); v != "" {
+		id, err := uuid.Parse(v)
+		if err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "ledger_id must be a UUID")
+			return
+		}
+		ledgerID = id
+	}
+	positions, err := h.svc.ProviderPositions(r.Context(), tenantID, ledgerID)
 	if err != nil {
 		writeErr(w, r, err)
 		return

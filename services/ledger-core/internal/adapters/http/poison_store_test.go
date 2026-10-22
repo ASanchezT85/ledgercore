@@ -124,7 +124,13 @@ func (poisonStore) TrialBalance(context.Context, uuid.UUID, uuid.UUID, *time.Tim
 func (poisonStore) Statement(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time, *app.MetadataMatch, app.Page) (r0 domain.Statement, err error) {
 	return r0, errPoison
 }
-func (poisonStore) ProviderAccountBalances(context.Context, uuid.UUID) (r0 []domain.ProviderAccountBalance, err error) {
+func (poisonStore) FXConversionNets(context.Context, uuid.UUID, uuid.UUID) (r0 []domain.AssetNet, err error) {
+	return r0, errPoison
+}
+func (poisonStore) IntercompanyDueAccounts(context.Context, uuid.UUID) (r0 []uuid.UUID, err error) {
+	return r0, errPoison
+}
+func (poisonStore) ProviderAccountBalances(context.Context, uuid.UUID, uuid.UUID) (r0 []domain.ProviderAccountBalance, err error) {
 	return r0, errPoison
 }
 func (poisonStore) VerifyBalances(context.Context, uuid.UUID, uuid.UUID) (r0 []domain.BalanceDiscrepancy, err error) {
@@ -260,7 +266,7 @@ func TestNoInternalDetailsInErrors(t *testing.T) {
 	id := uuid.NewString()
 	paths := []string{
 		"/v1/ledgers", "/v1/ledgers/" + id, "/v1/ledgers/" + id + "/coverage",
-		"/v1/ledgers/" + id + "/provider-exposure", "/v1/ledgers/" + id + "/exposure-matrix",
+		"/v1/ledgers/" + id + "/provider-exposure", "/v1/ledgers/" + id + "/exposure-matrix", "/v1/ledgers/" + id + "/fx-position",
 		"/v1/ledgers/" + id + "/coverage-snapshots", "/v1/coverage-snapshots/" + id,
 		"/v1/accounts", "/v1/accounts/" + id, "/v1/accounts/" + id + "/balances", "/v1/accounts/" + id + "/entries",
 		"/v1/transactions", "/v1/transactions/" + id, "/v1/periods", "/v1/adjustment-requests",

@@ -17,6 +17,24 @@ breaking change; each one is listed here explicitly.
   `*.mmdb` is git-ignored. Trusted-device 2FA and the per-tenant country
   policy build on this resolver.
 
+- **FX position report and valuation in a reporting asset** (ledger-core,
+  roadmap 6.16). `GET /v1/ledgers/{id}/fx-position` reports, per asset, the net
+  of the ledger's conversion accounts (the open position) next to the customer
+  funds and liabilities of `/coverage`. With `reporting_asset` and the
+  `quote_id` of one or more FX quotes it also values each row and a `total` in
+  that asset (half-even rounding, a quote usable in either direction); assets
+  no quote reaches are in `unvalued`. Derived: it books nothing and sources no
+  rates.
+
+- **Provider positions per ledger and consolidated trial balance** (ledger-core,
+  roadmap 6.23). `GET /v1/provider-positions` accepts `ledger_id` (404 when the
+  ledger does not exist); without it the position is consolidated over every
+  ledger of the tenant, as before, so a provider with accounts in two ledgers
+  is no longer unseparable. New `GET /v1/trial-balance/consolidated` adds the
+  trial balances of 2 to 20 ledgers (repeat `ledger_id`) and takes out the due
+  accounts of the tenant's ledger transfers, reported apart in `eliminated`.
+  The TypeScript and PHP SDKs take the `ledger_id` filter.
+
 - **Period close checklist** (ledger-core + reconciliation, roadmap 6.19,
   ADR-029). `GET /v1/periods/{id}/close-checklist` lists what is still open
   for a period, each line with its count, the date and age of the oldest and
