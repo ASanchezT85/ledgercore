@@ -65,6 +65,14 @@ breaking change; each one is listed here explicitly.
   Unauthenticated requests are still `401 unauthorized` (the message now names
   both ways in). `examples/demo-data.sh` and `golden-scenarios.sh` still use the
   old key until their own migration.
+- **Console: the two-factor screens** (7.3). After the password, `/login/2fa`
+  asks identity what to show: first-time enrolment (QR drawn in the browser with
+  `uqr`, pinned, no network call; the secret as text as an alternative; a
+  confirmation code; then the ten recovery codes, shown once with a copy
+  button) or the code prompt (TOTP, or a recovery code). The Users page shows who
+  has 2FA, lets an owner/admin reset another user's, and lets each user
+  regenerate their recovery codes. `GET /v1/auth/2fa` also returns the session's
+  `csrf_token`, so a reloaded page can keep going.
 - **The console signs in with email + password, not with an API key** (7.2).
   The login page used to take an API key and keep it in `sessionStorage` /
   `localStorage` ("remember on this device"); that is gone. People now sign in
