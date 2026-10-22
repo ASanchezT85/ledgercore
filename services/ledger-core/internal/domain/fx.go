@@ -47,6 +47,9 @@ type PostingGroup struct {
 	Reference      string    `json:"reference,omitempty"`
 	Description    string    `json:"description,omitempty"`
 	FX             *GroupFX  `json:"fx,omitempty"`
+	// Movement is the staged movement every member is written under, with the
+	// stage (ADR-019).
+	Movement *MovementRef `json:"movement,omitempty"`
 	// EffectiveAtProvided is part of the idempotency fingerprint, as on a
 	// transaction; members share the group's effective_at.
 	EffectiveAtProvided bool          `json:"-"`

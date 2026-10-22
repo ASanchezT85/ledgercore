@@ -34,6 +34,10 @@ final class ErrorCode
     public const SELF_APPROVAL = 'self_approval';
     public const REQUEST_HASH_MISMATCH = 'request_hash_mismatch';
     public const HOLD_EXPIRED = 'hold_expired';
+    public const MOVEMENT_STAGE_INVALID = 'movement_stage_invalid';
+    public const MOVEMENT_CLOSED = 'movement_closed';
+    public const MOVEMENT_REQUIRED = 'movement_required';
+    public const MOVEMENT_TRANSIT_OVERDRAWN = 'movement_transit_overdrawn';
     public const METADATA_NOT_SCALAR = 'metadata_not_scalar';
     public const METADATA_TOO_LARGE = 'metadata_too_large';
     public const METADATA_PII_DETECTED = 'metadata_pii_detected';
@@ -68,11 +72,16 @@ final class ErrorCode
         self::PERIOD_CLOSED,
         self::FX_QUOTE_EXPIRED,
         self::FX_RATE_MISMATCH,
+        self::FX_QUOTE_REQUIRED,
         self::TRANSFER_UNBALANCED,
         self::APPROVAL_REQUIRED,
         self::SELF_APPROVAL,
         self::REQUEST_HASH_MISMATCH,
         self::HOLD_EXPIRED,
+        self::MOVEMENT_STAGE_INVALID,
+        self::MOVEMENT_CLOSED,
+        self::MOVEMENT_REQUIRED,
+        self::MOVEMENT_TRANSIT_OVERDRAWN,
         self::METADATA_NOT_SCALAR,
         self::METADATA_TOO_LARGE,
         self::METADATA_PII_DETECTED,

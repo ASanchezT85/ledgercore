@@ -9,6 +9,18 @@ breaking change; each one is listed here explicitly.
 
 ### Security (7.10)
 
+- **Authentication events are audited and anomalies raise alerts** (7.10 step 5,
+  identity). Every refused signed request now leaves an audit row
+  (`signature.rejected`, with its error code and address; under the credential's
+  tenant when the key id names one, else under the nil tenant and never with the
+  claimed key). New append-only `security_alerts` rows, tenant-scoped, are
+  raised for a credential's first use (`credential_first_use`), a use from an
+  address it never had (`credential_new_ip`) and 20 refusals from one address or
+  one credential inside 5 minutes (`rejection_burst`); each is also a
+  `security alert` log line. `GET /v1/security-alerts` (owners and admins) lists
+  them. Accepted requests are not one row each: only the first request from a
+  new address is. Migration `0011_security_monitoring.sql`.
+
 - **Rate limits per address and per credential in the shared middleware** (7.10
   step 4). Every request counts against its client address (50/s, burst 100) and,
   once authenticated, against its principal (100/s, burst 200); an address that
@@ -292,6 +304,42 @@ breaking change; each one is listed here explicitly.
   reversals without `metadata` keep their fingerprint. A chargeback can now carry
   the `settlement_id` of the batch it was deducted in, so reconciliation finds it.
   The TypeScript and PHP SDKs expose the field on `transactions.reverse`.
+- **Staged movements, step 2: writes tagged with a movement** (ledger-core,
+  roadmap 6.36, [ADR-019](docs/adr/ADR-019-staged-movements.md)). A write can now
+  say which operation and stage it belongs to with `movement: {id, stage}`
+  (`authorize`, `capture`, `dispatch`, `complete` or `fail`) on `POST
+  /v1/transactions`, `POST /v1/holds`, hold capture and release (the optional
+  body of the release is new), `POST /v1/transactions/{id}/reverse`, `POST
+  /v1/posting-events` and `POST /v1/posting-groups` (the group's movement tags
+  every member). Responses carry `movement` (`null` when untagged). A tagged
+  write locks the movement row first, so the stages of one movement serialize and
+  two movements never wait on each other, and is judged against its status in the
+  same database transaction: `authorize`, `capture` and `dispatch` move it forward
+  (skipping is allowed, going back is `409 movement_stage_invalid`); `complete`
+  and `fail` never move it; a terminal movement admits nothing (`409
+  movement_closed`), except that the replay of a write accepted earlier still
+  returns its stored response. A posting on a **transit account** now needs a
+  transaction that names a movement (`422 movement_required`; a database rule, so
+  reversals, ledger transfers and adjustments are covered), and at the end of each
+  tagged write the movement's transit (derived from its postings on transit
+  accounts) cannot be below zero in any asset (`422 movement_transit_overdrawn`).
+  A posting event under a movement uses, without `rule_version`, the latest rule
+  version that existed when the movement opened, so a rule published meanwhile
+  does not change how it completes. A hold that belongs to a movement is settled
+  (capture, release, or `hold_id` on a transaction) under that same movement. The
+  journal hash chain gains **canonical form v6** for entries written under a
+  movement (`movement=` and `movement_stage=` lines; every earlier entry keeps its
+  bytes; [ledger-hash-chain.md](docs/ledger-hash-chain.md)). The movement and stage
+  join the idempotency fingerprint of every write that carries them (absent
+  otherwise, so stored fingerprints still match). Untagged writes behave and hash
+  as before, **except** that a posting on an account created with `transit: true`
+  is now refused without a movement. New error codes: `movement_stage_invalid`,
+  `movement_closed`, `movement_required`, `movement_transit_overdrawn`. Not yet:
+  the close, `stage: correct` and the invariant "terminal => transit = 0"
+  (step 3). Migration `0030`. OpenAPI (both copies), the TypeScript and PHP SDKs,
+  the error guides and the invariants (I-1e) cover it. Go API note:
+  `ReverseTransaction`, `CaptureHold` and `ReleaseHold` of the store port take the
+  movement as a new argument.
 - **Staged movements, step 1: the movement object** (ledger-core, roadmap 6.36,
   [ADR-019](docs/adr/ADR-019-staged-movements.md)). A movement is one operation
   of the tenant (a remittance, a payroll run) in one ledger, from the moment it

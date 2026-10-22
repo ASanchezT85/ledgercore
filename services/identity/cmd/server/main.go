@@ -204,7 +204,8 @@ func run() error {
 	svc := app.NewService(store, store, store, issuer).WithAccounts(store)
 	// API credentials (ADR-023): key + secret, a signature on every request.
 	// The secret is sealed with the master key, so without one they are off.
-	credSvc := app.NewCredentialService(store, store, masterCipher).WithAccounts(store)
+	credSvc := app.NewCredentialService(store, store, masterCipher).WithAccounts(store).
+		WithSecurity(store) // refusals, new keys and addresses are audited and alerted (7.10)
 	go credSvc.RunNonceSweeper(ctx, time.Minute)
 	if masterCipher == nil {
 		slog.Warn("LEDGERCORE_MASTER_KEY is not set: API credentials cannot be created and signed requests are refused (dev only)")

@@ -23,6 +23,7 @@ import type {
   Hold,
   HoldCaptureParams,
   HoldCreateParams,
+  HoldReleaseParams,
   Ledger,
   LedgerCreateParams,
   LedgerTransfer,
@@ -31,6 +32,7 @@ import type {
   MetadataInput,
   MetadataPolicy,
   Movement,
+  MovementRef,
   OpenMovementParams,
   Page,
   Period,
@@ -435,6 +437,8 @@ export class LedgerCore {
         reason?: string;
         frozenOverride?: { reason: string };
         metadata?: MetadataInput;
+        /** Writes the reversal under a staged movement (it does not inherit the original's). */
+        movement?: MovementRef;
       } = {},
     ): Promise<Transaction> =>
       this.request(`/v1/transactions/${encodeURIComponent(id)}/reverse`, {
@@ -444,6 +448,7 @@ export class LedgerCore {
           reason: params.reason,
           frozen_override: params.frozenOverride,
           metadata: params.metadata,
+          movement: params.movement,
         },
       }),
   };
@@ -469,8 +474,11 @@ export class LedgerCore {
     capture: (id: string, params: HoldCaptureParams = {}): Promise<Hold> =>
       this.request(`/v1/holds/${encodeURIComponent(id)}/capture`, { method: "POST", body: params }),
     /** Frees the reserved funds without moving money. */
-    release: (id: string): Promise<Hold> =>
-      this.request(`/v1/holds/${encodeURIComponent(id)}/release`, { method: "POST" }),
+    release: (id: string, params: HoldReleaseParams = {}): Promise<Hold> =>
+      this.request(`/v1/holds/${encodeURIComponent(id)}/release`, {
+        method: "POST",
+        ...(params.movement ? { body: params } : {}),
+      }),
   };
 
   readonly periods = {

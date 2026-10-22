@@ -157,6 +157,46 @@ one ledger, a posting in the other ledger), `TestLedgerTransferDatabaseGuards`
 (header edits refused, a third member and a lonely header refused at COMMIT)
 and scenario M of [`examples/golden-scenarios.sh`](../examples/golden-scenarios.sh).
 
+## I-1e · The transit of a movement is attributed, derived and never negative
+
+A staged movement ([ADR-019](adr/ADR-019-staged-movements.md)) accounts for
+money in flight through its **transit**: the net, per asset, of the postings on
+transit accounts (`accounts.transit`, fixed at creation) of the posted
+transactions written under it, each signed by the account's normal balance. It
+is derived, never stored, so it cannot drift from the postings (I-6). Three
+rules make it exact:
+
+- **Attribution.** A posting on a transit account belongs to a transaction that
+  names a movement (`422 movement_required`, whoever writes it, reversals and
+  ledger transfers included), so the balance of each transit account is the sum
+  of the transits of its movements.
+- **No overdraw.** At the end of each tagged write the movement's transit in
+  every asset is not below zero (`422 movement_transit_overdrawn`), judged under
+  the movement's `FOR UPDATE` row lock so concurrent stages serialize.
+- **Order.** A write is judged against the movement's status in the same
+  database transaction: stages only move forward, a terminal movement admits
+  nothing (`409 movement_stage_invalid`, `409 movement_closed`), and a replay of
+  a write accepted earlier returns its stored response whatever the status (I-4
+  first).
+
+Writes under a movement are in the hash chain (`movement=` and
+`movement_stage=`, canonical form v6; I-2a). "A terminal movement leaves no
+transit" (I-14) arrives with the close, ADR-019 step 3.
+
+**Enforced by:** DB + App. Migration `0030`: `BEFORE INSERT` trigger on
+`postings` (attribution, constraint `movement_required`), composite foreign keys
+that keep a write in its movement's ledger, `CHECK`s that movement and stage go
+together and that a draft names none, `transactions_guard()` and
+`holds_movement_guard()` keeping both immutable. `domain.Movement.Admit` and
+`checkMovementTransitTx` for the status machine and the overdraw check.
+
+**Tests:** `TestMovementAdmit`, `TestTaggedTransactionsWalkTheStatusMachine`,
+`TestTaggedWriteIsRefusedOnATerminalMovement`, `TestTransitPostingsNeedAMovement`,
+`TestTransitCannotBeOverdrawn`, `TestConcurrentPayoutsCannotOverdrawTransit`,
+`TestConcurrentStagesEndAtTheHighest`, `TestTaggedHolds`,
+`TestTaggedPostingGroup`, `TestRuleVersionsArePinnedAtOpen`,
+`TestEntryCanonicalV6`, `TestTaggedWritesAreIsolatedByTenant`.
+
 ## I-2 · Posted history is append-only
 
 A row in `postings` can never be updated or deleted. A `transactions` row moves

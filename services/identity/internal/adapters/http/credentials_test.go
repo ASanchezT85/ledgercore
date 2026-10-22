@@ -41,6 +41,9 @@ func (s *stubCreds) UpdateIPAllowlist(context.Context, uuid.UUID, uuid.UUID, *[]
 func (s *stubCreds) ListIPEvents(context.Context, uuid.UUID, uuid.UUID) ([]domain.IPEvent, error) {
 	return nil, s.err
 }
+func (s *stubCreds) ListSecurityAlerts(context.Context, uuid.UUID) ([]domain.SecurityAlert, error) {
+	return nil, s.err
+}
 func (s *stubCreds) Verify(_ context.Context, in reqsig.VerifyRequest) (reqsig.VerifyResponse, error) {
 	s.got = in
 	return s.res, s.err

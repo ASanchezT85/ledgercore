@@ -64,7 +64,7 @@ func TestReverseTransactionCarriesMetadata(t *testing.T) {
 
 	now := time.Now().UTC()
 	md := map[string]string{"settlement_id": "stl_42"}
-	rev, replayed, err := s.ReverseTransaction(ctx, f.tenantID, dep.ID, "cb-42", "chargeback", "", md, now)
+	rev, replayed, err := s.ReverseTransaction(ctx, f.tenantID, dep.ID, "cb-42", "chargeback", "", md, nil, now)
 	if err != nil || replayed {
 		t.Fatalf("reverse with metadata = (%v, replayed=%v), want recorded", err, replayed)
 	}
@@ -83,16 +83,16 @@ func TestReverseTransactionCarriesMetadata(t *testing.T) {
 	}
 
 	// A retry with the same key and metadata replays the stored reversal.
-	if again, replayed, err := s.ReverseTransaction(ctx, f.tenantID, dep.ID, "cb-42", "chargeback", "", md, now); err != nil || !replayed || again.ID != rev.ID {
+	if again, replayed, err := s.ReverseTransaction(ctx, f.tenantID, dep.ID, "cb-42", "chargeback", "", md, nil, now); err != nil || !replayed || again.ID != rev.ID {
 		t.Fatalf("replay = (%v, replayed=%v), want the stored reversal", err, replayed)
 	}
 	// The same key with other metadata is a different request.
 	other := map[string]string{"settlement_id": "stl_43"}
-	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, dep.ID, "cb-42", "chargeback", "", other, now); !errors.Is(err, app.ErrIdempotencyConflict) {
+	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, dep.ID, "cb-42", "chargeback", "", other, nil, now); !errors.Is(err, app.ErrIdempotencyConflict) {
 		t.Errorf("same key, other metadata = %v, want ErrIdempotencyConflict", err)
 	}
 	// So is the same key with no metadata at all.
-	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, dep.ID, "cb-42", "chargeback", "", nil, now); !errors.Is(err, app.ErrIdempotencyConflict) {
+	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, dep.ID, "cb-42", "chargeback", "", nil, nil, now); !errors.Is(err, app.ErrIdempotencyConflict) {
 		t.Errorf("same key, no metadata = %v, want ErrIdempotencyConflict", err)
 	}
 
@@ -102,7 +102,7 @@ func TestReverseTransactionCarriesMetadata(t *testing.T) {
 		t.Fatalf("second deposit: %v", err)
 	}
 	bad := map[string]string{"channel": "web"}
-	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, dep2.ID, "cb-bad", "chargeback", "", bad, now); !errors.Is(err, domain.ErrMetadataKeyNotAllowed) {
+	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, dep2.ID, "cb-bad", "chargeback", "", bad, nil, now); !errors.Is(err, domain.ErrMetadataKeyNotAllowed) {
 		t.Fatalf("reverse with a key outside the allowlist = %v, want ErrMetadataKeyNotAllowed", err)
 	}
 	if got, err := s.GetTransaction(context.Background(), f.tenantID, dep2.ID); err != nil || got.Status != domain.TransactionPosted {

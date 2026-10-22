@@ -25,7 +25,9 @@ final class Transactions
      * period; the server only accepts those through an executed adjustment
      * request (otherwise 422 `approval_required`).
      *
-     * @param array{ledger_id: string, idempotency_key?: string, reference?: string, description?: string, status?: string, postings: list<array{account_id: string, direction: string, amount: array{asset: string, amount: string}}>, effective_at?: string, metadata?: array<string, string|int|float|bool>, hold_id?: string, adjusts_period_id?: string} $params
+     * @param array{ledger_id: string, idempotency_key?: string, reference?: string, description?: string, status?: string, postings: list<array{account_id: string, direction: string, amount: array{asset: string, amount: string}}>, effective_at?: string, metadata?: array<string, string|int|float|bool>, hold_id?: string, adjusts_period_id?: string, movement?: array{id: string, stage: string}} $params
+     *        `movement` writes the transaction as a stage of a staged movement
+     *        (only with `status: posted`).
      *
      * @return array<string, mixed> The created (posted) transaction.
      */
@@ -91,10 +93,12 @@ final class Transactions
     /**
      * Reverses a posted transaction with a compensating one.
      *
-     * @param array{idempotency_key?: string, reason?: string, frozen_override?: array{reason: string}, metadata?: array<string, string|int|float|bool>} $params
+     * @param array{idempotency_key?: string, reason?: string, frozen_override?: array{reason: string}, metadata?: array<string, string|int|float|bool>, movement?: array{id: string, stage: string}} $params
      *        `frozen_override` reverses onto frozen accounts (scope
      *        `ledger:frozen_override`, reason required, audited). `metadata`
      *        is copied onto the reversal, under the ledger's allowlist.
+     *        `movement` writes the reversal under a staged movement (it does
+     *        not inherit the original's).
      *
      * @return array<string, mixed> The reversal transaction.
      */

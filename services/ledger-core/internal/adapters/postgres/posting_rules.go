@@ -129,8 +129,8 @@ func (s *Store) ListPostingRules(ctx context.Context, tenantID, ledgerID uuid.UU
 
 // eventFingerprint is the SHA-256 of the semantic event request (R-008). The
 // rule version is hashed as requested (0 = latest), so a retry still replays
-// after a newer version was published. hold_id is omitted when unset, so the
-// fingerprints of events without a hold are unchanged.
+// after a newer version was published. hold_id and movement are omitted when
+// unset, so the fingerprints of events without them are unchanged.
 func eventFingerprint(ev domain.PostingEvent, requestedVersion int, t domain.Transaction) []byte {
 	var effectiveAt *string
 	if t.EffectiveAtProvided {
@@ -147,7 +147,9 @@ func eventFingerprint(ev domain.PostingEvent, requestedVersion int, t domain.Tra
 		Metadata    map[string]string  `json:"metadata"`
 		Params      domain.EventParams `json:"params"`
 		HoldID      *uuid.UUID         `json:"hold_id,omitempty"`
-	}{ev.LedgerID.String(), ev.EventType, requestedVersion, t.Reference, t.Description, effectiveAt, meta(t.Metadata), ev.Params, t.HoldID})
+		// Same rule for the movement the event is booked under (ADR-019).
+		Movement *domain.MovementRef `json:"movement,omitempty"`
+	}{ev.LedgerID.String(), ev.EventType, requestedVersion, t.Reference, t.Description, effectiveAt, meta(t.Metadata), ev.Params, t.HoldID, t.Movement})
 	sum := sha256.Sum256(body)
 	return sum[:]
 }
@@ -196,10 +198,25 @@ func (s *Store) BookPostingEvent(ctx context.Context, ev domain.PostingEvent, re
 			replayed = ok
 			return err
 		}
+		// Under a movement, "latest" is the latest version that existed when the
+		// movement opened (ADR-019 §6): a rule published meanwhile does not change
+		// how an open movement completes. A version named in the event wins.
+		var pinnedAt *time.Time
+		if tmpl.Movement != nil && requestedVersion == 0 {
+			m, err := lockMovementTx(ctx, tx, tmpl.Movement.ID, ev.LedgerID)
+			if err != nil {
+				return err
+			}
+			pinnedAt = &m.OpenedAt
+		}
 		q := `SELECT ` + postingRuleColumns + ` FROM posting_rules WHERE ledger_id = $1 AND event_type = $2 AND ($3 = 0 OR version = $3)
+			AND ($4::timestamptz IS NULL OR created_at <= $4)
 			ORDER BY version DESC LIMIT 1`
-		rule, err := scanPostingRule(tx.QueryRow(ctx, q, ev.LedgerID, ev.EventType, requestedVersion))
+		rule, err := scanPostingRule(tx.QueryRow(ctx, q, ev.LedgerID, ev.EventType, requestedVersion, pinnedAt))
 		if errors.Is(err, app.ErrNotFound) {
+			if pinnedAt != nil {
+				return fmt.Errorf("posting rule %s of ledger %s had no version when movement %s opened: %w", ev.EventType, ev.LedgerID, tmpl.Movement.ID, app.ErrNotFound)
+			}
 			return fmt.Errorf("posting rule %s v%d of ledger %s: %w", ev.EventType, requestedVersion, ev.LedgerID, app.ErrNotFound)
 		}
 		if err != nil {
@@ -219,7 +236,7 @@ func (s *Store) BookPostingEvent(ctx context.Context, ev domain.PostingEvent, re
 		}
 		t := tmpl
 		t.Postings, t.PostingRuleID = postings, &rule.ID
-		_, dup, err := createTransactionTx(ctx, tx, t, transactionFingerprint(t), false)
+		_, dup, err := createTransactionTx(ctx, tx, t, transactionFingerprint(t), txOpts{})
 		if err != nil {
 			return err
 		}
