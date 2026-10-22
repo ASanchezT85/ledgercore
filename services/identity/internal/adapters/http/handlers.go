@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -46,6 +47,7 @@ type apiKeyResponse struct {
 
 func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 	var verr app.ValidationError
+	var locked app.LockedOutError
 	switch {
 	case errors.As(err, &verr):
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, verr.Error())
@@ -65,6 +67,17 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, "that email already belongs to a user")
 	case errors.Is(err, domain.ErrLastOwner):
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, "a tenant must keep at least one active owner")
+	case errors.Is(err, app.ErrInvalidCode):
+		httpx.WriteError(w, r, http.StatusUnauthorized, httpx.CodeUnauthorized, "the code is incorrect or was already used")
+	case errors.Is(err, app.ErrTwoFactorEnabled):
+		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, "two-factor authentication is already enabled; an owner or admin can reset it")
+	case errors.Is(err, app.ErrNoAuthenticator):
+		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, "no authenticator is enrolled yet")
+	case errors.Is(err, app.ErrWrongSessionState):
+		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, "this session does not need a second factor")
+	case errors.As(err, &locked):
+		w.Header().Set("Retry-After", strconv.Itoa(int(locked.RetryAfter.Seconds())+1))
+		httpx.WriteError(w, r, http.StatusTooManyRequests, httpx.CodeRateLimited, "too many attempts; try again later")
 	case errors.Is(err, app.ErrInvalidCredentials):
 		httpx.WriteError(w, r, http.StatusUnauthorized, httpx.CodeUnauthorized, "api key is unknown, revoked, or its tenant is not active")
 	default:

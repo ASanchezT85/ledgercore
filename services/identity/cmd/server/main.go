@@ -184,7 +184,7 @@ func run() error {
 			return err
 		}
 	} else {
-		slog.Warn("LEDGERCORE_MASTER_KEY is not set; signing keys are stored in PLAINTEXT (dev only — forbidden in sandbox-public)")
+		slog.Warn("LEDGERCORE_MASTER_KEY is not set; signing keys and TOTP secrets are stored in PLAINTEXT (dev only — forbidden in sandbox-public)")
 	}
 
 	signingKey, err := app.EnsureSigningKey(ctx, store, masterCipher)
@@ -209,7 +209,8 @@ func run() error {
 	}
 
 	// Console users. Mail goes to the log until the SMTP transport (7.9).
-	authSvc := app.NewAuthService(store, store, issuer, app.LogMailer{}, cfg.consoleURL)
+	authSvc := app.NewAuthService(store, store, issuer, app.LogMailer{}, cfg.consoleURL).
+		WithTwoFactor(store, masterCipher) // TOTP is mandatory for every console user (7.3)
 	slog.Warn("no SMTP transport yet: invitation and password-reset links are written to this service's log", "console_url", cfg.consoleURL)
 
 	// Sandbox self-service: an UNAUTHENTICATED public signup endpoint plus a
