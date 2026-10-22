@@ -617,6 +617,38 @@ func (h *handler) changeFreeze(do func(*app.Service, context.Context, uuid.UUID,
 	})
 }
 
+// changeProviderFreeze serves POST /v1/ledgers/{id}/providers/{provider}/freeze
+// and /unfreeze: every account of the provider changes in one transaction (6.26).
+func (h *handler) changeProviderFreeze(do func(*app.Service, context.Context, uuid.UUID, uuid.UUID, string, app.FreezeInput) ([]domain.Account, error)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tenantID, ok := h.tenant(w, r)
+		if !ok {
+			return
+		}
+		ledgerID, ok := pathID(w, r)
+		if !ok {
+			return
+		}
+		var req freezeRequest
+		if err := httpx.DecodeJSON(w, r, &req); err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+			return
+		}
+		accounts, err := do(h.svc, r.Context(), tenantID, ledgerID, r.PathValue("provider"), app.FreezeInput{
+			Mode: strings.ToLower(req.Mode), Reason: req.Reason, CaseRef: req.CaseRef,
+		})
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		data := make([]accountView, len(accounts))
+		for i, a := range accounts {
+			data[i] = newAccountView(a)
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": data})
+	})
+}
+
 func (h *handler) getBalances(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := h.tenant(w, r)
 	if !ok {

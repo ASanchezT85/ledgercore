@@ -153,6 +153,14 @@ therefore wait or see the whole freeze, never a half-frozen holder.
 that look for one leaf frozen while its sibling is not, and checks nothing
 commits after the call returns.
 
+**A provider (6.26).** `POST /v1/ledgers/{id}/providers/{provider}/freeze` picks
+the provider's asset and liability accounts under the ledger `FOR KEY SHARE`
+(none can be created or become a parent meanwhile), then locks them `FOR UPDATE`
+in id order with the same code as the holder freeze. `TestFreezeProviderIsAtomic`
+races payments against custody, receivable and payable and checks no account of
+the provider is seen frozen while a sibling is not, and nothing commits after the
+call returns.
+
 ## Concurrent reversals
 
 Reversing sets `transactions.status` to `reversed` conditionally on it still

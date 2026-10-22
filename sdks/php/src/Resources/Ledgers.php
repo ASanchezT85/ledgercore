@@ -80,6 +80,32 @@ final class Ledgers
     }
 
     /**
+     * Freezes every account of provider `$provider` (custody, receivable,
+     * payable) in one transaction; holders' wallets stay active. Same body as
+     * accounts->freeze().
+     *
+     * @param array{mode?: 'all'|'debits'|'credits', reason: string, case_ref?: string} $params
+     *
+     * @return array<string, mixed> ['data' => Account[]], the provider's accounts after the change.
+     */
+    public function freezeProvider(string $id, string $provider, array $params): array
+    {
+        return $this->client->request('POST', '/v1/ledgers/' . rawurlencode($id) . '/providers/' . rawurlencode($provider) . '/freeze', [], $params);
+    }
+
+    /**
+     * Unfreezes every account of the provider in one transaction.
+     *
+     * @param array{reason: string, case_ref?: string} $params
+     *
+     * @return array<string, mixed> ['data' => Account[]], the provider's accounts after the change.
+     */
+    public function unfreezeProvider(string $id, string $provider, array $params): array
+    {
+        return $this->client->request('POST', '/v1/ledgers/' . rawurlencode($id) . '/providers/' . rawurlencode($provider) . '/unfreeze', [], $params);
+    }
+
+    /**
      * Freezes the coverage report at `$asOf` (not in the future) as an
      * immutable snapshot with a `snapshot_hash`.
      *

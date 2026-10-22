@@ -265,6 +265,24 @@ final class LedgerCoreTest extends TestCase
         self::assertSame(['reason' => 'cleared'], $this->transport->calls[2]['body']);
     }
 
+    public function testLedgerProviderFreezeAndUnfreezePostToTheProviderEndpoints(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(200, ['data' => [['id' => 'c1', 'status' => 'frozen']]]);
+        $this->transport->queue(200, ['data' => [['id' => 'c1', 'status' => 'active']]]);
+
+        $ledgers = $this->client()->ledgers;
+        $frozen = $ledgers->freezeProvider('l1', 'psp_z', ['reason' => 'insolvency', 'case_ref' => 'CASE-12']);
+        $thawed = $ledgers->unfreezeProvider('l1', 'psp_z', ['reason' => 'reinstated']);
+
+        self::assertSame('frozen', $frozen['data'][0]['status']);
+        self::assertSame('POST', $this->transport->calls[1]['method']);
+        self::assertSame(self::BASE . '/v1/ledgers/l1/providers/psp_z/freeze', $this->transport->calls[1]['url']);
+        self::assertSame(['reason' => 'insolvency', 'case_ref' => 'CASE-12'], $this->transport->calls[1]['body']);
+        self::assertSame('active', $thawed['data'][0]['status']);
+        self::assertSame(self::BASE . '/v1/ledgers/l1/providers/psp_z/unfreeze', $this->transport->calls[2]['url']);
+    }
+
     public function testLedgerMetadataPolicyAndCoverage(): void
     {
         $this->transport->queueToken();

@@ -317,6 +317,22 @@ export class LedgerCore {
      */
     coverage: (id: string, params: { asOf?: string } = {}): Promise<Coverage> =>
       this.request(`/v1/ledgers/${encodeURIComponent(id)}/coverage`, { query: { as_of: params.asOf } }),
+    /**
+     * Freezes every account of provider `provider` (custody, receivable,
+     * payable) in one transaction; holders' wallets stay active. Same body as
+     * `accounts.freeze`. Returns the provider's accounts after the change.
+     */
+    freezeProvider: (id: string, provider: string, params: AccountFreezeParams): Promise<{ data: Account[] }> =>
+      this.request(`/v1/ledgers/${encodeURIComponent(id)}/providers/${encodeURIComponent(provider)}/freeze`, {
+        method: "POST",
+        body: params,
+      }),
+    /** Unfreezes every account of the provider in one transaction. */
+    unfreezeProvider: (id: string, provider: string, params: AccountUnfreezeParams): Promise<{ data: Account[] }> =>
+      this.request(`/v1/ledgers/${encodeURIComponent(id)}/providers/${encodeURIComponent(provider)}/unfreeze`, {
+        method: "POST",
+        body: params,
+      }),
     /** Freezes the coverage report at `asOf` (not in the future) as an immutable, hashed snapshot. */
     createCoverageSnapshot: (id: string, asOf: string): Promise<CoverageSnapshot> =>
       this.request(`/v1/ledgers/${encodeURIComponent(id)}/coverage-snapshots`, { method: "POST", body: { as_of: asOf } }),

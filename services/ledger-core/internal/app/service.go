@@ -309,13 +309,54 @@ func (s *Service) UnfreezeAccount(ctx context.Context, tenantID, id uuid.UUID, i
 }
 
 func (s *Service) changeFreeze(ctx context.Context, tenantID, id uuid.UUID, c domain.FreezeChange) ([]domain.Account, error) {
-	if strings.TrimSpace(c.Reason) == "" || len(c.Reason) > MaxFreezeReason {
-		return nil, fmt.Errorf("%w: reason must be 1-%d characters", ErrValidation, MaxFreezeReason)
-	}
-	if len(c.CaseRef) > MaxFreezeCaseRef {
-		return nil, fmt.Errorf("%w: case_ref must be at most %d characters", ErrValidation, MaxFreezeCaseRef)
+	if err := validateFreeze(c); err != nil {
+		return nil, err
 	}
 	return s.store.FreezeSubtree(ctx, tenantID, id, c, s.now())
+}
+
+func validateFreeze(c domain.FreezeChange) error {
+	if strings.TrimSpace(c.Reason) == "" || len(c.Reason) > MaxFreezeReason {
+		return fmt.Errorf("%w: reason must be 1-%d characters", ErrValidation, MaxFreezeReason)
+	}
+	if len(c.CaseRef) > MaxFreezeCaseRef {
+		return fmt.Errorf("%w: case_ref must be at most %d characters", ErrValidation, MaxFreezeCaseRef)
+	}
+	return nil
+}
+
+// FreezeProvider freezes every account of provider P in the ledger (custody,
+// receivable, payable) in one transaction (6.26). Holders' wallets stay active:
+// their money is a claim on the operator, not on P. Same modes, reason and case
+// reference as FreezeAccount; the default mode is all.
+func (s *Service) FreezeProvider(ctx context.Context, tenantID, ledgerID uuid.UUID, provider string, in FreezeInput) ([]domain.Account, error) {
+	mode := domain.FreezeMode(in.Mode)
+	if in.Mode == "" {
+		mode = domain.FreezeAll
+	}
+	if !mode.Valid() {
+		return nil, fmt.Errorf("%w: mode must be one of all|debits|credits", ErrValidation)
+	}
+	return s.changeProviderFreeze(ctx, tenantID, ledgerID, provider, domain.FreezeChange{Mode: mode, Reason: in.Reason, CaseRef: in.CaseRef})
+}
+
+// UnfreezeProvider returns every frozen account of provider P to active.
+func (s *Service) UnfreezeProvider(ctx context.Context, tenantID, ledgerID uuid.UUID, provider string, in FreezeInput) ([]domain.Account, error) {
+	if in.Mode != "" {
+		return nil, fmt.Errorf("%w: unfreeze takes no mode", ErrValidation)
+	}
+	return s.changeProviderFreeze(ctx, tenantID, ledgerID, provider, domain.FreezeChange{Unfreeze: true, Reason: in.Reason, CaseRef: in.CaseRef})
+}
+
+func (s *Service) changeProviderFreeze(ctx context.Context, tenantID, ledgerID uuid.UUID, provider string, c domain.FreezeChange) ([]domain.Account, error) {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if provider == "" {
+		return nil, fmt.Errorf("%w: provider is required", ErrValidation)
+	}
+	if err := validateFreeze(c); err != nil {
+		return nil, err
+	}
+	return s.store.FreezeProvider(ctx, tenantID, ledgerID, provider, c, s.now())
 }
 
 // GetBalances returns the account plus one Balance row per asset it has
