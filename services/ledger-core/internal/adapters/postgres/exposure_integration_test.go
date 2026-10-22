@@ -22,8 +22,8 @@ import (
 // (bank_x 600, psp_z 300) and three holders (ana 500, beto 300, carla 100).
 type exposureFixture struct {
 	fixture
-	svc  *app.Service
-	bank domain.Account
+	svc       *app.Service
+	bank, psp domain.Account
 }
 
 func (f exposureFixture) account(t *testing.T, s *Store, path string, typ domain.AccountType, nb domain.NormalBalance, fc domain.FundClass) domain.Account {
@@ -56,14 +56,14 @@ func newExposureFixture(t *testing.T, s *Store) exposureFixture {
 	f := exposureFixture{fixture: newFixture(t, s), svc: app.NewService(s)}
 	asset, liab := domain.AccountAsset, domain.AccountLiability
 	f.bank = f.account(t, s, "assets:provider:bank_x:custody", asset, domain.NormalDebit, domain.FundCustomer)
-	psp := f.account(t, s, "assets:provider:psp_z:custody", asset, domain.NormalDebit, domain.FundCustomer)
+	f.psp = f.account(t, s, "assets:provider:psp_z:custody", asset, domain.NormalDebit, domain.FundCustomer)
 	holder := func(h string) domain.Account {
 		return f.account(t, s, "liabilities:holder:"+h+":available", liab, domain.NormalCredit, domain.FundCustomer)
 	}
 	ana, beto, carla := holder("ana"), holder("beto"), holder("carla")
 	f.post(t, s, "exp-bank", usdLeg(f.bank, domain.DirectionDebit, 600),
 		usdLeg(ana, domain.DirectionCredit, 500), usdLeg(carla, domain.DirectionCredit, 100))
-	f.post(t, s, "exp-psp", usdLeg(psp, domain.DirectionDebit, 300), usdLeg(beto, domain.DirectionCredit, 300))
+	f.post(t, s, "exp-psp", usdLeg(f.psp, domain.DirectionDebit, 300), usdLeg(beto, domain.DirectionCredit, 300))
 	return f
 }
 
@@ -123,12 +123,18 @@ func TestExposureMatrixPoolAndNoDefault(t *testing.T) {
 		t.Fatalf("matrix as_of before the postings = %+v, %v; want no rows", got.Rows, err)
 	}
 
-	// by_provider can be configured, but its matrix is not built yet: a clear error, not a pool answer.
+	// by_provider traces each deposit to the provider it came through.
 	if _, err := f.svc.SetLossAllocation(ctx, f.tenantID, f.ledger.ID, domain.LossByProvider); err != nil {
 		t.Fatalf("set by_provider: %v", err)
 	}
-	if _, err := f.svc.ExposureMatrix(ctx, f.tenantID, f.ledger.ID, nil); !errors.Is(err, domain.ErrNotAvailableYet) {
-		t.Fatalf("by_provider matrix = %v, want ErrNotAvailableYet", err)
+	got, err = f.svc.ExposureMatrix(ctx, f.tenantID, f.ledger.ID, nil)
+	want = []domain.HolderExposure{
+		{Holder: "ana", Asset: "USD", Balance: 500, Shares: []domain.ProviderShare{{Provider: "bank_x", Amount: 500}}},
+		{Holder: "beto", Asset: "USD", Balance: 300, Shares: []domain.ProviderShare{{Provider: "psp_z", Amount: 300}}},
+		{Holder: "carla", Asset: "USD", Balance: 100, Shares: []domain.ProviderShare{{Provider: "bank_x", Amount: 100}}},
+	}
+	if err != nil || !reflect.DeepEqual(got.Rows, want) {
+		t.Fatalf("by_provider matrix = %+v, %v\nwant %+v", got.Rows, err, want)
 	}
 
 	// Two real changes were audited with the previous and the new rule; the repeat left nothing.
@@ -205,5 +211,71 @@ func TestSweepProviderBackingPublishesBreaks(t *testing.T) {
 	}
 	if n := countOutbox(t, pool, backed.tenantID, events.TopicProviderBackingBroken); n != 0 {
 		t.Errorf("backed ledger published %d break events, want 0", n)
+	}
+}
+
+// ADR-020 §2 under by_provider, against the database: a deposit staged through
+// a movement's transit is traced to its provider, a settlement of psp_z into
+// bank_x moves every holder's psp_z portion in one write, and the fee psp_z
+// kept out of customer money (E1) is a provider_shortfall at bank_x that the
+// sweeper publishes.
+func TestByProviderMatrixFollowsMovementsAndSettlements(t *testing.T) {
+	s, pool := newTestStore(t)
+	f := newExposureFixture(t, s)
+	ctx := apiContext(t, "req-by-provider", "api_key:"+uuid.NewString())
+	if _, err := f.svc.SetLossAllocation(ctx, f.tenantID, f.ledger.ID, domain.LossByProvider); err != nil {
+		t.Fatalf("set by_provider: %v", err)
+	}
+	dario := f.account(t, s, "liabilities:holder:dario:available", domain.AccountLiability, domain.NormalCredit, domain.FundCustomer)
+	fees := f.account(t, s, "expenses:provider_fees", domain.AccountExpense, domain.NormalDebit, domain.FundOwn)
+	tr := addTransit(t, s, f.fixture, "liabilities:transit")
+	m := mustOpen(t, s, newMovement(f.fixture, "dep-"+uuid.NewString()))
+	mustWrite(t, s, leg(f.fixture, "dep-capture", ref(m, domain.StageCapture), f.psp.ID, tr.ID, 200))
+	mustWrite(t, s, leg(f.fixture, "dep-complete", ref(m, domain.StageComplete), tr.ID, dario.ID, 200))
+
+	// Settlement: psp_z pays 280 into bank_x and keeps 20.
+	f.post(t, s, "settle", usdLeg(f.bank, domain.DirectionDebit, 280), usdLeg(fees, domain.DirectionDebit, 20),
+		usdLeg(f.psp, domain.DirectionCredit, 300))
+
+	got, err := f.svc.ExposureMatrix(ctx, f.tenantID, f.ledger.ID, nil)
+	sh := func(x, z int64) []domain.ProviderShare {
+		var out []domain.ProviderShare
+		if x != 0 {
+			out = append(out, domain.ProviderShare{Provider: "bank_x", Amount: x})
+		}
+		if z != 0 {
+			out = append(out, domain.ProviderShare{Provider: "psp_z", Amount: z})
+		}
+		return out
+	}
+	want := []domain.HolderExposure{ // psp_z held beto 300 + dario 200; 300 of 500 moved
+		{Holder: "ana", Asset: "USD", Balance: 500, Shares: sh(500, 0)},
+		{Holder: "beto", Asset: "USD", Balance: 300, Shares: sh(180, 120)},
+		{Holder: "carla", Asset: "USD", Balance: 100, Shares: sh(100, 0)},
+		{Holder: "dario", Asset: "USD", Balance: 200, Shares: sh(120, 80)},
+	}
+	if err != nil || !reflect.DeepEqual(got.Rows, want) {
+		t.Fatalf("matrix = %+v, %v\nwant %+v", got.Rows, err, want)
+	}
+
+	rep, err := f.svc.ProviderExposure(ctx, f.tenantID, f.ledger.ID, nil)
+	wantBreaks := []domain.BackingBreak{
+		{Kind: domain.BreakLedgerShortfall, Asset: "USD", Amount: 20},
+		{Kind: domain.BreakProviderShortfall, Provider: "bank_x", Asset: "USD", Amount: 20},
+	}
+	if err != nil || !reflect.DeepEqual(rep.Breaks, wantBreaks) {
+		t.Fatalf("breaks = %+v, %v; want %+v", rep.Breaks, err, wantBreaks)
+	}
+	if _, err := f.svc.SweepProviderBacking(context.Background()); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if n := countOutbox(t, pool, f.tenantID, events.TopicProviderBackingBroken); n != 2 {
+		t.Errorf("published %d break events, want 2", n)
+	}
+
+	// as_of before every posting: nothing traced yet.
+	before := time.Now().UTC().Add(-time.Hour)
+	if got, err := f.svc.ExposureMatrix(ctx, f.tenantID, f.ledger.ID, &before); err != nil || len(got.Rows) != 0 {
+		t.Fatalf("matrix as_of an hour ago = %+v, %v; want no rows", got.Rows, err)
 	}
 }

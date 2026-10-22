@@ -193,7 +193,6 @@ const (
 	CodeMetadataPII              = "metadata_pii_detected"          // 422: a metadata key or value looks like personal data
 	CodeMetadataKeyNotAllowed    = "metadata_key_not_allowed"       // 422: a metadata key is outside the ledger's allowlist
 	CodeRateLimited              = "rate_limited"                   // 429: caller exceeded a rate/usage limit
-	CodeNotAvailableYet          = "not_available_yet"              // 501: the feature is accepted but not built yet (by_provider matrix, until ADR-019 step 2)
 	CodeServiceUnavailable       = "service_unavailable"            // 503: dependency (e.g. database) unavailable
 	CodeInternal                 = "internal"                       // 500: unexpected error, details only in logs
 )

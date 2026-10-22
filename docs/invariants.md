@@ -610,6 +610,19 @@ moves to a frozen `holder.provider_claim:<P>` in the same transaction (ADR-020
 §4, the next step of 6.26, which needs the movement walk of ADR-019 and the
 `loss_allocation` setting of 6.3).
 
+**Traced exposure under `by_provider` (6.3).** The provider × holder matrix of
+a `by_provider` ledger is a read-time fold (`domain.TraceExposure`, ADR-020 §2)
+and is never stored, so it cannot drift from the postings. Two properties hold
+by construction and are tested (`TestTrace*`,
+`TestByProviderMatrixFollowsMovementsAndSettlements`): a bucket's portions add
+up to its net balance in every asset (every debit gives up exactly what it
+takes, and every credit receives exactly its amount, from what was given up,
+the inflow providers or `unplaced`), and no portion at a provider goes below
+zero (debits and treasury moves only take positive portions; an overdraft lands
+in `unplaced`). When the holders' portions at `P` exceed `P`'s customer assets,
+the backing check reports `provider_shortfall` and reconciliation opens an
+exception.
+
 **Reserving a provider's liquidity (6.4).** A dispatch names the provider that
 pays, and the ledger checks that provider can: `POST
 /v1/ledgers/{id}/providers/{provider}/holds` is `POST /v1/holds` on

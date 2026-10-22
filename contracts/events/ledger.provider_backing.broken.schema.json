@@ -9,12 +9,12 @@
     "ledger_id": { "type": "string", "format": "uuid" },
     "kind": {
       "type": "string",
-      "enum": ["ledger_shortfall", "negative_custody"],
-      "description": "ledger_shortfall: the customer assets of the asset do not reach the customer liabilities (the /coverage shortfall). negative_custody: the provider's customer custody is below zero."
+      "enum": ["ledger_shortfall", "negative_custody", "provider_shortfall"],
+      "description": "ledger_shortfall: the customer assets of the asset do not reach the customer liabilities (the /coverage shortfall). negative_custody: the provider's customer custody is below zero. provider_shortfall (ledgers with loss_allocation by_provider): the holders' traced portions at the provider exceed its customer assets."
     },
     "provider": {
       "type": "string",
-      "description": "The provider with negative custody. Absent for ledger_shortfall."
+      "description": "The provider of a negative_custody or provider_shortfall. Absent for ledger_shortfall."
     },
     "asset": { "type": "string" },
     "amount": {

@@ -33,8 +33,7 @@ func (s exposureStore) SetLossAllocation(_ context.Context, _, id uuid.UUID, r d
 
 // ADR-020 §6: a ledger with no loss_allocation has the provider level but no
 // owner matrix (409 loss_allocation_not_configured, no default); by_provider is
-// accepted but answers 501 not_available_yet until ADR-019 step 2; the rule is
-// returned on the ledger view, null while unset.
+// the fold over movements; the rule is returned on the ledger view, null while unset.
 func TestExposureViewsAndCustodyPolicy(t *testing.T) {
 	call := func(store exposureStore, method, path, body string) (int, map[string]any) {
 		handler, mint := newAuthzHarnessWith(t, store)
@@ -62,8 +61,8 @@ func TestExposureViewsAndCustodyPolicy(t *testing.T) {
 		t.Errorf("matrix with no rule = %d %v, want 409 loss_allocation_not_configured", status, out)
 	}
 	status, out = call(exposureStore{rule: domain.LossByProvider}, http.MethodGet, "/v1/ledgers/"+id+"/exposure-matrix", "")
-	if status != http.StatusNotImplemented || code(out) != "not_available_yet" {
-		t.Errorf("by_provider matrix = %d %v, want 501 not_available_yet", status, out)
+	if status != http.StatusOK || out["loss_allocation"] != "by_provider" {
+		t.Errorf("by_provider matrix = %d %v, want 200", status, out)
 	}
 	status, out = call(exposureStore{rule: domain.LossProRataPool}, http.MethodGet, "/v1/ledgers/"+id+"/exposure-matrix", "")
 	if status != http.StatusOK || out["loss_allocation"] != "pro_rata_pool" {

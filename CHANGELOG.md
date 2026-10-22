@@ -9,6 +9,25 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Provider × holder matrix and per-holder backing under `by_provider`**
+  (ledger-core, roadmap 6.3, [ADR-020](docs/adr/ADR-020-one-wallet-provider-exposure.md)
+  §2). `GET /v1/ledgers/{id}/exposure-matrix` on a `by_provider` ledger is no
+  longer `501 not_available_yet` (the code is gone): it folds the ledger's
+  postings in commit order and keeps a portion per (holder, provider). Money in
+  through P is P's, a holder's debit takes first from the provider the money
+  leaves through and then pro rata, P2P and transit stages carry portions
+  along (the provider of a stage comes from its movement, ADR-019, and each
+  movement's transit keeps its own portions), a settlement or rebalance moves
+  every holder's portion from P to Q in one step, and a conversion's bought
+  currency stays `unplaced` until treasury books it into a custody. `as_of`
+  works as before. `GET /v1/ledgers/{id}/provider-exposure` and the backing
+  sweeper add the per-holder check on those ledgers: a new break kind
+  `provider_shortfall` (holders' traced portions at P above P's customer
+  assets), sent as `ledger.provider_backing.broken` and opened by
+  reconciliation as a `provider_backing_break` exception, unchanged otherwise.
+  A fee a provider kept out of customer money (roadmap E1) now shows at the
+  provider that received less. No migration.
+
 - **Staged movements, step 6: margin, summary and returns** (ledger-core,
   roadmap 6.36, [ADR-019](docs/adr/ADR-019-staged-movements.md) §5, §6).
   `GET /v1/movements/{id}` and `GET /v1/movements` return `figures` per asset

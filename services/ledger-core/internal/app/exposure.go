@@ -5,7 +5,6 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -49,16 +48,24 @@ func (s *Service) ProviderExposure(ctx context.Context, tenantID, ledgerID uuid.
 		return ProviderExposureReport{}, err
 	}
 	prov := domain.ProviderExposures(accts)
-	return ProviderExposureReport{
+	rep := ProviderExposureReport{
 		Ledger: led, Providers: prov,
 		Breaks: domain.BackingBreaks(prov, domain.CoverageOf(accts)),
-	}, nil
+	}
+	if led.LossAllocation == domain.LossByProvider {
+		rows, err := s.tracedMatrix(ctx, tenantID, ledgerID, asOf)
+		if err != nil {
+			return ProviderExposureReport{}, err
+		}
+		rep.Breaks = append(rep.Breaks, domain.TracedBreaks(rows, prov)...)
+	}
+	return rep, nil
 }
 
 // ExposureMatrix computes the provider × holder matrix on read. It is refused
 // with ErrLossAllocationNotConfigured while the ledger has no rule (there is no
-// default), and by_provider answers ErrNotAvailableYet until the fold over
-// ADR-019's movements exists (step 2).
+// default); by_provider is the fold over the ledger's movements
+// (domain.TraceExposure).
 func (s *Service) ExposureMatrix(ctx context.Context, tenantID, ledgerID uuid.UUID, asOf *time.Time) (ExposureMatrixReport, error) {
 	led, accts, err := s.exposureData(ctx, tenantID, ledgerID, asOf)
 	if err != nil {
@@ -68,9 +75,11 @@ func (s *Service) ExposureMatrix(ctx context.Context, tenantID, ledgerID uuid.UU
 	case domain.LossProRataPool:
 		return ExposureMatrixReport{Ledger: led, Rows: domain.PoolMatrix(accts, domain.ProviderExposures(accts))}, nil
 	case domain.LossByProvider:
-		// ponytail: the fold over the traced movements (ADR-020 §2) lands with
-		// ADR-019 step 2; the rule can already be configured so tenants set it once.
-		return ExposureMatrixReport{}, fmt.Errorf("%w: the by_provider matrix needs the traced movements of ADR-019 (step 2)", domain.ErrNotAvailableYet)
+		rows, err := s.tracedMatrix(ctx, tenantID, ledgerID, asOf)
+		if err != nil {
+			return ExposureMatrixReport{}, err
+		}
+		return ExposureMatrixReport{Ledger: led, Rows: rows}, nil
 	default:
 		return ExposureMatrixReport{}, domain.ErrLossAllocationNotConfigured
 	}
@@ -134,10 +143,25 @@ func (s *Service) RunBackingSweeper(ctx context.Context, interval time.Duration)
 	}
 }
 
-func (s *Service) exposureData(ctx context.Context, tenantID, ledgerID uuid.UUID, asOf *time.Time) (domain.Ledger, []domain.ExposureAccount, error) {
-	if asOf != nil {
-		t := asOf.UTC().Truncate(time.Microsecond)
-		asOf = &t
+// tracedMatrix runs the by_provider fold.
+func (s *Service) tracedMatrix(ctx context.Context, tenantID, ledgerID uuid.UUID, asOf *time.Time) ([]domain.HolderExposure, error) {
+	asOf = truncAsOf(asOf)
+	accts, postings, err := s.store.ProviderTrace(ctx, tenantID, ledgerID, asOf)
+	if err != nil {
+		return nil, err
 	}
-	return s.store.ProviderExposureData(ctx, tenantID, ledgerID, asOf)
+	return domain.TraceExposure(accts, postings), nil
+}
+
+func (s *Service) exposureData(ctx context.Context, tenantID, ledgerID uuid.UUID, asOf *time.Time) (domain.Ledger, []domain.ExposureAccount, error) {
+	return s.store.ProviderExposureData(ctx, tenantID, ledgerID, truncAsOf(asOf))
+}
+
+// truncAsOf is asOf in UTC at the database's microsecond precision.
+func truncAsOf(asOf *time.Time) *time.Time {
+	if asOf == nil {
+		return nil
+	}
+	t := asOf.UTC().Truncate(time.Microsecond)
+	return &t
 }
