@@ -6,6 +6,10 @@ LedgerCore is an early-stage, pre-1.0 project. It has **not** been through an
 independent security review, and it is not certified or compliant with any
 standard. Treat it accordingly: read the code before you run it near money.
 
+The written threat model (STRIDE, per service) is in
+[`docs/security/threat-model.md`](docs/security/threat-model.md); it also lists what is
+deliberately out of scope today.
+
 ## Supported versions
 
 Only the `main` branch and the most recent tagged release receive fixes. There
