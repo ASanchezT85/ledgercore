@@ -26,6 +26,7 @@ const (
 	TopicHoldCaptured         = "ledger.hold.captured"
 	TopicHoldReleased         = "ledger.hold.released"
 	TopicHoldExpired          = "ledger.hold.expired"
+	TopicHoldExtended         = "ledger.hold.extended"
 	TopicAccountUpdated       = "ledger.account.updated"
 	// TopicProviderBackingBroken: a provider does not back the customer funds
 	// (ADR-020 section 2). Re-sent on every check while the break lasts;

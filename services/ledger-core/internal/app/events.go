@@ -225,6 +225,18 @@ type HoldExpiredEvent struct {
 	ExpiredAt time.Time  `json:"expired_at"`
 }
 
+// HoldExtendedEvent is the payload of ledger.hold.extended: an active hold's
+// expires_at moved forward in place.
+type HoldExtendedEvent struct {
+	HoldID            uuid.UUID  `json:"hold_id"`
+	LedgerID          uuid.UUID  `json:"ledger_id"`
+	AccountID         uuid.UUID  `json:"account_id"`
+	Amount            EventMoney `json:"amount"`
+	PreviousExpiresAt time.Time  `json:"previous_expires_at"`
+	ExpiresAt         time.Time  `json:"expires_at"`
+	ExtendedAt        time.Time  `json:"extended_at"`
+}
+
 // AccountUpdatedEvent is the payload of ledger.account.updated: an account's
 // status, overdraft policy or fund class changed. It carries the full new state and the
 // previous one, so a consumer needs no prior event to tell what changed.

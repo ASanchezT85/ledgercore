@@ -2657,6 +2657,71 @@ func releaseHoldTx(ctx context.Context, tx pgx.Tx, h domain.Hold, reason string,
 	})
 }
 
+// ExtendHold moves expires_at of an active hold forward under the hold's row
+// lock (taken after its movement's, the order of every other hold write). The
+// balance row is untouched: the reservation is the same. A due hold is expired
+// first, like a capture, so the sweeper and an extend cannot both win.
+func (s *Store) ExtendHold(ctx context.Context, tenantID, id uuid.UUID, expiresAt, now time.Time) (domain.Hold, bool, error) {
+	var out domain.Hold
+	var expired error
+	replayed := false
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		h, err := getHoldTx(ctx, tx, id, false)
+		if err != nil {
+			return err
+		}
+		if h.Movement != nil {
+			if _, err := lockMovementTx(ctx, tx, h.Movement.ID, uuid.Nil); err != nil {
+				return err
+			}
+		}
+		if h, err = getHoldTx(ctx, tx, id, true); err != nil {
+			return err
+		}
+		if h.Due(now) {
+			expired = h.CheckNotExpired(now)
+			return expireHoldTx(ctx, tx, h, now)
+		}
+		if err := checkHoldSettleable(h, now); err != nil {
+			return err
+		}
+		if expiresAt.Equal(h.ExpiresAt) {
+			out, replayed = h, true
+			return nil
+		}
+		if expiresAt.Before(h.ExpiresAt) {
+			return fmt.Errorf("%w: expires_at %s is before the current %s; a hold can only be extended",
+				app.ErrValidation, expiresAt.Format(time.RFC3339), h.ExpiresAt.UTC().Format(time.RFC3339))
+		}
+		if _, err := tx.Exec(ctx, `UPDATE holds SET expires_at = $2, updated_at = $3 WHERE id = $1`,
+			id, expiresAt, now); err != nil {
+			return err
+		}
+		payload := app.HoldExtendedEvent{
+			HoldID: h.ID, LedgerID: h.LedgerID, AccountID: h.AccountID,
+			Amount:            app.NewEventMoney(h.Amount),
+			PreviousExpiresAt: h.ExpiresAt, ExpiresAt: expiresAt, ExtendedAt: now,
+		}
+		if err := insertOutbox(ctx, tx, events.TopicHoldExtended, h.TenantID, payload); err != nil {
+			return err
+		}
+		if err := audit.Record(ctx, tx, audit.Event{
+			TenantID: h.TenantID, Action: "hold.extend", ResourceType: "hold", ResourceID: h.ID.String(),
+			Before: map[string]any{"expires_at": h.ExpiresAt},
+			After:  map[string]any{"expires_at": expiresAt},
+		}); err != nil {
+			return err
+		}
+		h.ExpiresAt = expiresAt
+		out = h
+		return nil
+	})
+	if err == nil && expired != nil {
+		return domain.Hold{}, false, expired
+	}
+	return out, replayed, mapErr(err)
+}
+
 // lockHoldMovement takes the row lock of the movement a capture or release
 // names before the hold's own, the order a tagged transaction that settles a
 // hold uses too (movement, then hold), so the two never wait on each other. The

@@ -918,6 +918,20 @@ func (s *Service) ReleaseHold(ctx context.Context, tenantID, id uuid.UUID, movem
 	return s.store.ReleaseHold(ctx, tenantID, id, movement, s.now())
 }
 
+// ExtendHold moves the expires_at of an active hold forward, in place: the
+// reservation, amount and movement tag stay, so it needs no available balance
+// and cannot lose the funds to another operation (6.10). Extending to the
+// expires_at the hold already has is a replay (the bool result). A hold that is
+// due is expired and is ErrHoldExpired, as for a capture.
+func (s *Service) ExtendHold(ctx context.Context, tenantID, id uuid.UUID, expiresAt time.Time) (domain.Hold, bool, error) {
+	now := s.now()
+	expiresAt = expiresAt.UTC()
+	if !expiresAt.After(now) {
+		return domain.Hold{}, false, fmt.Errorf("%w: expires_at must be in the future", ErrValidation)
+	}
+	return s.store.ExtendHold(ctx, tenantID, id, expiresAt, now)
+}
+
 // GetHold fetches one hold by id.
 func (s *Service) GetHold(ctx context.Context, tenantID, id uuid.UUID) (domain.Hold, error) {
 	return s.store.GetHold(ctx, tenantID, id)

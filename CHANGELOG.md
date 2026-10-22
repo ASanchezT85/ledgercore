@@ -9,6 +9,16 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Extend a hold** (ledger-core, roadmap 6.10). `POST /v1/holds/{id}/extend`
+  with `{"expires_at"}` moves the expiry of an `active` hold forward in place:
+  same hold, same reservation, no new availability check. Going back or into
+  the past is 400, the same `expires_at` is a replay (`X-Idempotent-Replay`),
+  a captured or released hold is 409 `conflict`, and a hold already past its
+  expiry is expired by the call and answers 409 `hold_expired`. Audited as
+  `hold.extend` and published as `ledger.hold.extended` (new event schema and
+  webhook topic). It works the same on movement-tagged holds (the tag and the
+  movement's status stay) and on the custody liquidity hold of a provider.
+
 - **Period close checklist** (ledger-core + reconciliation, roadmap 6.19,
   ADR-029). `GET /v1/periods/{id}/close-checklist` lists what is still open
   for a period, each line with its count, the date and age of the oldest and

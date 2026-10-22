@@ -1181,6 +1181,40 @@ func (h *handler) releaseHold(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, newHoldView(hold))
 }
 
+type extendHoldRequest struct {
+	ExpiresAt *time.Time `json:"expires_at"`
+}
+
+// extendHold serves POST /v1/holds/{id}/extend (6.10).
+func (h *handler) extendHold(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req extendHoldRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	if req.ExpiresAt == nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "expires_at is required")
+		return
+	}
+	hold, replayed, err := h.svc.ExtendHold(r.Context(), tenantID, id, *req.ExpiresAt)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	if replayed {
+		w.Header().Set(idempotencyReplayHeader, "true")
+	}
+	httpx.WriteJSON(w, http.StatusOK, newHoldView(hold))
+}
+
 // ---- reports ---------------------------------------------------------------------
 
 // optionalTime parses an RFC 3339 query parameter, zero when absent.

@@ -498,12 +498,18 @@ subtracts it from `held` in one transaction, under the same locks as a
 release, so `held` is always the sum of the active holds. A capture, release
 or `hold_id` past `expires_at` is `hold_expired` (409), even before the sweep.
 Until the sweep, a due hold still lowers `available`, which errs on the safe
-side.
+side. A due hold also cannot be extended: `POST /v1/holds/{id}/extend` expires
+it and answers `hold_expired`, so an extension never revives funds that were
+already free to spend. Extending moves only `expires_at` of an `active` hold,
+forward, under the hold's row lock; the amount and the `held` cache do not
+change, and a hold tagged with a movement keeps its tag (the extension is not a
+stage). A movement's close releases its holds, so those can no longer be extended.
 
 **Enforced by:** App.
 
 **Tests:** `TestHoldLifecycle`, `TestHoldExpiry`,
-`TestHoldSweeperExpiresDueHolds`, `TestSettlingADueHoldExpiresIt`, scenario N of
+`TestHoldSweeperExpiresDueHolds`, `TestSettlingADueHoldExpiresIt`, `TestExtendHold`,
+`TestExtendTaggedAndProviderHold`, scenario N of
 [`examples/golden-scenarios.sh`](../examples/golden-scenarios.sh), and
 `0008_hold_request_hash.sql` extends I-4 to hold requests.
 
