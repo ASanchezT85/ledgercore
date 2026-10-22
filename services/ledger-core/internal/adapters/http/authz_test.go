@@ -109,6 +109,9 @@ func (fakeStore) ReleaseHold(context.Context, uuid.UUID, uuid.UUID, *domain.Move
 func (fakeStore) GetHold(context.Context, uuid.UUID, uuid.UUID) (domain.Hold, error) {
 	return domain.Hold{}, nil
 }
+func (fakeStore) ExtendHold(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time) (domain.Hold, bool, error) {
+	return domain.Hold{}, false, nil
+}
 func (fakeStore) ProviderLedgers(context.Context) ([]app.LedgerRef, error) { return nil, nil }
 func (fakeStore) PublishBackingBreaks(context.Context, uuid.UUID, uuid.UUID, []domain.BackingBreak, time.Time) error {
 	return nil

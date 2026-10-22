@@ -19,6 +19,16 @@ breaking change; each one is listed here explicitly.
   existing account of another shape is 409) and a new provider adds nothing
   per holder.
 
+
+- **Extend a hold** (ledger-core, roadmap 6.10). `POST /v1/holds/{id}/extend`
+  with `{"expires_at"}` moves the expiry of an `active` hold forward in place:
+  same hold, same reservation, no new availability check. Going back or into
+  the past is 400, the same `expires_at` is a replay (`X-Idempotent-Replay`),
+  a captured or released hold is 409 `conflict`, and a hold already past its
+  expiry is expired by the call and answers 409 `hold_expired`. Audited as
+  `hold.extend` and published as `ledger.hold.extended` (new event schema and
+  webhook topic). It works the same on movement-tagged holds (the tag and the
+  movement's status stay) and on the custody liquidity hold of a provider.
 - **Hot-account benchmark** (ledger-core, roadmap 6.28). `cmd/bench` gains
   `-scenarios` and `-shards` plus the `provider-hot` and `provider-sharded`
   scenarios; `scripts/bench-hot-account.sh` runs them against a throwaway
@@ -83,7 +93,6 @@ breaking change; each one is listed here explicitly.
   trial balances of 2 to 20 ledgers (repeat `ledger_id`) and takes out the due
   accounts of the tenant's ledger transfers, reported apart in `eliminated`.
   The TypeScript and PHP SDKs take the `ledger_id` filter.
-
 - **Period close checklist** (ledger-core + reconciliation, roadmap 6.19,
   ADR-029). `GET /v1/periods/{id}/close-checklist` lists what is still open
   for a period, each line with its count, the date and age of the oldest and
