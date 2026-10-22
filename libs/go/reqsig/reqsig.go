@@ -227,6 +227,11 @@ type VerifyRequest struct {
 	// Environment is what the calling deployment serves ("sandbox" | "live");
 	// empty accepts both (local development).
 	Environment string `json:"environment,omitempty"`
+	// ClientIP is the address the calling service resolved for the request
+	// (ident.ClientIP: the peer, or the first untrusted hop of X-Forwarded-For
+	// when the peer is a trusted proxy). Identity checks it against the
+	// credential's allow-list; empty means the caller could not tell.
+	ClientIP string `json:"client_ip,omitempty"`
 }
 
 // VerifyResponse is the answer for a valid signature.

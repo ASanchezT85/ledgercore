@@ -19,6 +19,7 @@ export const ERROR_CODES = [
   "credential_expired",
   "credential_revoked",
   "environment_mismatch",
+  "ip_not_allowed",
   "legacy_credential_retired",
   "not_found",
   "conflict",
@@ -77,7 +78,8 @@ export class LedgerCoreError extends Error {
  * Any 401: the API key was rejected during token exchange, or a signed request
  * failed authentication (signature_missing, signature_invalid, timestamp_skew,
  * nonce_reused, credential_expired, credential_revoked, legacy_credential_retired).
- * environment_mismatch is a 403 and stays a plain LedgerCoreError.
+ * environment_mismatch and ip_not_allowed (the credential has an IP allow-list and
+ * this request came from outside it) are 403s and stay plain LedgerCoreErrors.
  */
 export class AuthenticationError extends LedgerCoreError {
   constructor(options: { status: number; code: string; message: string; requestId?: string | null }) {
