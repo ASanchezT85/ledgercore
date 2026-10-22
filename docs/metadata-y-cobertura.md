@@ -60,7 +60,7 @@ listas del libro:
 { "transaction_keys": ["order_id", "channel"], "account_keys": ["customer_id"] }
 ```
 
-- `transaction_keys` gobierna las transacciones **y los holds** nuevos;
+- `transaction_keys` gobierna las transacciones, los holds **y los movimientos** nuevos;
   `account_keys`, las cuentas nuevas.
 - Una lista `null` u omitida = **sin lista blanca**: se acepta cualquier clave.
   Es el valor de todos los libros, incluidos los que existían antes de la 0017,
@@ -126,7 +126,7 @@ Se elige al crear (`liquidity` en `POST /v1/accounts`), se cambia con
 `fund_class`) y viaja en las respuestas de cuenta y en `ledger.account.updated`
 (`liquidity`, `previous_liquidity`). Cada cambio deja una fila `account.update`
 en `audit_log` con la liquidez anterior y la nueva. Las cuentas que existían
-antes de la 0027 son `liquid`: nada que respaldaba clientes deja de hacerlo
+antes de la 0028 son `liquid`: nada que respaldaba clientes deja de hacerlo
 hasta que un operador marque una cuenta como `claim`.
 
 Solo `asset` puede ser `claim`: marcar un pasivo, un ingreso o un gasto da 400

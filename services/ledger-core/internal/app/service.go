@@ -155,6 +155,7 @@ type CreateAccountInput struct {
 	AllowNegative *bool             // nil: domain.DefaultAllowNegative(Type)
 	FundClass     *domain.FundClass // nil: domain.DefaultFundClass(Type)
 	Liquidity     *domain.Liquidity // nil: domain.LiquidityLiquid
+	Transit       bool              // ADR-019: a transit account, fixed at creation
 	Metadata      map[string]string
 }
 
@@ -216,6 +217,7 @@ func (s *Service) CreateAccount(ctx context.Context, tenantID uuid.UUID, in Crea
 		AllowNegative: allowNegative,
 		FundClass:     fundClass,
 		Liquidity:     liquidity,
+		Transit:       in.Transit,
 		Metadata:      in.Metadata,
 		CreatedAt:     s.now(),
 	}
@@ -456,6 +458,9 @@ type ReverseTransactionInput struct {
 	Reason         string
 	// FrozenOverride is the reason for reversing onto frozen accounts, if any.
 	FrozenOverride *string
+	// Metadata is copied onto the reversal, e.g. the settlement_id of the batch
+	// the chargeback was deducted in. Checked against the ledger allowlist.
+	Metadata map[string]string
 }
 
 // ReverseTransaction creates and posts the mirror transaction, marks the
@@ -473,7 +478,10 @@ func (s *Service) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID
 	if err != nil {
 		return domain.Transaction{}, false, err
 	}
-	return s.store.ReverseTransaction(ctx, tenantID, id, in.IdempotencyKey, in.Reason, override, s.now())
+	if err := domain.ValidateMetadata(in.Metadata); err != nil {
+		return domain.Transaction{}, false, err
+	}
+	return s.store.ReverseTransaction(ctx, tenantID, id, in.IdempotencyKey, in.Reason, override, in.Metadata, s.now())
 }
 
 // ---- Accounting periods -----------------------------------------------------------

@@ -31,6 +31,48 @@ breaking change; each one is listed here explicitly.
   Migration `0006` deletes every open session. **Breaking**: everyone enrols at
   their next login; API-key integrations are unaffected (`POST /v1/auth/token`).
   See [ADR-022](docs/adr/ADR-022-mandatory-totp-second-factor.md).
+
+- **Integrations sign every request with an API credential (key + secret)**
+  (roadmap 7.6, [ADR-023](docs/adr/ADR-023-signed-requests-with-api-credentials.md)).
+  One value was enough to obtain a token and the token was enough to move money;
+  now the secret never travels and each request carries
+  `X-Api-Key`, `X-Timestamp`, `X-Nonce` and `X-Signature`
+  (HMAC-SHA256 over method, host, path, **query**, key id, timestamp, nonce,
+  `Idempotency-Key` and the body hash). ledger-core, reconciliation and webhooks
+  accept a signed request through the shared `libs/go/ident` middleware, which asks
+  identity to verify it (identity is the only process that ever opens the secret;
+  nothing is cached, so revocation and expiry are immediate; if identity cannot be
+  reached the request fails closed with `503`). A credential is sealed to one
+  environment — a `sandbox` credential is refused by production
+  (`LEDGERCORE_API_ENVIRONMENT`, `environment_mismatch`) —, has closed scopes,
+  expires (180 days by default) and rotates with an overlap window. New stable
+  errors: `signature_missing`, `signature_invalid`, `timestamp_skew`,
+  `nonce_reused`, `credential_expired`, `credential_revoked`,
+  `environment_mismatch`, `legacy_credential_retired`
+  ([catalog](docs/errores-api.md)). All four OpenAPI documents describe the
+  `signedRequest` scheme and the headers; the TypeScript and PHP SDKs sign
+  automatically when configured with a key and a secret and share the normative
+  vectors in `contracts/test-vectors/request-signatures.json`; the console's
+  Developers page creates credentials (the secret is shown once) and rotates
+  them. **Operators**: every service needs the same `LEDGERCORE_INTERNAL_TOKEN`
+  (and `LEDGERCORE_MASTER_KEY` in identity) for signed requests to work, and a
+  production deployment should set `LEDGERCORE_API_ENVIRONMENT=live`.
+  **Transition of the old `lk_…` keys**: accepted until **2027-02-01** with a
+  `Deprecation: true` / `Sunset` response header and a `deprecated api key used`
+  warning in the log; from that date (or earlier with
+  `LEDGERCORE_LEGACY_API_KEYS=deny`) they answer `401 legacy_credential_retired`.
+  Migrate by creating a credential and giving the SDK `apiKey` + `apiSecret`.
+  Unauthenticated requests are still `401 unauthorized` (the message now names
+  both ways in). `examples/demo-data.sh` and `golden-scenarios.sh` still use the
+  old key until their own migration.
+- **Console: the two-factor screens** (7.3). After the password, `/login/2fa`
+  asks identity what to show: first-time enrolment (QR drawn in the browser with
+  `uqr`, pinned, no network call; the secret as text as an alternative; a
+  confirmation code; then the ten recovery codes, shown once with a copy
+  button) or the code prompt (TOTP, or a recovery code). The Users page shows who
+  has 2FA, lets an owner/admin reset another user's, and lets each user
+  regenerate their recovery codes. `GET /v1/auth/2fa` also returns the session's
+  `csrf_token`, so a reloaded page can keep going.
 - **The console signs in with email + password, not with an API key** (7.2).
   The login page used to take an API key and keep it in `sessionStorage` /
   `localStorage` ("remember on this device"); that is gone. People now sign in
@@ -77,6 +119,16 @@ breaking change; each one is listed here explicitly.
   Both fields are new in the response, OpenAPI and the TypeScript SDK types;
   `docs/metadata-y-cobertura.md` has the rule.
 
+### Deprecated
+
+- **`POST /v1/auth/token` and the `lk_…` API keys** are retired on
+  **2027-02-01** (roadmap 7.6). Until then they work exactly as before, and the
+  token exchange answers with `Deprecation: true` and
+  `Sunset: Mon, 01 Feb 2027 00:00:00 GMT` and logs a `deprecated api key used`
+  warning. From that date, or earlier with `LEDGERCORE_LEGACY_API_KEYS=deny`, the
+  exchange answers `401 legacy_credential_retired`. Migrate to an API
+  credential (key + secret) and sign each request.
+
 ### Changed
 
 - **`rebuild-balances -apply` refuses on a broken journal chain** (ledger-core).
@@ -102,8 +154,62 @@ breaking change; each one is listed here explicitly.
   otherwise). The `as_of` report uses the liquidity in force at that date, read
   from the same audit rows as `fund_class`. New coverage snapshots are
   `ledgercore.coverage.v2` (they carry `customer_claims`); stored `v1` snapshots
-  keep their bytes and their hash and read back with no claims. Migration `0027`.
+  keep their bytes and their hash and read back with no claims. Migration `0028`.
   See [metadata-y-cobertura.md](docs/metadata-y-cobertura.md).
+- **Metadata on reversals** (ledger-core, roadmap 6.14). `POST
+  /v1/transactions/{id}/reverse` accepts `metadata`, checked like a transaction's
+  (scalars, no personal data, the ledger's `transaction_keys` allowlist). It is
+  stored on the reversal, emitted in `ledger.transaction.reversed` (new optional
+  `metadata` field), and part of the idempotency fingerprint through an
+  `omitempty` field: a retry with other metadata under the same key is a 409, and
+  reversals without `metadata` keep their fingerprint. A chargeback can now carry
+  the `settlement_id` of the batch it was deducted in, so reconciliation finds it.
+  The TypeScript and PHP SDKs expose the field on `transactions.reverse`.
+- **Staged movements, step 1: the movement object** (ledger-core, roadmap 6.36,
+  [ADR-019](docs/adr/ADR-019-staged-movements.md)). A movement is one operation
+  of the tenant (a remittance, a payroll run) in one ledger, from the moment it
+  opens to the moment it ends, so that "is this operation finished, and did it
+  leave money behind?" has a place to be asked. `POST /v1/movements` opens one in
+  status `open` (`ledger_id`, `type`, `reference`, optional `fx_quote_id`,
+  `metadata` under the ledger's `transaction_keys` allowlist); `idempotency_key`
+  is required and covers all of those: the same key and request replays the
+  movement (200 + `X-Idempotent-Replay: true`), another request is 409
+  `idempotency_conflict`. `GET /v1/movements/{id}` reads it and
+  `GET /v1/movements` lists, newest first, by `ledger_id`, `status`, `type`,
+  `reference`, `opened_before` and `opened_after`; `status=open` means "not
+  terminal" (it also returns `authorized`, `captured` and `dispatched`), so
+  `status=open&opened_before=<30 days ago>` finds the operations nobody closed.
+  Accounts take `transit: true` at creation, fixed afterwards (a database
+  trigger refuses to change it): the transit of a movement will be derived from
+  the postings on those accounts. **Nothing is tagged with a movement yet**: no
+  write accepts `movement: {id, stage}`, nothing moves the status and there is
+  no close; those are steps 2 and 3 of the ADR, and until then a movement and a
+  transit account change nothing about how money is booked. Migration `0027`
+  adds `movements` (RLS forced, never deleted except by the tenant purge,
+  identity and content immutable, a terminal status final) and `accounts.transit`;
+  the table already carries `parent_movement_id` and `transit_residual` for the
+  later steps, not exposed by the API. OpenAPI (both copies), the TypeScript and
+  PHP SDKs and `services/ledger-core/README.md` cover it.
+- **API credentials: key + secret, and a signature on every request — identity
+  side** (roadmap 7.6, [ADR-023](docs/adr/ADR-023-signed-requests-with-api-credentials.md)).
+  An `api_key` (public, `ak_<env>_…`) and an `api_secret` (`as_<env>_…`, shown
+  once; stored **encrypted** with `LEDGERCORE_MASTER_KEY`, because the server
+  has to recompute the HMAC). Created by an owner or admin from a console
+  session (`POST /v1/api-credentials`) or with the admin token
+  (`POST /v1/tenants/{id}/api-credentials`); `scopes` is required (nothing is
+  granted by default), the term is 180 days by default (365 at most), sealed to
+  one environment, with `allowed_cidrs` reserved for the IP allow-list (7.7, not
+  enforced yet). `POST /v1/api-credentials/{id}/rotate` issues a successor and
+  keeps the old pair valid for an overlap window (24 h by default, 7 days at
+  most); `DELETE` revokes immediately. Identity verifies the signature for the
+  other services at `POST /internal/v1/signatures/verify` (guarded by
+  `LEDGERCORE_INTERNAL_TOKEN`, not published by the gateway): HMAC-SHA256 over
+  method, host, path, **query**, key id, timestamp, nonce, `Idempotency-Key` and
+  the body hash, ±300 s window, one-use nonces kept 600 s (the primary key of
+  `signature_nonces` is the replay guard, so it holds across replicas), revoked
+  / expired / wrong-environment states revealed only to a valid signer. The
+  scheme lives in `libs/go/reqsig`; the normative test vectors are in
+  `contracts/test-vectors/request-signatures.json`.
 
 - **`hold_id` on `POST /v1/posting-events`** (roadmap 6.1). An event can settle
   an active hold, as `hold_id` does on `POST /v1/transactions`: the rule's

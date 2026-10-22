@@ -7,7 +7,8 @@ info:
     string-encoded to avoid int64 precision loss in JSON, together with an
     asset code. Every transaction must balance debits and credits per asset.
 
-    Multi-tenancy: the tenant is derived from the JWT; resources are always
+    Multi-tenancy: the tenant is derived from the authenticated credential (a
+    signed request, see `signedRequest`, or a console-user JWT); resources are always
     scoped to the authenticated tenant.
   contact:
     name: LedgerCore Platform Team
@@ -18,6 +19,7 @@ servers:
   - url: http://localhost:8080
     description: Local development (via gateway; paths are routed unchanged)
 security:
+  - signedRequest: []
   - bearerAuth: []
 tags:
   - name: Ledgers
@@ -49,6 +51,12 @@ tags:
     description: |
       A value transfer between two ledgers of one tenant, written as one
       transaction per ledger whose due-to / due-from accounts eliminate.
+  - name: Movements
+    description: |
+      Staged movements (ADR-019): one operation of the tenant (a remittance, a
+      payroll run...) from open to a terminal status. This version opens and
+      reads them; writes tagged with a movement, the status machine and the
+      close come in later steps.
   - name: Reports
     description: Accounting reports.
 
@@ -56,6 +64,10 @@ paths:
   /v1/ledgers:
     post:
       operationId: createLedger
+      parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
       tags: [Ledgers]
       summary: Create a ledger
       requestBody:
@@ -98,6 +110,9 @@ paths:
       tags: [Ledgers]
       summary: List ledgers
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
       responses:
@@ -135,6 +150,9 @@ paths:
       tags: [Ledgers]
       summary: Get a ledger
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '200':
@@ -162,7 +180,7 @@ paths:
       summary: Set the ledger's metadata allowlist
       description: |
         Replaces the metadata keys the ledger accepts: `transaction_keys` on
-        new transactions and holds, `account_keys` on new accounts. A list
+        new transactions, holds and movements, `account_keys` on new accounts. A list
         that is `null` or left out removes that allowlist (any key accepted);
         an empty list accepts no key. A key outside the list is rejected with
         422 `metadata_key_not_allowed`. Requires the `ledger:write` scope.
@@ -178,6 +196,9 @@ paths:
         transaction. Setting the policy the ledger already has is a no-op and
         audits nothing.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       requestBody:
         required: true
@@ -238,6 +259,9 @@ paths:
         (`ledger.fx_policy.update`) with the previous and the new value;
         setting the value the ledger already has is a no-op and audits nothing.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       requestBody:
         required: true
@@ -306,6 +330,9 @@ paths:
         the report was first asked does change it: freeze a date with
         `POST /v1/ledgers/{id}/coverage-snapshots`.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
         - name: as_of
           in: query
@@ -367,6 +394,9 @@ paths:
         the id and hash of each ledger's latest snapshot. Requires
         `ledger:write`.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       requestBody:
         required: true
@@ -393,6 +423,9 @@ paths:
       tags: [Ledgers, Reports]
       summary: List a ledger's coverage snapshots
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
@@ -421,6 +454,9 @@ paths:
       tags: [Ledgers, Reports]
       summary: Get a coverage snapshot
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '200':
@@ -436,6 +472,10 @@ paths:
   /v1/accounts:
     post:
       operationId: createAccount
+      parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
       tags: [Accounts]
       summary: Create an account
       requestBody:
@@ -474,6 +514,7 @@ paths:
                     status: active
                     allow_negative: false
                     fund_class: customer
+                    transit: false
                     postable: true
                     metadata:
                       customer_id: cust_42
@@ -509,6 +550,9 @@ paths:
       tags: [Accounts]
       summary: List accounts
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - name: ledger_id
           in: query
           schema:
@@ -547,6 +591,7 @@ paths:
                         status: active
                         allow_negative: false
                         fund_class: customer
+                        transit: false
                         postable: true
                         metadata: {}
                         created_at: '2026-07-24T12:01:00Z'
@@ -559,6 +604,9 @@ paths:
       tags: [Accounts]
       summary: Get an account
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '200':
@@ -578,6 +626,7 @@ paths:
                     status: active
                     allow_negative: false
                     fund_class: customer
+                    transit: false
                     postable: true
                     metadata: {}
                     created_at: '2026-07-24T12:01:00Z'
@@ -618,6 +667,9 @@ paths:
         as it is and emits nothing, so retries are safe without an
         idempotency key.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       requestBody:
         required: true
@@ -657,6 +709,7 @@ paths:
                     status: frozen
                     allow_negative: false
                     fund_class: customer
+                    transit: false
                     postable: true
                     metadata: {}
                     created_at: '2026-07-24T12:01:00Z'
@@ -714,6 +767,9 @@ paths:
         the parent's `normal_balance`; `version` is the sum of the members'
         versions and `aggregate` is `true`.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '200':
@@ -755,6 +811,9 @@ paths:
       tags: [Accounts]
       summary: List the postings that hit an account
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
         - name: asset
           in: query
@@ -818,6 +877,9 @@ paths:
         audited `transaction.frozen_override` row. Balance, overdraft, periods
         and metadata rules still apply.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - name: Idempotency-Key
           in: header
           required: false
@@ -966,6 +1028,9 @@ paths:
       tags: [Transactions]
       summary: List transactions
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - name: ledger_id
           in: query
           schema:
@@ -1005,6 +1070,9 @@ paths:
       tags: [Transactions]
       summary: Get a transaction
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '200':
@@ -1050,6 +1118,9 @@ paths:
         already-posted transactions. A reversed or discarded transaction
         cannot be posted (409 `conflict`). Requires the `ledger:write` scope.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '200':
@@ -1114,6 +1185,9 @@ paths:
         (409 `conflict`); reverse a posted one instead. Requires the
         `ledger:write` scope.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '200':
@@ -1173,7 +1247,17 @@ paths:
         deducted must be recorded even if the customer is frozen); see
         `POST /v1/transactions`. The audit row names the reversal and the
         original in `reverses`.
+
+        `metadata` is copied onto the reversal and into
+        `ledger.transaction.reversed`, checked like a transaction's metadata
+        (scalars, no personal data, the ledger's `transaction_keys` allowlist).
+        It is part of the idempotency fingerprint: a retry with other metadata
+        under the same key is a 409. A reversal without `metadata` is
+        unchanged.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       requestBody:
         required: false
@@ -1191,11 +1275,15 @@ paths:
                   maxLength: 1024
                 frozen_override:
                   $ref: '#/components/schemas/FrozenOverride'
+                metadata:
+                  $ref: '#/components/schemas/Metadata'
             examples:
               chargeback:
                 value:
                   idempotency_key: rev-dep-2026-0001
                   reason: chargeback
+                  metadata:
+                    settlement_id: stl_2026_0042
       responses:
         '201':
           description: The reversal transaction.
@@ -1255,6 +1343,10 @@ paths:
   /v1/periods:
     post:
       operationId: createPeriod
+      parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
       tags: [Periods]
       summary: Create an accounting period
       description: |
@@ -1293,6 +1385,9 @@ paths:
       tags: [Periods]
       summary: List a ledger's accounting periods
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - name: ledger_id
           in: query
           required: true
@@ -1338,6 +1433,9 @@ paths:
           `period_closed`); correct it with an adjustment dated in an open
           period.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       requestBody:
         required: true
@@ -1385,6 +1483,9 @@ paths:
         replays the request (200 + `X-Idempotent-Replay: true`); the same key
         with other content is 409 `idempotency_conflict`.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - name: Idempotency-Key
           in: header
           required: false
@@ -1452,6 +1553,9 @@ paths:
       summary: List a ledger's adjustment requests
       description: Newest first. `status=pending` lists what checkers have to review. Requires `ledger:read`.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - name: ledger_id
           in: query
           required: true
@@ -1490,6 +1594,9 @@ paths:
       summary: Get an adjustment request
       description: The request with its approvals. Requires `ledger:read`.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '200':
@@ -1515,6 +1622,9 @@ paths:
         to `approved`. Only a `pending` request takes approvals. Audited.
         Requires `ledger:write`.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       requestBody:
         required: true
@@ -1565,6 +1675,9 @@ paths:
         any identity with `ledger:write` may do it; rejecting a rejected
         request is a no-op. Audited.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '200':
@@ -1588,6 +1701,9 @@ paths:
         hard-closed after the approvals). Cancelling a cancelled request is a
         no-op. Audited. Requires `ledger:write`.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '200':
@@ -1617,6 +1733,9 @@ paths:
         period was hard-closed meanwhile) the request stays `approved`.
         Audited. Requires `ledger:write`.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '201':
@@ -1651,6 +1770,10 @@ paths:
   /v1/holds:
     post:
       operationId: createHold
+      parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
       tags: [Holds]
       summary: Create a hold
       description: |
@@ -1761,6 +1884,9 @@ paths:
       tags: [Holds]
       summary: Get a hold
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '200':
@@ -1786,6 +1912,9 @@ paths:
         A hold past `expires_at` is 409 `hold_expired`, whether or not the
         sweeper has already marked it `expired`.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       requestBody:
         required: false
@@ -1858,6 +1987,9 @@ paths:
         Frees the reserved funds without moving money. A hold past
         `expires_at` is 409 `hold_expired` (its funds are freed by expiry).
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '200':
@@ -1903,6 +2035,10 @@ paths:
   /v1/fx-quotes:
     post:
       operationId: createFXQuote
+      parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
       tags: [FXQuotes]
       summary: Create an FX quote
       description: |
@@ -1954,6 +2090,9 @@ paths:
       summary: Get an FX quote
       description: Requires `ledger:read`.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '200':
@@ -1992,6 +2131,9 @@ paths:
         the body or via the `Idempotency-Key` request header. Members get the
         derived keys `<key>/1`, `<key>/2`, ….
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - name: Idempotency-Key
           in: header
           required: false
@@ -2102,6 +2244,9 @@ paths:
       summary: Get a posting group
       description: The group with its member transactions. Requires `ledger:read`.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '200':
@@ -2116,6 +2261,10 @@ paths:
   /v1/posting-rules:
     post:
       operationId: createPostingRule
+      parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
       tags: [PostingRules]
       summary: Publish a posting rule
       description: |
@@ -2177,6 +2326,9 @@ paths:
         Every published version, newest first; `event_type` narrows the list
         to one event type. Requires `ledger:read`.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - name: ledger_id
           in: query
           required: true
@@ -2218,6 +2370,9 @@ paths:
       summary: Get a posting rule
       description: Requires `ledger:read`.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '200':
@@ -2255,6 +2410,9 @@ paths:
         The same key with another payload, or a key already held by a plain
         transaction, is 409 `idempotency_conflict`.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - name: Idempotency-Key
           in: header
           required: false
@@ -2343,6 +2501,9 @@ paths:
       summary: Get a posting event
       description: The event with the transaction it booked. Requires `ledger:read`.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '200':
@@ -2396,6 +2557,9 @@ paths:
         either of its ledgers has it (`PUT /v1/ledgers/{id}/fx-policy`). The
         quote is part of the request for idempotency.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - name: Idempotency-Key
           in: header
           required: false
@@ -2504,6 +2668,9 @@ paths:
       summary: Get a transfer between ledgers
       description: The transfer with its two transactions. Requires `ledger:read`.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '200':
@@ -2512,6 +2679,197 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/LedgerTransfer'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/movements:
+    post:
+      operationId: openMovement
+      parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
+      tags: [Movements]
+      summary: Open a movement
+      description: |
+        Opens a staged movement (ADR-019): one operation of the tenant in one
+        ledger, such as a remittance or a payroll run. It starts in status
+        `open`; later steps of this feature move it forward and close it. The
+        ledger gives no meaning to `type` (the tenant's own label) or to
+        `reference` (the tenant's id for the operation, not unique).
+
+        `idempotency_key` is required: the same key and request replays the
+        movement already opened (200 + `X-Idempotent-Replay: true`); the same
+        key with another ledger, type, reference, quote or metadata is 409
+        `idempotency_conflict`. The key may be sent in the body or via the
+        `Idempotency-Key` request header. `metadata` follows the rules and the
+        `transaction_keys` allowlist of a transaction's. Requires
+        `ledger:write`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpenMovementRequest'
+            examples:
+              remittance:
+                summary: A remittance, keyed by the order
+                value:
+                  ledger_id: 1f0a6a2e-9c1b-7f2e-8a11-3c5d7e9f0b21
+                  idempotency_key: order-8841:open
+                  type: remittance
+                  reference: order-8841
+                  metadata:
+                    corridor: US-MX
+      responses:
+        '201':
+          description: Movement opened.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Movement'
+              examples:
+                remittance:
+                  value:
+                    id: 0199f3a2-6c1e-7b40-9d52-4a8e1c7f3b60
+                    ledger_id: 1f0a6a2e-9c1b-7f2e-8a11-3c5d7e9f0b21
+                    type: remittance
+                    reference: order-8841
+                    status: open
+                    fx_quote_id: null
+                    opened_at: '2026-10-21T15:04:05Z'
+                    last_stage_at: '2026-10-21T15:04:05Z'
+                    closed_at: null
+                    metadata:
+                      corridor: US-MX
+        '200':
+          description: Idempotent replay — the movement already existed for this idempotency key and request.
+          headers:
+            X-Idempotent-Replay:
+              description: Always "true" on a replayed response.
+              schema:
+                type: string
+                const: 'true'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Movement'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: The ledger, or the `fx_quote_id`, does not exist in the tenant.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: The idempotency key was already used with another request (`idempotency_conflict`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                idempotencyConflict:
+                  value:
+                    error:
+                      code: idempotency_conflict
+                      message: 'idempotency key reused with a different request payload'
+                      request_id: 9f1b2c3d4e5f60718293a4b5c6d7e8f9
+        '422':
+          description: |
+            The metadata is rejected (`metadata_not_scalar`, `metadata_too_large`,
+            `metadata_pii_detected`, `metadata_key_not_allowed`; see `Metadata`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    get:
+      operationId: listMovements
+      tags: [Movements]
+      summary: List movements
+      description: |
+        The tenant's movements, newest first by `opened_at`. Every filter is
+        optional and they combine. To find the operations that have been going
+        for too long: `status=open&opened_before=<now minus the age>`.
+        Requires `ledger:read`.
+      parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
+        - name: ledger_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          description: |
+            A status, or `open` for every movement that has not ended
+            (`open`, `authorized`, `captured` and `dispatched`): a movement
+            already authorized is as open as one just opened. `completed`,
+            `failed` and `cancelled` match themselves.
+          schema:
+            $ref: '#/components/schemas/MovementStatus'
+        - name: type
+          in: query
+          schema:
+            type: string
+        - name: reference
+          in: query
+          description: Exact match on the tenant's reference.
+          schema:
+            type: string
+        - name: opened_before
+          in: query
+          description: Only movements opened strictly before this instant (RFC 3339).
+          schema:
+            type: string
+            format: date-time
+        - name: opened_after
+          in: query
+          description: Only movements opened strictly after this instant (RFC 3339).
+          schema:
+            type: string
+            format: date-time
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Page of movements, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Movement'
+                  next_cursor:
+                    type: [string, 'null']
+                    description: Opaque cursor for the next page; null when exhausted.
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /v1/movements/{id}:
+    get:
+      operationId: getMovement
+      tags: [Movements]
+      summary: Get a movement
+      description: Requires `ledger:read`.
+      parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: The movement.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Movement'
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
 
@@ -2531,6 +2889,9 @@ paths:
         in a later period contributes its original postings to its own period
         and the reversal's postings to the period of the reversal.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - name: ledger_id
           in: query
           required: true
@@ -2620,6 +2981,9 @@ paths:
         keyset-paginated; opening/closing always cover the whole period
         regardless of the page.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - name: account_id
           in: query
           required: true
@@ -2660,6 +3024,7 @@ paths:
                       status: active
                       allow_negative: false
                       fund_class: customer
+                      transit: false
                       postable: true
                       metadata: {}
                       created_at: '2026-05-01T09:00:00Z'
@@ -2697,6 +3062,10 @@ paths:
   /v1/provider-positions:
     get:
       operationId: listProviderPositions
+      parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
       tags: [Reports]
       summary: Provider (counterparty) positions
       description: |
@@ -2761,6 +3130,43 @@ paths:
 
 components:
   securitySchemes:
+    signedRequest:
+      type: apiKey
+      in: header
+      name: X-Signature
+      description: |
+        **Preferred for integrations (ADR-023).** Sign every request with an API
+        credential (`api_key` + `api_secret`, created in the console or with
+        `POST /v1/tenants/{id}/api-credentials` on identity). Send four headers:
+
+        | Header | Value |
+        | --- | --- |
+        | `X-Api-Key` | the public `ak_<env>_...` key id |
+        | `X-Timestamp` | unix seconds; must be within 300 s of the server clock |
+        | `X-Nonce` | 16-64 chars of `[A-Za-z0-9_-]`, unique per request (kept 600 s) |
+        | `X-Signature` | `hex(HMAC-SHA256(api_secret, canonical))` |
+
+        ```
+        canonical = "LC1-HMAC-SHA256" \n METHOD \n host \n path \n query \n api_key
+                    \n timestamp \n nonce \n idempotency_key \n hex(sha256(body))
+        ```
+
+        `host` is the lower-cased `Host` header; `path` and `query` are
+        re-encoded (RFC 3986 unreserved characters only, query pairs sorted by
+        key then value); `idempotency_key` is the `Idempotency-Key` header or
+        empty; `body` is the exact bytes sent (sha256 of the empty string for no
+        body). The query is part of the signature. Test vectors:
+        `contracts/test-vectors/request-signatures.json`.
+
+        The secret never travels. Credentials are sealed to one environment (a
+        `sandbox` credential is refused by production: `environment_mismatch`),
+        carry closed scopes, expire, and are checked against the database on
+        every request (revocation is immediate). If identity cannot be reached,
+        the request is refused with 503, never accepted unverified. Errors:
+        `signature_missing`, `signature_invalid`, `timestamp_skew`,
+        `nonce_reused`, `credential_expired`, `credential_revoked`,
+        `environment_mismatch`. Never retry with the same `X-Nonce`.
+
     bearerAuth:
       type: http
       scheme: bearer
@@ -2768,6 +3174,30 @@ components:
       description: EdDSA JWT issued by the identity service (POST /v1/auth/token).
 
   parameters:
+    SignatureApiKey:
+      name: X-Api-Key
+      in: header
+      required: false
+      description: Public key id of the API credential. Required (with the other three headers) when the request is signed; see the `signedRequest` scheme.
+      schema:
+        type: string
+        pattern: '^ak_(sandbox|live)_[0-9A-Za-z]{20}$'
+    SignatureTimestamp:
+      name: X-Timestamp
+      in: header
+      required: false
+      description: Unix seconds, within 300 s of the server clock. Signed requests only.
+      schema:
+        type: string
+        pattern: '^[0-9]+$'
+    SignatureNonce:
+      name: X-Nonce
+      in: header
+      required: false
+      description: One-use nonce, 16-64 chars of `[A-Za-z0-9_-]`. A repeated nonce is `nonce_reused`. Signed requests only.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]{16,64}$'
     ResourceId:
       name: id
       in: path
@@ -2951,7 +3381,10 @@ components:
                 metadata_too_large,
                 metadata_pii_detected, metadata_key_not_allowed,
                 rate_limited,
-                service_unavailable, internal.
+                service_unavailable, internal,
+                signature_missing, signature_invalid, timestamp_skew, nonce_reused,
+                credential_expired, credential_revoked, environment_mismatch,
+                legacy_credential_retired.
             message:
               type: string
               description: Human-readable explanation. Never parse this.
@@ -3109,7 +3542,7 @@ components:
           type: [array, 'null']
           maxItems: 64
           items: { type: string, minLength: 1, maxLength: 64 }
-          description: Keys accepted on new transactions and holds.
+          description: Keys accepted on new transactions, holds and movements.
         account_keys:
           type: [array, 'null']
           maxItems: 64
@@ -3267,6 +3700,15 @@ components:
           $ref: '#/components/schemas/FundClass'
         liquidity:
           $ref: '#/components/schemas/Liquidity'
+        transit:
+          type: boolean
+          default: false
+          description: |
+            Marks a transit account (ADR-019): the account whose postings make
+            up the transit of the movements that tag them. Set here and never
+            changed afterwards. In this version nothing is judged by it yet; the
+            writes tagged with a movement, and the rules about transit accounts,
+            come in a later step.
         metadata:
           $ref: '#/components/schemas/Metadata'
 
@@ -3288,7 +3730,7 @@ components:
 
     Account:
       type: object
-      required: [id, ledger_id, name, type, normal_balance, status, allow_negative, fund_class, liquidity, postable, created_at]
+      required: [id, ledger_id, name, type, normal_balance, status, allow_negative, fund_class, liquidity, transit, postable, created_at]
       properties:
         id:
           type: string
@@ -3311,6 +3753,9 @@ components:
           $ref: '#/components/schemas/FundClass'
         liquidity:
           $ref: '#/components/schemas/Liquidity'
+        transit:
+          type: boolean
+          description: Whether this is a transit account; see `AccountCreate.transit`.
         postable:
           type: boolean
           readOnly: true
@@ -4210,6 +4655,79 @@ components:
           format: uuid
         transaction:
           $ref: '#/components/schemas/Transaction'
+
+    MovementStatus:
+      type: string
+      enum: [open, authorized, captured, dispatched, completed, failed, cancelled]
+      description: |
+        Where a movement stands. It starts at `open` and only moves forward
+        (`authorized`, `captured`, `dispatched`; a stage may be skipped) to one
+        of the terminal statuses `completed`, `failed` or `cancelled`. In this
+        version every movement is `open`.
+
+    OpenMovementRequest:
+      type: object
+      required: [ledger_id, type]
+      additionalProperties: false
+      properties:
+        ledger_id:
+          type: string
+          format: uuid
+          description: The ledger of the movement. A movement never spans ledgers.
+        idempotency_key:
+          type: string
+          minLength: 1
+          maxLength: 240
+          description: Required, here or in the `Idempotency-Key` header. A convention that works is `<reference>:open`.
+        type:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9._-]{0,63}$'
+          description: The tenant's own label for the kind of operation (`remittance`, `payroll_run`). Opaque to the ledger.
+        reference:
+          type: string
+          maxLength: 255
+          description: The tenant's id for the operation, such as an order id. Indexed, not unique.
+        fx_quote_id:
+          type: string
+          format: uuid
+          description: The quote the operation was priced with (an `FXQuote` of the tenant), if any.
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+
+    Movement:
+      type: object
+      required: [id, ledger_id, type, status, fx_quote_id, opened_at, last_stage_at, closed_at, metadata]
+      properties:
+        id:
+          type: string
+          format: uuid
+        ledger_id:
+          type: string
+          format: uuid
+        type:
+          type: string
+        reference:
+          type: string
+          description: Absent when the movement was opened without one.
+        status:
+          $ref: '#/components/schemas/MovementStatus'
+        fx_quote_id:
+          type: [string, 'null']
+          format: uuid
+        opened_at:
+          type: string
+          format: date-time
+          description: When the movement was opened. Its age is the time since.
+        last_stage_at:
+          type: string
+          format: date-time
+          description: When it last advanced; `opened_at` until it does.
+        closed_at:
+          type: [string, 'null']
+          format: date-time
+          description: Set when the movement reaches a terminal status.
+        metadata:
+          $ref: '#/components/schemas/Metadata'
 
     LedgerTransfer:
       type: object

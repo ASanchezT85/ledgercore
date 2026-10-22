@@ -91,9 +91,10 @@ final class Transactions
     /**
      * Reverses a posted transaction with a compensating one.
      *
-     * @param array{idempotency_key?: string, reason?: string, frozen_override?: array{reason: string}} $params
+     * @param array{idempotency_key?: string, reason?: string, frozen_override?: array{reason: string}, metadata?: array<string, string|int|float|bool>} $params
      *        `frozen_override` reverses onto frozen accounts (scope
-     *        `ledger:frozen_override`, reason required, audited).
+     *        `ledger:frozen_override`, reason required, audited). `metadata`
+     *        is copied onto the reversal, under the ledger's allowlist.
      *
      * @return array<string, mixed> The reversal transaction.
      */
