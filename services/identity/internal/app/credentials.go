@@ -60,7 +60,41 @@ type CredentialService struct {
 	repo    CredentialRepository
 	tenants TenantRepository
 	cipher  *keycrypt.Cipher
-	now     func() time.Time
+	// accounts gates the environments (decision D1): sandbox once the account is
+	// verified, live only when approved. nil leaves them ungated (tests).
+	accounts AccountReader
+	now      func() time.Time
+}
+
+// WithAccounts turns on the onboarding gate.
+func (s *CredentialService) WithAccounts(r AccountReader) *CredentialService {
+	s.accounts = r
+	return s
+}
+
+// requireEnvironment refuses credentials for an environment the tenant's
+// account has not earned yet.
+func (s *CredentialService) requireEnvironment(ctx context.Context, tenantID uuid.UUID, environment string) error {
+	return requireAccountFor(ctx, s.accounts, tenantID, environment)
+}
+
+// requireAccountFor is the shared D1 rule: sandbox needs a verified account,
+// live needs an approved one. A nil reader leaves it ungated.
+func requireAccountFor(ctx context.Context, r AccountReader, tenantID uuid.UUID, environment string) error {
+	if r == nil {
+		return nil
+	}
+	st, err := accountStatus(ctx, r, tenantID)
+	if err != nil {
+		return fmt.Errorf("app: load account: %w", err)
+	}
+	switch {
+	case environment == domain.EnvironmentLive && !st.AllowsLive():
+		return domain.ErrAccountNotApproved
+	case environment == domain.EnvironmentSandbox && !st.AllowsSandbox():
+		return domain.ErrAccountNotVerified
+	}
+	return nil
 }
 
 // NewCredentialService wires the service. A nil cipher is allowed (credentials
@@ -139,6 +173,9 @@ func (s *CredentialService) Create(ctx context.Context, tenantID uuid.UUID, acto
 	if _, err := s.tenants.GetTenant(ctx, tenantID); err != nil {
 		return domain.APICredential{}, "", err
 	}
+	if err := s.requireEnvironment(ctx, tenantID, in.Environment); err != nil {
+		return domain.APICredential{}, "", err
+	}
 	c, secret, err := s.mint(tenantID, in.Environment, name, actor, scopes, ttl)
 	if err != nil {
 		return domain.APICredential{}, "", err
@@ -172,6 +209,9 @@ func (s *CredentialService) Rotate(ctx context.Context, tenantID, id uuid.UUID, 
 	}
 	if prev.RotatedTo != nil {
 		return domain.APICredential{}, "", ValidationError{Msg: "this credential was already rotated"}
+	}
+	if err := s.requireEnvironment(ctx, tenantID, prev.Environment); err != nil {
+		return domain.APICredential{}, "", err
 	}
 	if overlap == 0 {
 		overlap = domain.RotationDefaultOverlap
@@ -299,6 +339,11 @@ func (s *CredentialService) Verify(ctx context.Context, in reqsig.VerifyRequest)
 	}
 	if !tenant.Active() {
 		return reqsig.VerifyResponse{}, sigErr(http.StatusForbidden, httpx.CodeForbidden, "the tenant is not active")
+	}
+	// An account that lost its approval (suspended, or never approved) cannot
+	// sign live requests even with a valid, unexpired credential.
+	if err := s.requireEnvironment(ctx, cred.TenantID, cred.Environment); err != nil {
+		return reqsig.VerifyResponse{}, sigErr(http.StatusForbidden, httpx.CodeForbidden, err.Error())
 	}
 	fresh, err := s.repo.ConsumeNonce(ctx, cred.ID, in.Nonce, now.Add(reqsig.NonceTTL))
 	if err != nil {
