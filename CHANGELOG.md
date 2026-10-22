@@ -9,6 +9,15 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **FX position report and valuation in a reporting asset** (ledger-core,
+  roadmap 6.16). `GET /v1/ledgers/{id}/fx-position` reports, per asset, the net
+  of the ledger's conversion accounts (the open position) next to the customer
+  funds and liabilities of `/coverage`. With `reporting_asset` and the
+  `quote_id` of one or more FX quotes it also values each row and a `total` in
+  that asset (half-even rounding, a quote usable in either direction); assets
+  no quote reaches are in `unvalued`. Derived: it books nothing and sources no
+  rates.
+
 - **Provider positions per ledger and consolidated trial balance** (ledger-core,
   roadmap 6.23). `GET /v1/provider-positions` accepts `ledger_id` (404 when the
   ledger does not exist); without it the position is consolidated over every

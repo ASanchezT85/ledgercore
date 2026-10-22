@@ -43,6 +43,7 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("PUT /v1/ledgers/{id}/step-up-policy", write(http.HandlerFunc(h.setStepUpPolicy)))
 	api.Handle("GET /v1/ledgers/{id}/provider-exposure", read(http.HandlerFunc(h.providerExposure)))
 	api.Handle("GET /v1/ledgers/{id}/exposure-matrix", read(http.HandlerFunc(h.exposureMatrix)))
+	api.Handle("GET /v1/ledgers/{id}/fx-position", read(http.HandlerFunc(h.fxPosition)))
 	api.Handle("GET /v1/ledgers/{id}/coverage", read(http.HandlerFunc(h.coverage)))
 	api.Handle("POST /v1/ledgers/{id}/coverage-snapshots", write(http.HandlerFunc(h.createCoverageSnapshot)))
 	api.Handle("GET /v1/ledgers/{id}/coverage-snapshots", read(http.HandlerFunc(h.listCoverageSnapshots)))
@@ -131,6 +132,7 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 		"GET /v1/audit-log":                       {"from", "to", "action", "resource_type", "resource_id", "limit", "cursor"},
 		"GET /v1/ledgers":                         httpx.WithPage(),
 		"GET /v1/ledgers/{id}/coverage":           {"as_of"},
+		"GET /v1/ledgers/{id}/fx-position":        {"reporting_asset", "quote_id"},
 		"GET /v1/ledgers/{id}/provider-exposure":  {"as_of"},
 		"GET /v1/ledgers/{id}/exposure-matrix":    {"as_of"},
 		"GET /v1/ledgers/{id}/coverage-snapshots": httpx.WithPage(),
