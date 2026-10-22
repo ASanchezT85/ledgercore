@@ -9,6 +9,15 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Console: write flows** (console, roadmap 7.11, slice 4). The console can
+  now create ledgers and accounts, set a ledger's policies (loss rule, FX
+  quotes, stale movements, metadata keys), read the coverage report and take
+  snapshots, post or save as draft a manual double-entry transaction (balance
+  checked per asset before sending, confirmation before money moves), post or
+  discard drafts, and reserve, capture and release holds, including a
+  provider's custody (`/holds`). The reversal success notice no longer
+  disappears when the list reloads. No backend change.
+
 - **Console: integration credentials** (console, roadmap 7.11 slice 3 and 7.9).
   The back office has an Integrations tab for platform operators: SMTP, SMS
   and IP-info keys per environment with their readiness, source (database or
