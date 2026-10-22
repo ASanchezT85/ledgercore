@@ -69,7 +69,7 @@ good, and nothing reported it. In the simulation they ended 500 apart.
    of section 3 true at every COMMIT whoever writes, instead of only checking
    it later. A reversal of a reversal is judged the same way, so a dispute won
    on one side is refused until the other side is restored too. Rows that
-   already broke before the trigger (migration `0041`) are not rewritten; the
+   already broke before the trigger (migration `0042`) are not rewritten; the
    reversal of their remaining leg is allowed because it restores elimination.
 8. **A periodic check reports what still slipped through** (old one-sided
    reversals, or rows written behind the guards by a superuser). Every

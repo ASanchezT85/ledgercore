@@ -221,7 +221,10 @@ type Ledger struct {
 	// StaleMovementAfter is how long a movement may stay open before the
 	// sweeper reports it stale (ADR-019 §8). Zero turns the check off.
 	StaleMovementAfter time.Duration `json:"stale_movement_after,omitempty"`
-	CreatedAt          time.Time     `json:"created_at"`
+	// StepUpThresholds asks a person for a fresh TOTP elevation before posting
+	// at or above these amounts (ADR-030). Empty is off.
+	StepUpThresholds StepUpThresholds `json:"step_up_thresholds,omitempty"`
+	CreatedAt        time.Time        `json:"created_at"`
 }
 
 // Account holds balances per asset and receives postings.

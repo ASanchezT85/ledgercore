@@ -32,6 +32,7 @@ type tokenClaims struct {
 	TenantID    string   `json:"tenant_id"`
 	Environment string   `json:"env"`
 	Scopes      []string `json:"scopes"`
+	StepUpAt    int64    `json:"step_up_at,omitempty"` // ADR-030
 	jwt.RegisteredClaims
 }
 
@@ -73,6 +74,17 @@ func (i *TokenIssuer) Issue(apiKeyID, tenantID uuid.UUID, environment string, sc
 // IssueFor signs a token for an arbitrary subject ("api_key:<id>" or
 // "user:<id>"); the claims are the platform contract either way.
 func (i *TokenIssuer) IssueFor(subject string, tenantID uuid.UUID, environment string, scopes []string) (IssuedToken, error) {
+	return i.issue(subject, tenantID, environment, scopes, i.ttl, false)
+}
+
+// IssueStepUp signs a token that carries a step-up elevation (ADR-030): it
+// has step_up_at = now and lives only ident.StepUpTTL, so the elevation and
+// the token that carries it end together.
+func (i *TokenIssuer) IssueStepUp(subject string, tenantID uuid.UUID, environment string, scopes []string) (IssuedToken, error) {
+	return i.issue(subject, tenantID, environment, scopes, ident.StepUpTTL, true)
+}
+
+func (i *TokenIssuer) issue(subject string, tenantID uuid.UUID, environment string, scopes []string, ttl time.Duration, stepUp bool) (IssuedToken, error) {
 	now := i.now()
 	claims := tokenClaims{
 		TenantID:    tenantID.String(),
@@ -83,9 +95,12 @@ func (i *TokenIssuer) IssueFor(subject string, tenantID uuid.UUID, environment s
 			Issuer:    ident.DefaultIssuer,
 			Audience:  jwt.ClaimStrings(i.audiences),
 			IssuedAt:  jwt.NewNumericDate(now),
-			ExpiresAt: jwt.NewNumericDate(now.Add(i.ttl)),
+			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
 			ID:        uuid.NewString(),
 		},
+	}
+	if stepUp {
+		claims.StepUpAt = now.Unix()
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
 	token.Header["kid"] = i.kid
@@ -96,7 +111,7 @@ func (i *TokenIssuer) IssueFor(subject string, tenantID uuid.UUID, environment s
 	return IssuedToken{
 		AccessToken: signed,
 		TokenType:   "Bearer",
-		ExpiresIn:   int(i.ttl.Seconds()),
+		ExpiresIn:   int(ttl.Seconds()),
 	}, nil
 }
 

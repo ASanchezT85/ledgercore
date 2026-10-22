@@ -20,6 +20,8 @@ func (s *Server) registerTwoFactor(mux *http.ServeMux) {
 	mux.Handle("POST /v1/auth/2fa/verify", s.pendingSession(s.handleVerifySecondFactor))
 	// Active sessions only: regenerating needs a fresh code from the authenticator.
 	mux.Handle("POST /v1/auth/2fa/recovery-codes", s.session(s.handleRegenerateRecoveryCodes))
+	// Step-up (ADR-030): a fresh code buys a short-lived elevated token.
+	mux.Handle("POST /v1/auth/2fa/step-up", s.session(s.handleStepUp))
 }
 
 // noStore keeps secrets and recovery codes out of any cache.
@@ -111,4 +113,18 @@ func (s *Server) handleRegenerateRecoveryCodes(w http.ResponseWriter, r *http.Re
 	}
 	noStore(w)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"recovery_codes": codes})
+}
+
+func (s *Server) handleStepUp(w http.ResponseWriter, r *http.Request, au app.Authenticated) {
+	code, ok := decodeCode(w, r)
+	if !ok {
+		return
+	}
+	tok, err := s.auth.StepUp(r.Context(), au, code, s.clientIP(r))
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	noStore(w)
+	httpx.WriteJSON(w, http.StatusOK, tok)
 }

@@ -43,8 +43,9 @@ type TwoFactorRepository interface {
 	// ConfirmTOTP activates the pending enrolment (domain.ErrNotFound if none)
 	// and stores the recovery code hashes.
 	ConfirmTOTP(ctx context.Context, tenantID, userID uuid.UUID, counter int64, codeHashes [][]byte) error
-	// AdvanceTOTPCounter returns false when the step is not newer than the last one used.
-	AdvanceTOTPCounter(ctx context.Context, tenantID, userID uuid.UUID, counter int64) (bool, error)
+	// AdvanceTOTPCounter returns false when the step is not newer than the last
+	// one used; on success it writes an audit row with action.
+	AdvanceTOTPCounter(ctx context.Context, tenantID, userID uuid.UUID, counter int64, action string) (bool, error)
 	UseRecoveryCode(ctx context.Context, tenantID, userID uuid.UUID, hash []byte) (remaining int, ok bool, err error)
 	ReplaceRecoveryCodes(ctx context.Context, tenantID, userID uuid.UUID, hashes [][]byte) error
 	CountRecoveryCodes(ctx context.Context, tenantID, userID uuid.UUID) (int, error)
@@ -129,8 +130,8 @@ func (a *AuthService) failSecondFactor(ctx context.Context, u domain.User, ip, r
 }
 
 // verifyTOTP checks a code against the user's confirmed authenticator and, when
-// it matches, spends its time step.
-func (a *AuthService) verifyTOTP(ctx context.Context, u domain.User, code string) (bool, error) {
+// it matches, spends its time step and audits action.
+func (a *AuthService) verifyTOTP(ctx context.Context, u domain.User, code, action string) (bool, error) {
 	t, err := a.tf.GetTOTP(ctx, u.TenantID, u.ID)
 	if errors.Is(err, domain.ErrNotFound) || (err == nil && !t.Confirmed) {
 		return false, ErrNoAuthenticator
@@ -146,7 +147,7 @@ func (a *AuthService) verifyTOTP(ctx context.Context, u domain.User, code string
 	if !ok {
 		return false, nil
 	}
-	return a.tf.AdvanceTOTPCounter(ctx, u.TenantID, u.ID, counter)
+	return a.tf.AdvanceTOTPCounter(ctx, u.TenantID, u.ID, counter, action)
 }
 
 // TwoFactorStatus is what the console needs to pick the right screen.
@@ -296,7 +297,7 @@ func (a *AuthService) VerifySecondFactor(ctx context.Context, au Authenticated, 
 		}
 		recoveryRemaining = remaining
 	} else {
-		ok, err := a.verifyTOTP(ctx, u, in.Code)
+		ok, err := a.verifyTOTP(ctx, u, in.Code, "2fa.verified")
 		if err != nil {
 			return -1, err
 		}
@@ -319,7 +320,7 @@ func (a *AuthService) RegenerateRecoveryCodes(ctx context.Context, au Authentica
 	if err := a.checkSecondFactorLock(ctx, u, ip); err != nil {
 		return nil, err
 	}
-	ok, err := a.verifyTOTP(ctx, u, code)
+	ok, err := a.verifyTOTP(ctx, u, code, "2fa.verified")
 	if err != nil {
 		return nil, err
 	}
@@ -334,6 +335,34 @@ func (a *AuthService) RegenerateRecoveryCodes(ctx context.Context, au Authentica
 		return nil, err
 	}
 	return plain, nil
+}
+
+// StepUp proves a fresh TOTP code from an active session and returns a token
+// that carries the elevation ledger-core asks for before a write over a
+// ledger's threshold (ADR-030). Same lock, counters and single-use steps as
+// the login factor; recovery codes are not accepted, they exist to get back
+// in, not to move money. Audited as 2fa.step_up (2fa.failed on a wrong code).
+func (a *AuthService) StepUp(ctx context.Context, au Authenticated, code, ip string) (IssuedToken, error) {
+	u := au.User
+	ctx = userCtx(ctx, u.ID)
+	if au.Session.State != domain.SessionActive {
+		return IssuedToken{}, ErrWrongSessionState
+	}
+	if !u.TwoFactorEnabled {
+		return IssuedToken{}, ErrNoAuthenticator
+	}
+	if err := a.checkSecondFactorLock(ctx, u, ip); err != nil {
+		return IssuedToken{}, err
+	}
+	ok, err := a.verifyTOTP(ctx, u, code, "2fa.step_up")
+	if err != nil {
+		return IssuedToken{}, err
+	}
+	if !ok {
+		return IssuedToken{}, a.failSecondFactor(ctx, u, ip, "bad_totp")
+	}
+	a.clearAccountThrottle(ctx, u)
+	return a.issuer.IssueStepUp("user:"+u.ID.String(), au.Tenant.ID, au.Environment(), u.Role.Scopes())
 }
 
 // ResetTwoFactor removes another user's authenticator (lost phone and lost

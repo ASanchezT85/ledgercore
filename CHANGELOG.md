@@ -44,6 +44,23 @@ breaking change; each one is listed here explicitly.
   The reconciliation discrepancy list marks the ones the service closed by
   itself (`details.auto_resolved`); what resolved each one is in its details.
 
+- **Step-up by amount, enforced by the server** (identity, ledger-core,
+  console, roadmap 7.14, ADR-030). New `POST /v1/auth/2fa/step-up {code}`
+  on identity: from an active session, a fresh TOTP code (same lockout and
+  single-use steps as the login factor; no recovery codes) returns a
+  5-minute token carrying `step_up_at`, audited `2fa.step_up`. New
+  `PUT /v1/ledgers/{id}/step-up-policy {"thresholds": {"USD": 1000000}}`
+  sets, per asset, the gross amount at or above which a console user must
+  hold that elevation to post (posted transactions, posting a draft,
+  reversals, posting events and groups, ledger transfers, executing an
+  adjustment); otherwise the write answers `403 step_up_required` and writes
+  nothing. The check runs inside the write transaction, so calling the API
+  with the console JWT does not skip it. `{}` (the default) is off; changing
+  an active policy also needs the elevation and is audited
+  `ledger.step_up_policy.update`. Signed requests with API credentials are
+  never asked. The ledger view gains `step_up_thresholds`. The console asks
+  for the code when a write is refused and retries it.
+
 - **Reversing a transfer between ledgers as a pair, and intercompany
   verification** (ledger-core + reconciliation, roadmap 6.22,
   [ADR-015](docs/adr/ADR-015-transfers-between-ledgers.md) amendment, invariant
@@ -54,7 +71,7 @@ breaking change; each one is listed here explicitly.
   `<key>/target`, so a retry replays. **Behaviour change:** reversing one side
   of a transfer with `POST /v1/transactions/{id}/reverse` used to be accepted
   and left due-to / due-from apart for good; it is now refused with 422
-  `transfer_unbalanced` (migration `0041`: the deferred check of ADR-015 also
+  `transfer_unbalanced` (migration `0042`: the deferred check of ADR-015 also
   runs on reversals and counts the whole family of the transfer). Transfers
   already broken before the migration are not rewritten; reversing their
   remaining leg is allowed because it restores elimination. New periodic

@@ -120,6 +120,9 @@ func (fakeStore) DueStaleMovements(context.Context, time.Time, int) ([]app.Movem
 func (fakeStore) MarkMovementStale(context.Context, uuid.UUID, uuid.UUID, time.Time) (bool, error) {
 	return false, nil
 }
+func (fakeStore) SetStepUpPolicy(context.Context, uuid.UUID, uuid.UUID, domain.StepUpThresholds) (domain.Ledger, error) {
+	return domain.Ledger{}, nil
+}
 func (fakeStore) SetMovementPolicy(context.Context, uuid.UUID, uuid.UUID, time.Duration) (domain.Ledger, error) {
 	return domain.Ledger{}, nil
 }
@@ -262,6 +265,13 @@ func newAuthzHarness(t *testing.T) (http.Handler, func(scopes []string, aud []st
 // newAuthzHarnessWith is newAuthzHarness over another store.
 func newAuthzHarnessWith(t *testing.T, store app.Store) (http.Handler, func(scopes []string, aud []string) string) {
 	t.Helper()
+	handler, mint := newAuthzHarnessClaims(t, store)
+	return handler, func(scopes []string, aud []string) string { return mint(scopes, aud, nil) }
+}
+
+// newAuthzHarnessClaims mints tokens whose claims extra overrides (e.g. sub).
+func newAuthzHarnessClaims(t *testing.T, store app.Store) (http.Handler, func(scopes []string, aud []string, extra jwt.MapClaims) string) {
+	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -281,7 +291,7 @@ func newAuthzHarnessWith(t *testing.T, store app.Store) (http.Handler, func(scop
 	dbPing := func(context.Context) error { return nil }
 	handler := NewRouter(svc, dbPing, jwks.URL, false)
 
-	mint := func(scopes []string, aud []string) string {
+	mint := func(scopes []string, aud []string, extra jwt.MapClaims) string {
 		claims := jwt.MapClaims{
 			"sub":       "api_key:" + uuid.NewString(),
 			"iss":       ident.DefaultIssuer,
@@ -291,6 +301,9 @@ func newAuthzHarnessWith(t *testing.T, store app.Store) (http.Handler, func(scop
 			"scopes":    scopes,
 			"exp":       time.Now().Add(time.Hour).Unix(),
 			"iat":       time.Now().Unix(),
+		}
+		for k, v := range extra {
+			claims[k] = v
 		}
 		tok := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
 		tok.Header["kid"] = kid
