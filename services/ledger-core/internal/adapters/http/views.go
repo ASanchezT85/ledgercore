@@ -106,7 +106,21 @@ type ledgerView struct {
 	RequireFXQuote bool                  `json:"require_fx_quote"`
 	// LossAllocation is null until the tenant configures it: there is no default.
 	LossAllocation *domain.LossAllocation `json:"loss_allocation"`
-	CreatedAt      time.Time              `json:"created_at"`
+	// StaleMovementAfter is null while the stale check is off (ADR-019 §8).
+	StaleMovementAfter *string   `json:"stale_movement_after"`
+	CreatedAt          time.Time `json:"created_at"`
+}
+
+// durationText renders d without trailing zero units: 720h, 1h30m, 90s -> 1m30s.
+func durationText(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = s[:len(s)-2]
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = s[:len(s)-2]
+	}
+	return s
 }
 
 func newLedgerView(l domain.Ledger) ledgerView {
@@ -114,16 +128,22 @@ func newLedgerView(l domain.Ledger) ledgerView {
 	if l.LossAllocation != "" {
 		loss = &l.LossAllocation
 	}
+	var stale *string
+	if l.StaleMovementAfter > 0 {
+		s := durationText(l.StaleMovementAfter)
+		stale = &s
+	}
 	return ledgerView{
-		LossAllocation: loss,
-		ID:             l.ID,
-		Name:           l.Name,
-		Description:    l.Description,
-		Environment:    l.Environment,
-		Metadata:       orEmpty(l.Metadata),
-		MetadataPolicy: l.MetadataPolicy,
-		RequireFXQuote: l.RequireFXQuote,
-		CreatedAt:      l.CreatedAt,
+		StaleMovementAfter: stale,
+		LossAllocation:     loss,
+		ID:                 l.ID,
+		Name:               l.Name,
+		Description:        l.Description,
+		Environment:        l.Environment,
+		Metadata:           orEmpty(l.Metadata),
+		MetadataPolicy:     l.MetadataPolicy,
+		RequireFXQuote:     l.RequireFXQuote,
+		CreatedAt:          l.CreatedAt,
 	}
 }
 

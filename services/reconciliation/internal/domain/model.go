@@ -96,6 +96,10 @@ const (
 	// (ADR-019 section 4). Opened by ledger.movement.closed, resolved by
 	// ledger.movement.transit_cleared.
 	KindMovementTransitResidual DiscrepancyKind = "movement_transit_residual"
+	// KindMovementStale: a staged movement stayed open past its ledger's
+	// stale_movement_after (ADR-019 section 8). Opened by
+	// ledger.movement.stale, resolved by ledger.movement.closed.
+	KindMovementStale DiscrepancyKind = "movement_stale"
 )
 
 // DiscrepancyStatus is the triage state of a discrepancy.

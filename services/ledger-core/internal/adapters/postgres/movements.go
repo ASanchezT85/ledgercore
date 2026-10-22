@@ -27,7 +27,7 @@ import (
 )
 
 const movementColumns = `id, tenant_id, ledger_id, idempotency_key, type, reference, status, fx_quote_id,
-	opened_at, last_stage_at, closed_at, metadata, transit_residual`
+	opened_at, last_stage_at, closed_at, metadata, transit_residual, stale_at`
 
 // residualRow is one asset of movements.transit_residual, stored as
 // [{"asset": "USD", "amount": "400"}], the wire shape of event money.
@@ -63,7 +63,7 @@ func scanMovement(row pgx.Row, extra ...any) (domain.Movement, error) {
 	var status string
 	var residual []byte
 	err := row.Scan(append(extra, &m.ID, &m.TenantID, &m.LedgerID, &m.IdempotencyKey, &m.Type, &m.Reference, &status, &m.FXQuoteID,
-		&m.OpenedAt, &m.LastStageAt, &m.ClosedAt, &m.Metadata, &residual)...)
+		&m.OpenedAt, &m.LastStageAt, &m.ClosedAt, &m.Metadata, &residual, &m.StaleAt)...)
 	if err == nil && len(residual) > 0 {
 		var rows []residualRow
 		if err = json.Unmarshal(residual, &rows); err != nil {
@@ -463,7 +463,7 @@ func closeMovementTx(ctx context.Context, tx pgx.Tx, m domain.Movement, outcome 
 	}
 	if err := insertOutbox(ctx, tx, events.TopicMovementClosed, m.TenantID, app.MovementClosedEvent{
 		MovementID: m.ID, LedgerID: m.LedgerID, Type: m.Type, Reference: m.Reference, Outcome: string(outcome),
-		TransitResidual: eventMoneys(transit), ClosedAt: now,
+		TransitResidual: eventMoneys(transit), ClosedAt: now, StaleAt: m.StaleAt,
 	}); err != nil {
 		return m, err
 	}
@@ -472,6 +472,60 @@ func closeMovementTx(ctx context.Context, tx pgx.Tx, m domain.Movement, outcome 
 		Before: map[string]any{"status": m.Status},
 		After:  map[string]any{"status": outcome, "transit_residual": eventMoneys(transit), "holds_released": len(holds)},
 	})
+}
+
+// DueStaleMovements lists up to limit open movements past their ledger's
+// stale_movement_after at now and not yet reported, across tenants, through
+// the maint-owned due_stale_movements() (movements are FORCE RLS).
+func (s *Store) DueStaleMovements(ctx context.Context, now time.Time, limit int) ([]app.MovementRef, error) {
+	rows, err := s.pool.Query(ctx, `SELECT tenant_id, id FROM due_stale_movements($1, $2)`, now, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (app.MovementRef, error) {
+		var ref app.MovementRef
+		return ref, r.Scan(&ref.TenantID, &ref.ID)
+	})
+}
+
+// MarkMovementStale sets stale_at on one due movement and emits
+// ledger.movement.stale in the same transaction (ADR-019 §8). The check is
+// repeated under the row lock, so a movement closed, already marked or under a
+// changed policy since the listing is skipped: false, nothing written. The
+// audit row is written by "system", like a hold expiry.
+func (s *Store) MarkMovementStale(ctx context.Context, tenantID, id uuid.UUID, now time.Time) (bool, error) {
+	marked := false
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		m, err := lockMovementTx(ctx, tx, id, uuid.Nil)
+		if err != nil {
+			return err
+		}
+		var staleSecs *int64
+		if err := tx.QueryRow(ctx, `SELECT extract(epoch FROM stale_movement_after)::bigint FROM ledgers WHERE id = $1`,
+			m.LedgerID).Scan(&staleSecs); err != nil {
+			return err
+		}
+		if m.ClosedAt != nil || m.StaleAt != nil || staleSecs == nil ||
+			m.OpenedAt.Add(time.Duration(*staleSecs)*time.Second).After(now) {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE movements SET stale_at = $2 WHERE id = $1`, m.ID, now); err != nil {
+			return err
+		}
+		if err := insertOutbox(ctx, tx, events.TopicMovementStale, m.TenantID, app.MovementStaleEvent{
+			MovementID: m.ID, LedgerID: m.LedgerID, Type: m.Type, Reference: m.Reference, Status: string(m.Status),
+			OpenedAt: m.OpenedAt, StaleAfterSeconds: *staleSecs, StaleAt: now,
+		}); err != nil {
+			return err
+		}
+		marked = true
+		return audit.Record(audit.WithActor(ctx, audit.ActorSystem), tx, audit.Event{
+			TenantID: m.TenantID, Action: "movement.stale", ResourceType: "movement", ResourceID: m.ID.String(),
+			Before: map[string]any{"stale_at": nil},
+			After:  map[string]any{"stale_at": now, "status": m.Status, "stale_after_seconds": *staleSecs},
+		})
+	})
+	return marked, mapErr(err)
 }
 
 // CloseMovement locks the movement and closes it (closeMovementTx).

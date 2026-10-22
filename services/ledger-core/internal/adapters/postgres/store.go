@@ -173,15 +173,20 @@ func (s *Store) CreateLedger(ctx context.Context, l domain.Ledger) error {
 }
 
 const ledgerColumns = `id, tenant_id, name, description, environment, metadata, created_at,
-	metadata_transaction_keys, metadata_account_keys, require_fx_quote, loss_allocation`
+	metadata_transaction_keys, metadata_account_keys, require_fx_quote, loss_allocation,
+	extract(epoch FROM stale_movement_after)::bigint`
 
 func scanLedger(row pgx.Row) (domain.Ledger, error) {
 	var l domain.Ledger
 	var loss *string
+	var staleSecs *int64
 	err := row.Scan(&l.ID, &l.TenantID, &l.Name, &l.Description, &l.Environment, &l.Metadata, &l.CreatedAt,
-		&l.MetadataPolicy.TransactionKeys, &l.MetadataPolicy.AccountKeys, &l.RequireFXQuote, &loss)
+		&l.MetadataPolicy.TransactionKeys, &l.MetadataPolicy.AccountKeys, &l.RequireFXQuote, &loss, &staleSecs)
 	if loss != nil {
 		l.LossAllocation = domain.LossAllocation(*loss)
+	}
+	if staleSecs != nil {
+		l.StaleMovementAfter = time.Duration(*staleSecs) * time.Second
 	}
 	return l, err
 }
@@ -221,6 +226,48 @@ func (s *Store) SetLossAllocation(ctx context.Context, tenantID, ledgerID uuid.U
 		})
 	})
 	return out, mapErr(err)
+}
+
+// SetMovementPolicy sets the ledger's stale_movement_after (ADR-019 §8); zero
+// turns the check off. Audited as ledger.movement_policy.update; setting the
+// value the ledger already has is a no-op.
+func (s *Store) SetMovementPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, staleAfter time.Duration) (domain.Ledger, error) {
+	var out domain.Ledger
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		before, err := scanLedger(tx.QueryRow(ctx,
+			`SELECT `+ledgerColumns+` FROM ledgers WHERE id = $1 FOR UPDATE`, ledgerID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("ledger %s: %w", ledgerID, app.ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		out = before
+		if before.StaleMovementAfter == staleAfter {
+			return nil
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE ledgers SET stale_movement_after = $2::bigint * interval '1 second' WHERE id = $1`,
+			ledgerID, staleSeconds(staleAfter)); err != nil {
+			return err
+		}
+		out.StaleMovementAfter = staleAfter
+		return audit.Record(ctx, tx, audit.Event{
+			TenantID: tenantID, Action: "ledger.movement_policy.update", ResourceType: "ledger", ResourceID: ledgerID.String(),
+			Before: map[string]*int64{"stale_movement_after_seconds": staleSeconds(before.StaleMovementAfter)},
+			After:  map[string]*int64{"stale_movement_after_seconds": staleSeconds(staleAfter)},
+		})
+	})
+	return out, mapErr(err)
+}
+
+// staleSeconds is stale_movement_after in whole seconds, nil when off.
+func staleSeconds(d time.Duration) *int64 {
+	if d == 0 {
+		return nil
+	}
+	secs := int64(d / time.Second)
+	return &secs
 }
 
 // SetFXPolicy turns the ledger's require_fx_quote on or off (ADR-018). Like

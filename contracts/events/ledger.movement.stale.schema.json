@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ledgercore.dev/events/ledger.movement.stale.schema.json",
+  "title": "LedgerMovementStale",
+  "description": "Payload of ledger.movement.stale: a staged movement is still open (not terminal) longer than its ledger's stale_movement_after (ADR-019 section 8). Sent once per movement, by the stale sweeper. Reconciliation turns it into a movement_stale exception that the movement's ledger.movement.closed resolves.",
+  "type": "object",
+  "required": [
+    "movement_id",
+    "ledger_id",
+    "type",
+    "reference",
+    "status",
+    "opened_at",
+    "stale_after_seconds",
+    "stale_at"
+  ],
+  "properties": {
+    "movement_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "ledger_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "type": {
+      "type": "string",
+      "description": "The tenant's label for the operation."
+    },
+    "reference": {
+      "type": "string",
+      "description": "The tenant's id for the operation; empty when the movement has none."
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "open",
+        "authorized",
+        "captured",
+        "dispatched"
+      ],
+      "description": "The status the movement was stuck in."
+    },
+    "opened_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "stale_after_seconds": {
+      "type": "integer",
+      "minimum": 60,
+      "description": "The ledger's stale_movement_after at the sweep, in seconds."
+    },
+    "stale_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the sweeper found it stale."
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "movement_id": "0192f1a0-7c3e-7b21-9a4d-5e6f7a8b9c0d",
+      "ledger_id": "1f0a6a2e-9c1b-7f2e-8a11-3c5d7e9f0b21",
+      "type": "remittance",
+      "reference": "order-42",
+      "status": "dispatched",
+      "opened_at": "2026-09-20T10:00:00Z",
+      "stale_after_seconds": 2592000,
+      "stale_at": "2026-10-20T10:05:00Z"
+    }
+  ]
+}

@@ -419,6 +419,22 @@ Two variants of (c) were rejected:
      nothing and no exception stays open for a residual that is gone.
 5. **Age.** `stale_movement_after`, sweeper, `ledger.movement.stale`,
    `movement_stale` exception.
+   - `stale_movement_after` is a Go duration on the wire (`"720h"`, whole
+     seconds, 1m to 87600h, `null` = off) and an `interval` in the ledger
+     (ledger-core migration `0035`); the change is audited as
+     `ledger.movement_policy.update`.
+   - Age counts from `opened_at`. The sweeper (`LEDGERCORE_STALE_SWEEP_INTERVAL`,
+     default 5m) lists due movements through `due_stale_movements()` and marks
+     each in its tenant transaction: `movements.stale_at`, one
+     `ledger.movement.stale` and a `movement.stale` audit row (actor
+     `system`). It only picks movements with `stale_at` null and checks again
+     under the row lock, so a movement is reported **once**, however many
+     sweeps run or the setting changes.
+   - Reconciliation opens one `movement_stale` per movement (`medium`, same
+     source and key as the residual, recon migration `0012`). The close
+     resolves it: `ledger.movement.closed` carries `stale_at` when the
+     movement was reported, so a close that overtakes its stale event records
+     the exception already resolved and the late stale event opens nothing.
 6. **Margin and returns.** Derived figures on `GET`, `GET
    /v1/movements/summary`, `parent_movement_id` and return movements (partial
    amounts once 6.12 lands). Acceptance: rerun the replay with movements

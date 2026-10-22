@@ -4,6 +4,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -31,18 +32,66 @@ type movementView struct {
 	// no correction has brought it back to zero yet (I-14).
 	TransitResidual []moneyView       `json:"transit_residual"`
 	Metadata        map[string]string `json:"metadata"`
+	// StaleAt is null until the movement stays open past its ledger's
+	// stale_movement_after (ADR-019 §8).
+	StaleAt *time.Time `json:"stale_at"`
 }
 
 func newMovementView(m domain.Movement) movementView {
 	v := movementView{
 		ID: m.ID, LedgerID: m.LedgerID, Type: m.Type, Reference: m.Reference, Status: string(m.Status),
 		FXQuoteID: m.FXQuoteID, OpenedAt: m.OpenedAt, LastStageAt: m.LastStageAt, ClosedAt: m.ClosedAt,
-		Metadata: orEmpty(m.Metadata),
+		Metadata: orEmpty(m.Metadata), StaleAt: m.StaleAt,
 	}
 	for _, a := range m.TransitResidual {
 		v.TransitResidual = append(v.TransitResidual, newMoneyView(a))
 	}
 	return v
+}
+
+type setMovementPolicyRequest struct {
+	// StaleMovementAfter is a duration ("720h") or null; it is required, so a
+	// missing field and an explicit null are told apart.
+	StaleMovementAfter json.RawMessage `json:"stale_movement_after"`
+}
+
+// setMovementPolicy sets the ledger's stale_movement_after (ADR-019 §8).
+func (h *handler) setMovementPolicy(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req setMovementPolicyRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	if req.StaleMovementAfter == nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "stale_movement_after is required (a duration such as \"720h\", or null)")
+		return
+	}
+	var after time.Duration
+	if string(req.StaleMovementAfter) != "null" {
+		var s string
+		var err error
+		if err = json.Unmarshal(req.StaleMovementAfter, &s); err == nil {
+			after, err = time.ParseDuration(s)
+		}
+		if err != nil || after <= 0 {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "stale_movement_after must be a duration such as \"720h\", or null")
+			return
+		}
+	}
+	l, err := h.svc.SetMovementPolicy(r.Context(), tenantID, id, after)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newLedgerView(l))
 }
 
 type openMovementRequest struct {

@@ -114,6 +114,15 @@ func (fakeStore) DueHolds(context.Context, time.Time, int) ([]app.HoldRef, error
 func (fakeStore) ExpireHold(context.Context, uuid.UUID, uuid.UUID, time.Time) (bool, error) {
 	return false, nil
 }
+func (fakeStore) DueStaleMovements(context.Context, time.Time, int) ([]app.MovementRef, error) {
+	return nil, nil
+}
+func (fakeStore) MarkMovementStale(context.Context, uuid.UUID, uuid.UUID, time.Time) (bool, error) {
+	return false, nil
+}
+func (fakeStore) SetMovementPolicy(context.Context, uuid.UUID, uuid.UUID, time.Duration) (domain.Ledger, error) {
+	return domain.Ledger{}, nil
+}
 func (fakeStore) TrialBalance(context.Context, uuid.UUID, uuid.UUID, *time.Time, *time.Time) (domain.TrialBalance, error) {
 	return domain.TrialBalance{}, nil
 }
@@ -319,6 +328,13 @@ func TestLedgerAuthorization(t *testing.T) {
 	t.Run("custody policy with read-only token is 403", func(t *testing.T) {
 		tok := mint([]string{ident.ScopeLedgerRead}, goodAud)
 		if code := call(http.MethodPut, "/v1/ledgers/"+uuid.NewString()+"/custody-policy", tok); code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", code)
+		}
+	})
+
+	t.Run("movement policy with read-only token is 403", func(t *testing.T) {
+		tok := mint([]string{ident.ScopeLedgerRead}, goodAud)
+		if code := call(http.MethodPut, "/v1/ledgers/"+uuid.NewString()+"/movement-policy", tok); code != http.StatusForbidden {
 			t.Fatalf("status = %d, want 403", code)
 		}
 	})

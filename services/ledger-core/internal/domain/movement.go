@@ -81,6 +81,9 @@ type Movement struct {
 	// per asset (ADR-019 §4, I-14): empty when the close left none, or once
 	// writes at stage correct have brought it back to zero.
 	TransitResidual []money.Amount `json:"transit_residual,omitempty"`
+	// StaleAt is when the sweeper found the movement open past its ledger's
+	// stale_movement_after and emitted ledger.movement.stale (ADR-019 §8).
+	StaleAt *time.Time `json:"stale_at,omitempty"`
 }
 
 // MovementStage is the step of a movement a write belongs to (ADR-019 §2).

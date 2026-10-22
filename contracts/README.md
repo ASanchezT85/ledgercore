@@ -24,6 +24,7 @@ contracts/
     ├── ledger.provider_backing.broken.schema.json
     ├── ledger.movement.closed.schema.json
     ├── ledger.movement.transit_cleared.schema.json
+    ├── ledger.movement.stale.schema.json
     └── recon.discrepancy.detected.schema.json
 ```
 

@@ -584,6 +584,21 @@ type MovementClosed struct {
 	Outcome         string
 	TransitResidual []MoneyAmount
 	ClosedAt        time.Time
+	// StaleAt is set when the ledger reported the movement stale before it
+	// closed (ADR-019 section 8).
+	StaleAt *time.Time
+}
+
+// MovementStale is one ledger.movement.stale event.
+type MovementStale struct {
+	MovementID        uuid.UUID
+	LedgerID          uuid.UUID
+	Type              string
+	Reference         string
+	Status            string
+	OpenedAt          time.Time
+	StaleAfterSeconds int64
+	StaleAt           time.Time
 }
 
 // MovementTransitCleared is one ledger.movement.transit_cleared event.
@@ -603,6 +618,11 @@ func (s *Service) RecordMovementClosed(ctx context.Context, tenantID uuid.UUID, 
 	if m.MovementID == uuid.Nil || m.LedgerID == uuid.Nil {
 		return false, invalid("movement_id and ledger_id are required")
 	}
+	if m.StaleAt != nil {
+		if err := s.resolveMovementStale(ctx, tenantID, m); err != nil {
+			return false, err
+		}
+	}
 	if len(m.TransitResidual) == 0 {
 		return false, nil
 	}
@@ -612,7 +632,7 @@ func (s *Service) RecordMovementClosed(ctx context.Context, tenantID uuid.UUID, 
 		if !errors.Is(err, domain.ErrNotFound) {
 			return err
 		}
-		d, err := newMovementDiscrepancy(ctx, tx, tenantID, m.MovementID, m.LedgerID)
+		d, err := newMovementDiscrepancy(ctx, tx, tenantID, domain.KindMovementTransitResidual, m.MovementID, m.LedgerID)
 		if err != nil {
 			return err
 		}
@@ -647,7 +667,7 @@ func (s *Service) RecordMovementTransitCleared(ctx context.Context, tenantID uui
 		d, err := tx.FindDiscrepancyByKey(ctx, domain.KindMovementTransitResidual, c.MovementID.String())
 		switch {
 		case errors.Is(err, domain.ErrNotFound):
-			if d, err = newMovementDiscrepancy(ctx, tx, tenantID, c.MovementID, c.LedgerID); err != nil {
+			if d, err = newMovementDiscrepancy(ctx, tx, tenantID, domain.KindMovementTransitResidual, c.MovementID, c.LedgerID); err != nil {
 				return err
 			}
 			d.Details["detail"] = fmt.Sprintf("movement %s: transit cleared before its close was seen", c.MovementID)
@@ -680,15 +700,88 @@ func (s *Service) RecordMovementTransitCleared(ctx context.Context, tenantID uui
 	return changed && err == nil, err
 }
 
-// newMovementDiscrepancy builds the open exception of a movement on the
-// tenant's movements source.
-func newMovementDiscrepancy(ctx context.Context, tx TxStore, tenantID, movementID, ledgerID uuid.UUID) (domain.Discrepancy, error) {
+// RecordMovementStale opens a movement_stale exception: the movement is still
+// open past its ledger's stale_movement_after (ADR-019 section 8). The ledger
+// reports a movement once, so a movement has at most one: a redelivery, or a
+// stale event that arrives after the close already recorded it, opens
+// nothing. Reports whether it opened one.
+func (s *Service) RecordMovementStale(ctx context.Context, tenantID uuid.UUID, m MovementStale) (bool, error) {
+	if m.MovementID == uuid.Nil || m.LedgerID == uuid.Nil {
+		return false, invalid("movement_id and ledger_id are required")
+	}
+	opened := false
+	err := s.store.Within(ctx, tenantID, func(tx TxStore) error {
+		_, err := tx.FindDiscrepancyByKey(ctx, domain.KindMovementStale, m.MovementID.String())
+		if !errors.Is(err, domain.ErrNotFound) {
+			return err
+		}
+		d, err := newMovementDiscrepancy(ctx, tx, tenantID, domain.KindMovementStale, m.MovementID, m.LedgerID)
+		if err != nil {
+			return err
+		}
+		after := time.Duration(m.StaleAfterSeconds) * time.Second
+		d.Details["movement_type"] = m.Type
+		d.Details["reference"] = m.Reference
+		d.Details["movement_status"] = m.Status
+		d.Details["opened_at"] = m.OpenedAt
+		d.Details["stale_after_seconds"] = m.StaleAfterSeconds
+		d.Details["stale_at"] = m.StaleAt
+		d.Details["detail"] = fmt.Sprintf("movement %s still %s after %s (opened %s)",
+			m.MovementID, m.Status, after, m.OpenedAt.UTC().Format(time.RFC3339))
+		opened = true
+		return tx.InsertDiscrepancy(ctx, d)
+	})
+	return opened && err == nil, err
+}
+
+// resolveMovementStale resolves the movement_stale exception of a movement
+// that closed (audited as discrepancy.update, actor system). When the close
+// arrives before the stale event (a redelivery reorders them), it records the
+// exception already resolved, so the late stale event opens nothing.
+func (s *Service) resolveMovementStale(ctx context.Context, tenantID uuid.UUID, m MovementClosed) error {
+	return s.store.Within(ctx, tenantID, func(tx TxStore) error {
+		now := time.Now().UTC()
+		d, err := tx.FindDiscrepancyByKey(ctx, domain.KindMovementStale, m.MovementID.String())
+		switch {
+		case errors.Is(err, domain.ErrNotFound):
+			if d, err = newMovementDiscrepancy(ctx, tx, tenantID, domain.KindMovementStale, m.MovementID, m.LedgerID); err != nil {
+				return err
+			}
+			d.Details["detail"] = fmt.Sprintf("movement %s: closed %s before its stale report was seen", m.MovementID, m.Outcome)
+			d.Details["stale_at"] = m.StaleAt
+			d.Details["closed_at"] = m.ClosedAt
+			d.SetStatus(domain.DiscrepancyResolved, now)
+			return tx.InsertDiscrepancy(ctx, d)
+		case err != nil:
+			return err
+		case d.Status == domain.DiscrepancyResolved:
+			return nil
+		}
+		before := triageState(d)
+		d.SetStatus(domain.DiscrepancyResolved, now)
+		d.Details["closed_at"] = m.ClosedAt
+		d.Details["resolution_note"] = "movement closed " + m.Outcome
+		if err := tx.UpdateDiscrepancy(ctx, d); err != nil {
+			return err
+		}
+		after := triageState(d)
+		after["resolution_note_set"] = true
+		return tx.RecordAudit(ctx, audit.Event{
+			TenantID: tenantID, Action: "discrepancy.update", ResourceType: "discrepancy", ResourceID: d.ID.String(),
+			Before: before, After: after,
+		})
+	})
+}
+
+// newMovementDiscrepancy builds the open exception of the kind for a movement
+// on the tenant's movements source.
+func newMovementDiscrepancy(ctx context.Context, tx TxStore, tenantID uuid.UUID, kind domain.DiscrepancyKind, movementID, ledgerID uuid.UUID) (domain.Discrepancy, error) {
 	src, err := tx.EnsureSource(ctx, domain.Source{ID: newID(), TenantID: tenantID, Name: MovementsSourceName,
 		Kind: domain.SourceManual, CreatedAt: time.Now().UTC()})
 	if err != nil {
 		return domain.Discrepancy{}, err
 	}
-	return newDiscrepancy(tenantID, src.ID, nil, domain.KindMovementTransitResidual, map[string]any{
+	return newDiscrepancy(tenantID, src.ID, nil, kind, map[string]any{
 		"key": movementID.String(), "movement_id": movementID.String(), "ledger_id": ledgerID.String(),
 	}), nil
 }

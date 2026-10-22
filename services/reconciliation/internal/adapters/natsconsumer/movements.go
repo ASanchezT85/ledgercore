@@ -29,6 +29,7 @@ const movementsSubject = "ledger.movement.>"
 type MovementsRecorder interface {
 	RecordMovementClosed(ctx context.Context, tenantID uuid.UUID, m app.MovementClosed) (bool, error)
 	RecordMovementTransitCleared(ctx context.Context, tenantID uuid.UUID, c app.MovementTransitCleared) (bool, error)
+	RecordMovementStale(ctx context.Context, tenantID uuid.UUID, m app.MovementStale) (bool, error)
 }
 
 // Payload of ledger.movement.closed
@@ -41,6 +42,20 @@ type movementClosedPayload struct {
 	Outcome         string            `json:"outcome"`
 	TransitResidual []app.MoneyAmount `json:"transit_residual"`
 	ClosedAt        time.Time         `json:"closed_at"`
+	StaleAt         *time.Time        `json:"stale_at"`
+}
+
+// Payload of ledger.movement.stale
+// (contracts/events/ledger.movement.stale.schema.json).
+type movementStalePayload struct {
+	MovementID        uuid.UUID `json:"movement_id"`
+	LedgerID          uuid.UUID `json:"ledger_id"`
+	Type              string    `json:"type"`
+	Reference         string    `json:"reference"`
+	Status            string    `json:"status"`
+	OpenedAt          time.Time `json:"opened_at"`
+	StaleAfterSeconds int64     `json:"stale_after_seconds"`
+	StaleAt           time.Time `json:"stale_at"`
 }
 
 // Payload of ledger.movement.transit_cleared
@@ -92,7 +107,16 @@ func handleMovement(ctx context.Context, msg *nats.Msg, rec MovementsRecorder, l
 		}
 		_, err = rec.RecordMovementClosed(ctx, env.TenantID, app.MovementClosed{
 			MovementID: p.MovementID, LedgerID: p.LedgerID, Type: p.Type, Reference: p.Reference,
-			Outcome: p.Outcome, TransitResidual: p.TransitResidual, ClosedAt: p.ClosedAt,
+			Outcome: p.Outcome, TransitResidual: p.TransitResidual, ClosedAt: p.ClosedAt, StaleAt: p.StaleAt,
+		})
+	case events.TopicMovementStale:
+		var p movementStalePayload
+		if !decodePayload(msg, env, &p, log) {
+			return
+		}
+		_, err = rec.RecordMovementStale(ctx, env.TenantID, app.MovementStale{
+			MovementID: p.MovementID, LedgerID: p.LedgerID, Type: p.Type, Reference: p.Reference, Status: p.Status,
+			OpenedAt: p.OpenedAt, StaleAfterSeconds: p.StaleAfterSeconds, StaleAt: p.StaleAt,
 		})
 	case events.TopicMovementTransitCleared:
 		var p movementTransitClearedPayload

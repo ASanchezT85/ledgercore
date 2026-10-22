@@ -106,6 +106,15 @@ func (poisonStore) DueHolds(context.Context, time.Time, int) (r0 []app.HoldRef, 
 func (poisonStore) ExpireHold(context.Context, uuid.UUID, uuid.UUID, time.Time) (r0 bool, err error) {
 	return r0, errPoison
 }
+func (poisonStore) DueStaleMovements(context.Context, time.Time, int) (r0 []app.MovementRef, err error) {
+	return r0, errPoison
+}
+func (poisonStore) MarkMovementStale(context.Context, uuid.UUID, uuid.UUID, time.Time) (r0 bool, err error) {
+	return r0, errPoison
+}
+func (poisonStore) SetMovementPolicy(context.Context, uuid.UUID, uuid.UUID, time.Duration) (r0 domain.Ledger, err error) {
+	return r0, errPoison
+}
 func (poisonStore) TrialBalance(context.Context, uuid.UUID, uuid.UUID, *time.Time, *time.Time) (r0 domain.TrialBalance, err error) {
 	return r0, errPoison
 }

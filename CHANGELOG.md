@@ -9,6 +9,21 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Staged movements, step 5: stale open movements** (ledger-core and
+  reconciliation, roadmap 6.36, [ADR-019](docs/adr/ADR-019-staged-movements.md)
+  §8). `PUT /v1/ledgers/{id}/movement-policy` sets the ledger's
+  `stale_movement_after` (a duration such as `"720h"`, or `null` = off, the
+  default; audited as `ledger.movement_policy.update`) and the ledger view
+  returns it. A sweeper in ledger-core (`LEDGERCORE_STALE_SWEEP_INTERVAL`,
+  default `5m`) finds open movements older than it through the maint-owned
+  `due_stale_movements()`, sets their new `stale_at` (on `GET /v1/movements`)
+  and emits the new event `ledger.movement.stale` once per movement, with a
+  `movement.stale` audit row. Reconciliation opens a `movement_stale`
+  exception (new kind, `medium`, no run, source `ledger:movements`), one per
+  movement; `ledger.movement.closed`, which now carries `stale_at`, resolves
+  it, also when the close overtakes the stale event. Migrations ledger-core
+  `0035`, reconciliation `0012`.
+
 - **Integration credentials in the database, not in `.env`** (7.9, ADR-026,
   identity). New `integration_secrets` table (migration `0013`): provider,
   environment, key name, value sealed with the master key (same AES-256-GCM
