@@ -9,6 +9,14 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Console: periods, adjustments, FX and transfers, audit log** (console,
+  roadmap 7.11, slice 5). `/periods` creates periods and closes them (soft,
+  hard) after a confirmation. `/adjustments` files adjustment requests and
+  runs the maker-checker flow (approve showing the postings being approved,
+  reject, cancel, execute). `/transfers` creates FX quotes and transfers
+  between two ledgers. `/audit` lists the hash-chained audit log with filters
+  and verifies the chain (6.35). No backend change.
+
 - **Console: write flows** (console, roadmap 7.11, slice 4). The console can
   now create ledgers and accounts, set a ledger's policies (loss rule, FX
   quotes, stale movements, metadata keys), read the coverage report and take
