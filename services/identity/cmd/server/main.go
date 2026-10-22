@@ -270,6 +270,9 @@ func run() error {
 	// Like the sandbox signup, the public account signup is opt-in: it lets
 	// anyone on the network create a tenant. Codes go to the log until the SMTP
 	// transport (7.9) and an SMS provider exist.
+	// The review desk: platform operators approve, reject and suspend accounts.
+	// It is inert until someone invites an operator (POST /v1/platform/operators).
+	api = api.WithBackOffice(app.NewBackOfficeService(store))
 	if cfg.onboarding {
 		api = api.WithOnboarding(onboarding)
 		slog.Warn("public account signup is enabled; verification codes are written to this service's log (no SMTP/SMS provider yet)")
