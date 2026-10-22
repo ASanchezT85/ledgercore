@@ -103,15 +103,44 @@ se rechaza con `403`.
   contador se olvida. La IP sale de `X-Forwarded-For` solo con
   `LEDGERCORE_TRUST_FORWARDED_FOR=true` (identity alcanzable únicamente a través
   del gateway y la consola); si no, de la conexión.
-- **Gancho para el 2FA (7.3)**: la sesión tiene `state`. `Login` la crea como
-  `password_verified` si la política `app.SecondFactor` pide un segundo factor
-  para ese usuario y como `active` si no (hoy nadie lo pide). Solo una sesión
-  `active` autoriza algo; 7.3 aporta la política y llama
-  `AuthService.CompleteSecondFactor`.
+- **2FA obligatorio con TOTP (7.3, [ADR-022](../../docs/adr/ADR-022-mandatory-totp-second-factor.md))**:
+  `app.AlwaysSecondFactor` (instalado por `AuthService.WithTwoFactor`) hace que
+  `Login` cree **siempre** la sesión como `password_verified`; solo una sesión
+  `active` autoriza algo. La respuesta de `POST /v1/auth/login` trae
+  `second_factor`: `verify` (ya tiene autenticador) o `enroll` (aún no: lo
+  único que puede hacer es darlo de alta). Endpoints (aceptan la sesión
+  pendiente; CSRF como siempre):
+
+  | Endpoint | Qué hace |
+  | --- | --- |
+  | `GET /v1/auth/2fa` | estado: `state`, `enabled`, códigos de recuperación restantes (para elegir pantalla tras un reload) |
+  | `POST /v1/auth/2fa/enrollment` | secreto base32 + URI `otpauth://` (para el QR). **Idempotente**: mientras el alta esté pendiente devuelve siempre el mismo secreto. `409` si ya tiene autenticador |
+  | `POST /v1/auth/2fa/enrollment/confirm` | `{code}`: activa el autenticador, abre la sesión y devuelve **una sola vez** los 10 códigos de recuperación |
+  | `POST /v1/auth/2fa/verify` | `{code}` (TOTP) o `{recovery_code}`: la sesión pasa a `active` |
+  | `POST /v1/auth/2fa/recovery-codes` | sesión `active` + un código TOTP nuevo: reemplaza los 10 códigos |
+  | `DELETE /v1/users/{id}/2fa` | un owner (a cualquiera) o admin (operator/viewer/auditor) resetea el 2FA de otro; nunca el propio. Borra autenticador, códigos y sesiones del usuario |
+
+  TOTP según RFC 6238 (HMAC-SHA1, 6 dígitos, 30 s); se acepta el paso actual
+  ±1 y **un paso ya aceptado nunca se acepta otra vez** (`last_counter`, con un
+  `UPDATE` condicional, vale también ante dos peticiones simultáneas). El secreto
+  se guarda **cifrado con `LEDGERCORE_MASTER_KEY`** (`keycrypt`, AES-256-GCM, el
+  id del usuario como AAD): es la llave estable entre deploys que ya cifra las
+  llaves de firma; **no debe rotar con cada deploy** o nadie volvería a entrar.
+  Sin llave (solo dev) queda con prefijo `plain:v1:` y el aviso de arranque lo
+  dice. Los códigos de recuperación (`XXXXX-XXXXX`) se guardan solo como SHA-256
+  y valen una vez. Un código malo cuenta en el **bloqueo progresivo** de
+  siempre (cuenta + IP), y la contraseña correcta ya no borra el contador de la
+  cuenta: lo borra el segundo factor, para que quien sepa la contraseña no se
+  reinicie el contador entrando de nuevo. La migración `0006` borra las
+  sesiones existentes. Si el único owner de un tenant pierde el teléfono *y* los
+  códigos, no puede resetearse: un operador borra su fila de `user_totp` en la
+  base (por eso conviene tener un segundo owner).
 - **Auditoría** (`audit_log`, sin secretos ni emails): `user.invite`,
   `user.accept_invitation`, `user.role_change`, `user.disable`/`user.enable`,
   `login.success`, `login.failed`, `logout`, `password.reset_requested`,
-  `password.reset` — ver `docs/audit-log.md`.
+  `password.reset`, y del 2FA `2fa.enrollment_started`, `2fa.enrolled`,
+  `2fa.verified`, `2fa.failed`, `2fa.recovery_used`,
+  `2fa.recovery_regenerated`, `2fa.reset` — ver `docs/audit-log.md`.
 - **Signup del sandbox**: crea además al primer `owner` (invitado, con el email
   del signup) en la misma transacción y le manda la invitación. La respuesta
   sigue trayendo la API key (para integraciones y el quickstart).
