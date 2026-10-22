@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -48,10 +49,36 @@ type AccountFilter struct {
 	Type     *domain.AccountType
 }
 
-// TransactionFilter narrows transaction listings.
+// MetadataMatch is an exact key/value match on a transaction's metadata.
+type MetadataMatch struct {
+	Key, Value string
+}
+
+// NewMetadataMatch builds the match from the two query parameters: both empty
+// means no filter, one without the other is a validation error. The pair goes
+// through the write-side metadata rules, so a value that could never have been
+// stored (PII, too long) is refused instead of being searched for.
+func NewMetadataMatch(key, value string) (*MetadataMatch, error) {
+	if key == "" && value == "" {
+		return nil, nil
+	}
+	if key == "" || value == "" {
+		return nil, fmt.Errorf("%w: metadata_key and metadata_value go together", ErrValidation)
+	}
+	if err := domain.ValidateMetadata(map[string]string{key: value}); err != nil {
+		return nil, err
+	}
+	return &MetadataMatch{Key: key, Value: value}, nil
+}
+
+// TransactionFilter narrows transaction listings. AccountID matches the
+// transactions with a posting on that account or, for a parent account, on
+// any account of its subtree.
 type TransactionFilter struct {
-	LedgerID *uuid.UUID
-	Status   *domain.TransactionStatus
+	LedgerID  *uuid.UUID
+	Status    *domain.TransactionStatus
+	AccountID *uuid.UUID
+	Metadata  *MetadataMatch
 }
 
 // MovementFilter narrows movement listings. Every field is optional; a movement
@@ -116,7 +143,7 @@ type Store interface {
 	// with more than one.
 	ProviderCustody(ctx context.Context, tenantID, ledgerID uuid.UUID, provider string) (domain.Account, error)
 	GetBalances(ctx context.Context, tenantID, accountID uuid.UUID) (domain.Account, []domain.Balance, error)
-	ListEntries(ctx context.Context, tenantID, accountID uuid.UUID, asset string, page Page) ([]domain.Entry, error)
+	ListEntries(ctx context.Context, tenantID, accountID uuid.UUID, asset string, meta *MetadataMatch, page Page) ([]domain.Entry, error)
 
 	// CreateTransaction persists a validated transaction. The bool result is
 	// true when the idempotency key had already been used: the stored original
@@ -159,7 +186,7 @@ type Store interface {
 
 	// Statement builds the account statement for [from, to]: opening balance
 	// before from, paged entries with running balances, and closing balance.
-	Statement(ctx context.Context, tenantID, accountID uuid.UUID, from, to time.Time, page Page) (domain.Statement, error)
+	Statement(ctx context.Context, tenantID, accountID uuid.UUID, from, to time.Time, meta *MetadataMatch, page Page) (domain.Statement, error)
 
 	// ProviderAccountBalances returns the account/asset aggregates of every
 	// asset- or liability-type account, read from account_balances.

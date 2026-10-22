@@ -49,7 +49,7 @@ func TestStatementOpeningRunningClosing(t *testing.T) {
 
 	from := base
 	to := base.Add(24 * time.Hour)
-	st, err := s.Statement(ctx, f.tenantID, f.wallet.ID, from, to, app.Page{Limit: 100})
+	st, err := s.Statement(ctx, f.tenantID, f.wallet.ID, from, to, nil, app.Page{Limit: 100})
 	if err != nil {
 		t.Fatalf("statement: %v", err)
 	}
@@ -74,14 +74,14 @@ func TestStatementOpeningRunningClosing(t *testing.T) {
 	}
 
 	// Pagination must not break the running balance accumulation.
-	p1, err := s.Statement(ctx, f.tenantID, f.wallet.ID, from, to, app.Page{Limit: 1})
+	p1, err := s.Statement(ctx, f.tenantID, f.wallet.ID, from, to, nil, app.Page{Limit: 1})
 	if err != nil {
 		t.Fatalf("statement page1: %v", err)
 	}
 	if len(p1.Entries) != 1 || p1.Entries[0].Running != 16490 {
 		t.Fatalf("page1 = %+v, want one entry running 16490", p1.Entries)
 	}
-	p2, err := s.Statement(ctx, f.tenantID, f.wallet.ID, from, to, app.Page{
+	p2, err := s.Statement(ctx, f.tenantID, f.wallet.ID, from, to, nil, app.Page{
 		Limit:  1,
 		Cursor: httpx.Cursor{CreatedAt: p1.Entries[0].EffectiveAt, ID: p1.Entries[0].PostingID},
 	})
@@ -93,7 +93,7 @@ func TestStatementOpeningRunningClosing(t *testing.T) {
 	}
 
 	// Debit-normal cash account: opening 15000, closing 18000.
-	stCash, err := s.Statement(ctx, f.tenantID, f.cash.ID, from, to, app.Page{Limit: 100})
+	stCash, err := s.Statement(ctx, f.tenantID, f.cash.ID, from, to, nil, app.Page{Limit: 100})
 	if err != nil {
 		t.Fatalf("statement cash: %v", err)
 	}
