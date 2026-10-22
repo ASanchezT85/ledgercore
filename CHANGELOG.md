@@ -9,6 +9,16 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Console: providers and movements screens** (console, roadmap 7.11, slice 1).
+  `/providers` shows the provider exposure and the provider × holder matrix of
+  a ledger (6.3) and freezes / unfreezes every account of a provider with a
+  reason and case reference (6.26). `/movements` lists movements with status,
+  type and reference filters, per-asset figures and transit residual, the
+  margin summary of a period, opening a movement or a return, and closing one
+  with an outcome (6.36). Both use the API through the session token; no
+  backend change. The console gained a write path in `lib/live.ts` (`ApiError`
+  with the contract's error code, idempotency keys).
+
 - **Provider freeze moves traced portions to claims under `by_provider`**
   (ledger-core, roadmap 6.26 part 2, [ADR-020](docs/adr/ADR-020-one-wallet-provider-exposure.md)
   §4). On a `by_provider` ledger, `POST /v1/ledgers/{id}/providers/{provider}/freeze`
