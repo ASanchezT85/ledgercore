@@ -65,3 +65,15 @@ func (s *Service) GetMovement(ctx context.Context, tenantID, id uuid.UUID) (doma
 func (s *Service) ListMovements(ctx context.Context, tenantID uuid.UUID, filter MovementFilter, page Page) ([]domain.Movement, error) {
 	return s.store.ListMovements(ctx, tenantID, filter, page)
 }
+
+// validMovementRef checks the shape of the `movement` object a write carries
+// (ADR-019); nil means the write names no movement.
+func validMovementRef(ref *domain.MovementRef) error {
+	if ref == nil {
+		return nil
+	}
+	if err := ref.Check(); err != nil {
+		return fmt.Errorf("%w: %v", ErrValidation, err)
+	}
+	return nil
+}

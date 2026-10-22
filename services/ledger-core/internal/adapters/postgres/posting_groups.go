@@ -87,7 +87,9 @@ func groupFingerprint(g domain.PostingGroup) []byte {
 		EffectiveAt  *string         `json:"effective_at"`
 		FX           *domain.GroupFX `json:"fx"`
 		Transactions []member        `json:"transactions"`
-	}{g.LedgerID.String(), g.Reference, g.Description, effectiveAt, g.FX, members}
+		// Absent when the group names no movement, so older fingerprints still match.
+		Movement *domain.MovementRef `json:"movement,omitempty"`
+	}{g.LedgerID.String(), g.Reference, g.Description, effectiveAt, g.FX, members, g.Movement}
 	body, _ := json.Marshal(canon)
 	sum := sha256.Sum256(body)
 	return sum[:]
@@ -139,6 +141,10 @@ func loadGroupTx(ctx context.Context, tx pgx.Tx, cond string, arg any) (g domain
 	for i := range g.Transactions {
 		g.Transactions[i].Postings = postings[g.Transactions[i].ID]
 	}
+	// Every member carries the same movement and stage: the group's.
+	if len(g.Transactions) > 0 {
+		g.Movement = g.Transactions[0].Movement
+	}
 	return g, hash, true, nil
 }
 
@@ -178,6 +184,13 @@ func (s *Store) CreatePostingGroup(ctx context.Context, g domain.PostingGroup) (
 			}
 			quoteID, accountID = &g.FX.QuoteID, &g.FX.AccountID
 		}
+		// The movement, when named, comes first (see createTransactionTx), before
+		// the rows the members will lock.
+		if g.Movement != nil {
+			if _, err := enterMovementTx(ctx, tx, g.Movement, g.LedgerID, g.CreatedAt); err != nil {
+				return err
+			}
+		}
 		if err := lockGroupRows(ctx, tx, g); err != nil {
 			return err
 		}
@@ -190,12 +203,19 @@ func (s *Store) CreatePostingGroup(ctx context.Context, g domain.PostingGroup) (
 			return err
 		}
 		for _, t := range g.Transactions {
-			_, dup, err := createTransactionTx(ctx, tx, t, transactionFingerprint(t), false)
+			_, dup, err := createTransactionTx(ctx, tx, t, transactionFingerprint(t), txOpts{deferTransitCheck: true})
 			if err != nil {
 				return err
 			}
 			if dup {
 				return fmt.Errorf("%w: idempotency key %q is already used by another transaction", app.ErrIdempotencyConflict, t.IdempotencyKey)
+			}
+		}
+		// The members commit at the same instant, so the movement's transit is
+		// judged once, after all of them.
+		if g.Movement != nil {
+			if err := checkMovementTransitTx(ctx, tx, g.Movement.ID); err != nil {
+				return err
 			}
 		}
 		out = g

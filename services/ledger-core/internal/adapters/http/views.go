@@ -249,23 +249,24 @@ type postingView struct {
 }
 
 type transactionView struct {
-	ID             uuid.UUID         `json:"id"`
-	LedgerID       uuid.UUID         `json:"ledger_id"`
-	IdempotencyKey string            `json:"idempotency_key"`
-	Reference      string            `json:"reference,omitempty"`
-	Description    string            `json:"description,omitempty"`
-	Status         string            `json:"status"`
-	Postings       []postingView     `json:"postings"`
-	Metadata       map[string]string `json:"metadata"`
-	ReversedBy     *uuid.UUID        `json:"reversed_by"`
-	Reverses       *uuid.UUID        `json:"reverses"`
-	AdjustsPeriod  *uuid.UUID        `json:"adjusts_period_id"`
-	PostingGroup   *uuid.UUID        `json:"posting_group_id"`
-	PostingRule    *uuid.UUID        `json:"posting_rule_id"`
-	Transfer       *uuid.UUID        `json:"transfer_id"`
-	EffectiveAt    time.Time         `json:"effective_at"`
-	CreatedAt      time.Time         `json:"created_at"`
-	PostedAt       *time.Time        `json:"posted_at"`
+	ID             uuid.UUID           `json:"id"`
+	LedgerID       uuid.UUID           `json:"ledger_id"`
+	IdempotencyKey string              `json:"idempotency_key"`
+	Reference      string              `json:"reference,omitempty"`
+	Description    string              `json:"description,omitempty"`
+	Status         string              `json:"status"`
+	Postings       []postingView       `json:"postings"`
+	Metadata       map[string]string   `json:"metadata"`
+	ReversedBy     *uuid.UUID          `json:"reversed_by"`
+	Reverses       *uuid.UUID          `json:"reverses"`
+	AdjustsPeriod  *uuid.UUID          `json:"adjusts_period_id"`
+	PostingGroup   *uuid.UUID          `json:"posting_group_id"`
+	PostingRule    *uuid.UUID          `json:"posting_rule_id"`
+	Transfer       *uuid.UUID          `json:"transfer_id"`
+	Movement       *domain.MovementRef `json:"movement"`
+	EffectiveAt    time.Time           `json:"effective_at"`
+	CreatedAt      time.Time           `json:"created_at"`
+	PostedAt       *time.Time          `json:"posted_at"`
 }
 
 func newTransactionView(t domain.Transaction) transactionView {
@@ -293,6 +294,7 @@ func newTransactionView(t domain.Transaction) transactionView {
 		PostingGroup:   t.PostingGroupID,
 		PostingRule:    t.PostingRuleID,
 		Transfer:       t.TransferID,
+		Movement:       t.Movement,
 		EffectiveAt:    t.EffectiveAt,
 		CreatedAt:      t.CreatedAt,
 		PostedAt:       t.PostedAt,
@@ -320,16 +322,17 @@ func newEntryView(e domain.Entry) entryView {
 }
 
 type holdView struct {
-	ID             uuid.UUID         `json:"id"`
-	LedgerID       uuid.UUID         `json:"ledger_id"`
-	AccountID      uuid.UUID         `json:"account_id"`
-	IdempotencyKey string            `json:"idempotency_key"`
-	Amount         moneyView         `json:"amount"`
-	Status         string            `json:"status"`
-	TransactionID  *uuid.UUID        `json:"transaction_id"`
-	ExpiresAt      time.Time         `json:"expires_at"`
-	Metadata       map[string]string `json:"metadata"`
-	CreatedAt      time.Time         `json:"created_at"`
+	ID             uuid.UUID           `json:"id"`
+	LedgerID       uuid.UUID           `json:"ledger_id"`
+	AccountID      uuid.UUID           `json:"account_id"`
+	IdempotencyKey string              `json:"idempotency_key"`
+	Amount         moneyView           `json:"amount"`
+	Status         string              `json:"status"`
+	TransactionID  *uuid.UUID          `json:"transaction_id"`
+	Movement       *domain.MovementRef `json:"movement"`
+	ExpiresAt      time.Time           `json:"expires_at"`
+	Metadata       map[string]string   `json:"metadata"`
+	CreatedAt      time.Time           `json:"created_at"`
 }
 
 func newHoldView(h domain.Hold) holdView {
@@ -341,6 +344,7 @@ func newHoldView(h domain.Hold) holdView {
 		Amount:         newMoneyView(h.Amount),
 		Status:         string(h.Status),
 		TransactionID:  h.CapturedTransactionID,
+		Movement:       h.Movement,
 		ExpiresAt:      h.ExpiresAt,
 		Metadata:       orEmpty(h.Metadata),
 		CreatedAt:      h.CreatedAt,
@@ -649,20 +653,21 @@ func newFXQuoteView(q domain.FXQuote) fxQuoteView {
 }
 
 type postingGroupView struct {
-	ID             uuid.UUID         `json:"id"`
-	LedgerID       uuid.UUID         `json:"ledger_id"`
-	IdempotencyKey string            `json:"idempotency_key"`
-	Reference      string            `json:"reference,omitempty"`
-	Description    string            `json:"description,omitempty"`
-	FX             *domain.GroupFX   `json:"fx"`
-	Transactions   []transactionView `json:"transactions"`
-	CreatedAt      time.Time         `json:"created_at"`
+	ID             uuid.UUID           `json:"id"`
+	LedgerID       uuid.UUID           `json:"ledger_id"`
+	IdempotencyKey string              `json:"idempotency_key"`
+	Reference      string              `json:"reference,omitempty"`
+	Description    string              `json:"description,omitempty"`
+	FX             *domain.GroupFX     `json:"fx"`
+	Movement       *domain.MovementRef `json:"movement"`
+	Transactions   []transactionView   `json:"transactions"`
+	CreatedAt      time.Time           `json:"created_at"`
 }
 
 func newPostingGroupView(g domain.PostingGroup) postingGroupView {
 	v := postingGroupView{
 		ID: g.ID, LedgerID: g.LedgerID, IdempotencyKey: g.IdempotencyKey, Reference: g.Reference,
-		Description: g.Description, FX: g.FX, CreatedAt: g.CreatedAt,
+		Description: g.Description, FX: g.FX, Movement: g.Movement, CreatedAt: g.CreatedAt,
 		Transactions: make([]transactionView, len(g.Transactions)),
 	}
 	for i, t := range g.Transactions {
@@ -699,6 +704,7 @@ type postingEventView struct {
 	Asset          string               `json:"asset,omitempty"`
 	Amounts        map[string]string    `json:"amounts"`
 	Accounts       map[string]uuid.UUID `json:"accounts"`
+	Movement       *domain.MovementRef  `json:"movement"`
 	Transaction    transactionView      `json:"transaction"`
 	CreatedAt      time.Time            `json:"created_at"`
 }
@@ -715,7 +721,7 @@ func newPostingEventView(ev domain.PostingEvent, t domain.Transaction) postingEv
 	return postingEventView{
 		ID: ev.ID, LedgerID: ev.LedgerID, EventType: ev.EventType, IdempotencyKey: ev.IdempotencyKey,
 		RuleID: ev.RuleID, RuleVersion: ev.RuleVersion, Asset: ev.Params.Asset, Amounts: amounts,
-		Accounts: accounts, Transaction: newTransactionView(t), CreatedAt: ev.CreatedAt,
+		Accounts: accounts, Movement: t.Movement, Transaction: newTransactionView(t), CreatedAt: ev.CreatedAt,
 	}
 }
 

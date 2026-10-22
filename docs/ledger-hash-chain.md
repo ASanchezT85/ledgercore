@@ -142,6 +142,27 @@ transfer=<uuid of the ledger transfer>
 The two sides live in two ledgers, so they sit in two chains; both hash the
 same transfer id, which is what correlates them.
 
+## Canonical form, version 6 (entries written under a movement)
+
+An entry written under a staged movement (a transaction with `movement_id` and
+`movement_stage`, migration `0029_tagged_writes.sql`,
+[ADR-019](adr/ADR-019-staged-movements.md)) serializes as v6: the v5 rules (the
+`adjusts_period=`, `posting_group=`, `posting_rule=` and `transfer=` lines only
+when the entry has them) with `ledgercore.entry.v6` as the version line and two
+extra lines right after where `transfer=` goes:
+
+```text
+movement=<uuid of the movement>
+movement_stage=<authorize, capture, dispatch, complete or fail>
+```
+
+v6 exactly when the entry has `movement_id`; otherwise v5 down to v1 as above,
+so no earlier hash changes. The two lines come together (a stage without a
+movement, or the reverse, cannot be stored). The movement row itself is not
+hashed: its status and `last_stage_at` move as the operation goes on, and the
+entry links to it by the hashed id. A hold that names a movement is not an
+entry and is not in the chain.
+
 What the chain covers: the fields above. What it does not: lifecycle columns
 (`status`, `posted_at`, `reversed_by_id`), the idempotency key, and the derived
 `account_balances` (checked by `rebuild-balances`, invariant I-6).

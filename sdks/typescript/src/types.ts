@@ -176,6 +176,24 @@ export interface Posting {
   amount: MoneyValue;
 }
 
+/**
+ * The step of a movement a write belongs to (ADR-019). `authorize`, `capture`
+ * and `dispatch` are ordered and move the movement's status forward (stages
+ * may be skipped, going back is a 409 `movement_stage_invalid`); `complete`
+ * and `fail` are accepted at any time before the movement ends and do not
+ * move it.
+ */
+export type MovementStage = "authorize" | "capture" | "dispatch" | "complete" | "fail";
+
+/**
+ * The `movement` object of a tagged write: the movement it belongs to and the
+ * stage it is written in. A movement that ended is a 409 `movement_closed`.
+ */
+export interface MovementRef {
+  id: string;
+  stage: MovementStage;
+}
+
 export interface Transaction {
   id: string;
   ledger_id: string;
@@ -195,6 +213,8 @@ export interface Transaction {
   posting_rule_id?: string | null;
   /** The ledger transfer this transaction is one side of; null for a standalone transaction. */
   transfer_id?: string | null;
+  /** The staged movement and stage this transaction was written under; null when it names none. */
+  movement?: MovementRef | null;
   effective_at: string;
   created_at: string;
   posted_at: string | null;
@@ -228,6 +248,13 @@ export interface TransactionCreateParams {
    * characters. Only with `status: "posted"`. Audited.
    */
   frozen_override?: { reason: string };
+  /**
+   * Writes the transaction as a stage of a staged movement (only with
+   * `status: "posted"`). A posting on a transit account needs one (422
+   * `movement_required`), and a write cannot take the movement's transit
+   * below zero (422 `movement_transit_overdrawn`).
+   */
+  movement?: MovementRef;
 }
 
 // ---- Account entries ------------------------------------------------------
@@ -253,6 +280,8 @@ export interface Hold {
   status: HoldStatus;
   /** The transaction linked on capture; null otherwise. */
   transaction_id?: string | null;
+  /** The staged movement and stage the hold was created under; null when it names none. */
+  movement?: MovementRef | null;
   expires_at?: string;
   metadata?: Metadata;
   created_at: string;
@@ -268,14 +297,24 @@ export interface HoldCreateParams {
   /** When the hold auto-releases; the server defaults to 7 days. */
   expires_at?: string;
   metadata?: MetadataInput;
+  /** Creates the hold as a stage of a staged movement (usually `authorize` or `dispatch`). */
+  movement?: MovementRef;
 }
 
-/** Body of `POST /v1/holds/{id}/capture`; both fields optional. */
+/** Body of `POST /v1/holds/{id}/capture`; every field optional. */
 export interface HoldCaptureParams {
   /** Amount to capture; defaults to the full hold amount (a partial capture releases the rest). */
   amount?: MoneyValue;
   /** Posted transaction to link as the money movement of this capture. */
   transaction_id?: string;
+  /** The movement the hold belongs to and the stage of the capture. */
+  movement?: MovementRef;
+}
+
+/** Body of `POST /v1/holds/{id}/release`; optional. */
+export interface HoldReleaseParams {
+  /** The movement the hold belongs to and the stage of the release. */
+  movement?: MovementRef;
 }
 
 // ---- Accounting periods ---------------------------------------------------
@@ -390,6 +429,8 @@ export interface PostingGroup {
   reference?: string;
   description?: string;
   fx: GroupFX | null;
+  /** The staged movement and stage every member was written under; null when it names none. */
+  movement?: MovementRef | null;
   transactions: Transaction[];
   created_at: string;
 }
@@ -411,6 +452,8 @@ export interface PostingGroupCreateParams {
   /** Shared by every member; the server defaults to now. */
   effective_at?: string;
   fx?: GroupFX;
+  /** Writes every member under the movement and stage; the movement's transit is judged once, after the last one. */
+  movement?: MovementRef;
   /** Two or more single-asset transactions, written atomically. */
   transactions: GroupTransactionParams[];
 }
@@ -464,6 +507,8 @@ export interface PostingEvent {
   amounts: Record<string, string>;
   /** Account role to account id. */
   accounts: Record<string, string>;
+  /** The staged movement and stage the event was booked under; null when it names none. */
+  movement?: MovementRef | null;
   transaction: Transaction;
   created_at: string;
 }
@@ -487,6 +532,12 @@ export interface PostingEventCreateParams {
   accounts?: Record<string, string>;
   /** An active hold this event settles: captured and linked in the same booking, as `hold_id` on a transaction. */
   hold_id?: string;
+  /**
+   * Books the event as a stage of a staged movement. Without `rule_version`,
+   * the rule applied is the latest version that existed when the movement
+   * opened.
+   */
+  movement?: MovementRef;
 }
 
 // ---- Transfers between ledgers --------------------------------------------

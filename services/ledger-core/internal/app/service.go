@@ -308,6 +308,9 @@ type CreateTransactionInput struct {
 	Metadata       map[string]string
 	Postings       []PostingInput
 	HoldID         *uuid.UUID // optional hold captured by this (posted) transaction
+	// Movement names the staged movement the transaction belongs to and the
+	// stage it is written in (ADR-019); it requires status posted.
+	Movement *domain.MovementRef
 	// AdjustsPeriodID makes the transaction an adjustment of that closed
 	// period of the ledger (see domain.CheckPeriod).
 	AdjustsPeriodID *uuid.UUID
@@ -351,6 +354,12 @@ func (s *Service) CreateTransaction(ctx context.Context, tenantID uuid.UUID, in 
 	if in.HoldID != nil && status != domain.TransactionPosted {
 		return domain.Transaction{}, false, fmt.Errorf("%w: hold_id requires status posted", ErrValidation)
 	}
+	if err := validMovementRef(in.Movement); err != nil {
+		return domain.Transaction{}, false, err
+	}
+	if in.Movement != nil && status != domain.TransactionPosted {
+		return domain.Transaction{}, false, fmt.Errorf("%w: movement requires status posted", ErrValidation)
+	}
 	override, err := validFrozenOverride(in.FrozenOverride)
 	if err != nil {
 		return domain.Transaction{}, false, err
@@ -384,6 +393,7 @@ func (s *Service) CreateTransaction(ctx context.Context, tenantID uuid.UUID, in 
 		EffectiveAt:     now,
 		Metadata:        in.Metadata,
 		HoldID:          in.HoldID,
+		Movement:        in.Movement,
 		AdjustsPeriodID: in.AdjustsPeriodID,
 		CreatedAt:       now,
 		Postings:        postings,
@@ -461,6 +471,10 @@ type ReverseTransactionInput struct {
 	// Metadata is copied onto the reversal, e.g. the settlement_id of the batch
 	// the chargeback was deducted in. Checked against the ledger allowlist.
 	Metadata map[string]string
+	// Movement names the movement the reversal is written under and its stage
+	// (ADR-019); a reversal does not inherit the original's. It is required when
+	// the reversal touches a transit account.
+	Movement *domain.MovementRef
 }
 
 // ReverseTransaction creates and posts the mirror transaction, marks the
@@ -481,7 +495,10 @@ func (s *Service) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID
 	if err := domain.ValidateMetadata(in.Metadata); err != nil {
 		return domain.Transaction{}, false, err
 	}
-	return s.store.ReverseTransaction(ctx, tenantID, id, in.IdempotencyKey, in.Reason, override, in.Metadata, s.now())
+	if err := validMovementRef(in.Movement); err != nil {
+		return domain.Transaction{}, false, err
+	}
+	return s.store.ReverseTransaction(ctx, tenantID, id, in.IdempotencyKey, in.Reason, override, in.Metadata, in.Movement, s.now())
 }
 
 // ---- Accounting periods -----------------------------------------------------------
@@ -656,6 +673,9 @@ type CreateHoldInput struct {
 	Amount         money.Amount
 	ExpiresAt      *time.Time
 	Metadata       map[string]string
+	// Movement names the staged movement the hold belongs to and the stage it is
+	// created in (ADR-019).
+	Movement *domain.MovementRef
 }
 
 // CreateHold reserves funds on an account, reducing its available balance
@@ -675,6 +695,9 @@ func (s *Service) CreateHold(ctx context.Context, tenantID uuid.UUID, in CreateH
 		return domain.Hold{}, false, fmt.Errorf("%w: amount must be greater than zero", ErrValidation)
 	}
 	if err := domain.ValidateMetadata(in.Metadata); err != nil {
+		return domain.Hold{}, false, err
+	}
+	if err := validMovementRef(in.Movement); err != nil {
 		return domain.Hold{}, false, err
 	}
 	now := s.now()
@@ -702,6 +725,7 @@ func (s *Service) CreateHold(ctx context.Context, tenantID uuid.UUID, in CreateH
 		ExpiresAt:         expiresAt,
 		ExpiresAtProvided: expiresAtProvided,
 		Metadata:          in.Metadata,
+		Movement:          in.Movement,
 		CreatedAt:         now,
 	}
 	return s.store.CreateHold(ctx, h)
@@ -711,6 +735,9 @@ func (s *Service) CreateHold(ctx context.Context, tenantID uuid.UUID, in CreateH
 type CaptureHoldInput struct {
 	Amount        *money.Amount // defaults to the full hold amount
 	TransactionID *uuid.UUID    // optional posted transaction to link
+	// Movement, when set, must be the movement the hold belongs to; the capture
+	// is then a write of that movement at the stage given (ADR-019).
+	Movement *domain.MovementRef
 }
 
 // CaptureHold finalizes a hold: the held funds are freed and the hold is
@@ -736,12 +763,19 @@ func (s *Service) CaptureHold(ctx context.Context, tenantID, id uuid.UUID, in Ca
 			return domain.Hold{}, fmt.Errorf("%w: capture amount must be greater than zero", ErrValidation)
 		}
 	}
-	return s.store.CaptureHold(ctx, tenantID, id, in.Amount, in.TransactionID, s.now())
+	if err := validMovementRef(in.Movement); err != nil {
+		return domain.Hold{}, err
+	}
+	return s.store.CaptureHold(ctx, tenantID, id, in.Amount, in.TransactionID, in.Movement, s.now())
 }
 
-// ReleaseHold frees the reserved funds without moving money.
-func (s *Service) ReleaseHold(ctx context.Context, tenantID, id uuid.UUID) (domain.Hold, error) {
-	return s.store.ReleaseHold(ctx, tenantID, id, s.now())
+// ReleaseHold frees the reserved funds without moving money. With movement it
+// is a write of that movement (ADR-019), and the hold must belong to it.
+func (s *Service) ReleaseHold(ctx context.Context, tenantID, id uuid.UUID, movement *domain.MovementRef) (domain.Hold, error) {
+	if err := validMovementRef(movement); err != nil {
+		return domain.Hold{}, err
+	}
+	return s.store.ReleaseHold(ctx, tenantID, id, movement, s.now())
 }
 
 // GetHold fetches one hold by id.
@@ -964,7 +998,9 @@ type CreatePostingGroupInput struct {
 	Description    string
 	EffectiveAt    *time.Time // shared by every member
 	FX             *domain.GroupFX
-	Transactions   []GroupTransactionInput
+	// Movement tags every member with the movement and stage (ADR-019).
+	Movement     *domain.MovementRef
+	Transactions []GroupTransactionInput
 }
 
 // CreatePostingGroup builds 2..100 posted single-asset members, keyed
@@ -982,6 +1018,9 @@ func (s *Service) CreatePostingGroup(ctx context.Context, tenantID uuid.UUID, in
 		return domain.PostingGroup{}, false, fmt.Errorf("%w: a group has 2 to %d transactions, got %d",
 			domain.ErrInvalidGroup, domain.MaxGroupMembers, len(in.Transactions))
 	}
+	if err := validMovementRef(in.Movement); err != nil {
+		return domain.PostingGroup{}, false, err
+	}
 	now := s.now()
 	id, err := newID()
 	if err != nil {
@@ -989,7 +1028,7 @@ func (s *Service) CreatePostingGroup(ctx context.Context, tenantID uuid.UUID, in
 	}
 	g := domain.PostingGroup{
 		ID: id, TenantID: tenantID, LedgerID: in.LedgerID, IdempotencyKey: in.IdempotencyKey,
-		Reference: in.Reference, Description: in.Description, FX: in.FX, CreatedAt: now,
+		Reference: in.Reference, Description: in.Description, FX: in.FX, Movement: in.Movement, CreatedAt: now,
 		EffectiveAtProvided: in.EffectiveAt != nil,
 	}
 	effectiveAt := now
@@ -1014,7 +1053,7 @@ func (s *Service) CreatePostingGroup(ctx context.Context, tenantID uuid.UUID, in
 			Reference: m.Reference, Description: m.Description,
 			IdempotencyKey: fmt.Sprintf("%s/%d", in.IdempotencyKey, i+1),
 			Status:         domain.TransactionPosted, EffectiveAt: effectiveAt, EffectiveAtProvided: in.EffectiveAt != nil,
-			PostedAt: &postedAt, PostingGroupID: &id, Metadata: m.Metadata, Postings: postings, CreatedAt: now,
+			PostedAt: &postedAt, PostingGroupID: &id, Movement: in.Movement, Metadata: m.Metadata, Postings: postings, CreatedAt: now,
 		})
 	}
 	if err := domain.ValidateGroupMembers(g.Transactions); err != nil {
@@ -1083,6 +1122,10 @@ type CreatePostingEventInput struct {
 	Metadata       map[string]string
 	Params         domain.EventParams
 	HoldID         *uuid.UUID // optional active hold the posted transaction captures
+	// Movement books the event under a staged movement (ADR-019): its rule is the
+	// latest version that existed when the movement opened, unless RuleVersion
+	// names one.
+	Movement *domain.MovementRef
 }
 
 // CreatePostingEvent books a canonical event through its posting rule: one
@@ -1107,6 +1150,9 @@ func (s *Service) CreatePostingEvent(ctx context.Context, tenantID uuid.UUID, in
 	if err := domain.ValidateMetadata(in.Metadata); err != nil {
 		return fail(err)
 	}
+	if err := validMovementRef(in.Movement); err != nil {
+		return fail(err)
+	}
 	now := s.now()
 	evID, err := newID()
 	if err != nil {
@@ -1120,7 +1166,7 @@ func (s *Service) CreatePostingEvent(ctx context.Context, tenantID uuid.UUID, in
 	t := domain.Transaction{
 		ID: txID, TenantID: tenantID, LedgerID: in.LedgerID, Reference: in.Reference, Description: in.Description,
 		IdempotencyKey: in.IdempotencyKey, Status: domain.TransactionPosted, EffectiveAt: now,
-		PostedAt: &postedAt, Metadata: in.Metadata, CreatedAt: now, HoldID: in.HoldID,
+		PostedAt: &postedAt, Metadata: in.Metadata, CreatedAt: now, HoldID: in.HoldID, Movement: in.Movement,
 	}
 	if in.EffectiveAt != nil {
 		t.EffectiveAt, t.EffectiveAtProvided = in.EffectiveAt.UTC(), true

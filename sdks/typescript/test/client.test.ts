@@ -361,6 +361,55 @@ describe("transactions", () => {
     await lc.transactions.reverse("t1", { idempotencyKey: "cb-2" });
     expect(calls[2]!.body).not.toHaveProperty("metadata");
   });
+
+  it("tagged writes send the movement and omit it when not given", async () => {
+    const mv = { id: "m1", stage: "fail" } as const;
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(201, { id: "r1", status: "posted", movement: mv }),
+      () => json(201, { id: "t2", status: "posted", movement: { id: "m1", stage: "capture" } }),
+      () => json(201, { id: "h1", status: "active", movement: { id: "m1", stage: "authorize" } }),
+      () => json(200, { id: "h1", status: "captured" }),
+      () => json(200, { id: "h1", status: "released" }),
+      () => json(200, { id: "h2", status: "released" }),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const reversed = await lc.transactions.reverse("t1", { idempotencyKey: "undo-1", movement: mv });
+    expect(reversed.movement).toEqual(mv);
+    expect(calls[1]!.body).toMatchObject({ idempotency_key: "undo-1", movement: mv });
+
+    await lc.transactions.create({
+      ledger_id: "l1",
+      idempotencyKey: "cap-1",
+      postings: [],
+      movement: { id: "m1", stage: "capture" },
+    });
+    expect(calls[2]!.body).toMatchObject({ movement: { id: "m1", stage: "capture" } });
+
+    const hold = await lc.holds.create({
+      account_id: "a1",
+      amount: { asset: "USD", amount: "100" },
+      movement: { id: "m1", stage: "authorize" },
+    });
+    expect(hold.movement).toEqual({ id: "m1", stage: "authorize" });
+    expect(calls[3]!.body).toMatchObject({ movement: { id: "m1", stage: "authorize" } });
+
+    await lc.holds.capture("h1", { movement: { id: "m1", stage: "capture" } });
+    expect(calls[4]!.body).toEqual({ movement: { id: "m1", stage: "capture" } });
+
+    await lc.holds.release("h1", { movement: mv });
+    expect(calls[5]!.url).toBe("http://api.test/v1/holds/h1/release");
+    expect(calls[5]!.body).toEqual({ movement: mv });
+    await lc.holds.release("h2");
+    expect(calls[6]!.body).toBeUndefined();
+  });
+
+  it("knows the movement error codes", async () => {
+    const { ERROR_CODES } = await import("../src/errors.js");
+    for (const code of ["movement_stage_invalid", "movement_closed", "movement_required", "movement_transit_overdrawn"]) {
+      expect(ERROR_CODES).toContain(code);
+    }
+  });
 });
 
 describe("webhooks", () => {

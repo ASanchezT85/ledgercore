@@ -289,7 +289,7 @@ func TestRebuildBalancesUnderConcurrentTraffic(t *testing.T) {
 		wg.Add(1)
 		go func(h domain.Hold) {
 			defer wg.Done()
-			_, err := s.ReleaseHold(ctx, f.tenantID, h.ID, time.Now().UTC())
+			_, err := s.ReleaseHold(ctx, f.tenantID, h.ID, nil, time.Now().UTC())
 			errs <- err
 		}(h)
 	}

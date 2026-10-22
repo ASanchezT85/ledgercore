@@ -179,6 +179,26 @@ caller posts, and linking it is what capture does.
 the *simultaneous* capture-and-release pair is **not** covered by an automated
 test. See [`TEST_STRATEGY.md`](oss-transition/TEST_STRATEGY.md#known-gaps).
 
+## Writes under a staged movement
+
+A write that names a movement ([ADR-019](adr/ADR-019-staged-movements.md))
+takes the movement's row `FOR UPDATE` **before anything else**: before the
+ledger, the accounts and the balance rows of a transaction, and before the hold
+a capture or release touches. One order for every path (transaction, hold,
+reversal, event, group, capture, release), so a capture of a hold and a
+transaction that settles the same hold with `hold_id` cannot wait on each other.
+Two consequences:
+
+- The stages of **one** movement serialize: eight payouts racing against a
+  transit that holds three of them let exactly three through, because each sees
+  the others' committed postings when it checks the movement's transit
+  (`TestConcurrentPayoutsCannotOverdrawTransit`), and concurrent writes at
+  different stages end with the movement at the highest one
+  (`TestConcurrentStagesEndAtTheHighest`).
+- Two **different** movements never wait on each other through this lock. They
+  still meet on the shared transit account's balance row, the hot row ADR-019
+  warns about: split transit per provider or per asset if a benchmark shows it.
+
 ## The balance check under concurrency
 
 The double-entry trigger is `DEFERRABLE INITIALLY DEFERRED`, so it evaluates at

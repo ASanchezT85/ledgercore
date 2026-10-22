@@ -1,6 +1,6 @@
 # ADR-019 — Staged movements: one operation, its stages and its own transit
 
-**Status:** accepted (step 1 of 6 implemented; plan below) · **Date:** 2026-10-21 · **Scope:** `services/ledger-core`, one consumer in `services/reconciliation`
+**Status:** accepted (steps 1 and 2 of 6 implemented; plan below) · **Date:** 2026-10-21 · **Scope:** `services/ledger-core`, one consumer in `services/reconciliation`
 
 ## Context
 
@@ -303,6 +303,66 @@ Two variants of (c) were rejected:
    transactions, reverse, posting events and posting groups; status rules;
    movement row lock; attribution and no-overdraw rules; hash chain v6; rule
    versions pinned at open. Needs 6.1 (`hold_id` on posting events) merged.
+   **Done** (migration `0029`). As built, where it differs from or refines the
+   text above:
+   - **Stages** accepted are `authorize`, `capture`, `dispatch`, `complete` and
+     `fail`. `correct` (§4) and `movement.close` arrive with step 3, so today a
+     request that sends them is `400 validation_failed`, and the database check
+     on `movement_stage` is widened by that step's migration.
+   - **The movement row is locked first**, before the ledger, accounts and
+     balance rows, on every path: a tagged transaction, a hold, a reversal, an
+     event and, once for all its members, a posting group. A capture or release
+     of a hold takes the movement lock before the hold's, the order a
+     transaction with `hold_id` uses too, so the two never wait on each other.
+     The status is judged only after the write is known to be acceptable (a
+     hold that expired, or was already settled, moves nothing), and every
+     accepted write stamps `last_stage_at`.
+   - **A group tags every member.** `movement` sits on the group request, not
+     on each member, and each member is stored with it. All members are in the
+     group's ledger, so they are in the movement's. Transit is judged once, after
+     the last member (they commit at the same instant, ADR-013), not member by
+     member.
+   - **Holds.** The hold stores `movement_id` and `movement_stage` (the stage it
+     was created in). Capture and release may carry `movement`; the hold must
+     belong to that movement (`400` otherwise). A hold that belongs to a movement
+     is settled, by capture, release or a transaction with `hold_id`, under that
+     same movement, never outside it or under another; a hold with no movement
+     can be settled by any write.
+   - **A reversal does not inherit the original's movement.** It names one
+     explicitly (stage `fail` before the movement ends, §6), and without one it
+     is `422 movement_required` if it touches a transit account, like any other
+     write.
+   - **Only posted entries carry a movement.** A draft that names one is
+     `400`, and the table refuses it too: a movement accounts for money that
+     moved.
+   - **Attribution (§3) is a database rule**, not only an application check:
+     `BEFORE INSERT` on `postings` refuses a posting on a transit account when
+     its transaction names no movement (`check_violation`, constraint
+     `movement_required`, mapped to `422 movement_required`), so ledger
+     transfers, adjustments and any other writer are covered too.
+   - **No overdraw (§3)** is an application check at the end of each tagged
+     write, under the movement's row lock, derived from the postings (transit
+     accounts of the movement's `posted` and `reversed` transactions, each
+     signed by its normal balance). The account-level overdraft rule still
+     applies on top: with a default (`allow_negative: false`) transit account,
+     a write that would take the whole account below zero is refused as
+     `insufficient_funds` before the per-movement check can speak. A group whose
+     members need the account to dip below zero between them needs a transit
+     account with `allow_negative`.
+   - **Hash chain v6** is as written in §1: `movement=` and `movement_stage=`
+     lines after `transfer=`, version line `ledgercore.entry.v6`
+     ([ledger-hash-chain.md](../ledger-hash-chain.md)).
+   - **Rule versions pinned at open (§6)** use `posting_rules.created_at <=
+     movements.opened_at`. `rule_version` in the event wins. An event type with
+     no rule at `opened_at` is `404`.
+   - **Events.** The posted-transaction outbox payload does not carry the
+     movement yet; the consumers that need it (reconciliation, steps 4 and 5)
+     read `ledger.movement.*`, which step 3 emits.
+   - **Error codes:** `movement_stage_invalid` and `movement_closed` (409),
+     `movement_required` and `movement_transit_overdrawn` (422).
+   - **Not in this step:** `transactions` tagged by ledger transfers (§9, out of
+     scope) and the `GET` filters by movement on transactions, which step 6's
+     figures will need.
 3. **Close and I-14.** `POST /v1/movements/{id}/close` and `movement.close`,
    residual, hold release, `ledger.movement.closed`; `correct` stage with
    reason and audit; `invariants.md` I-14; golden scenario with the remittance
