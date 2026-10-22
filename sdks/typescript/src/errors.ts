@@ -12,6 +12,14 @@ export const ERROR_CODES = [
   "invalid_cursor",
   "unauthorized",
   "forbidden",
+  "signature_missing",
+  "signature_invalid",
+  "timestamp_skew",
+  "nonce_reused",
+  "credential_expired",
+  "credential_revoked",
+  "environment_mismatch",
+  "legacy_credential_retired",
   "not_found",
   "conflict",
   "idempotency_conflict",
@@ -65,7 +73,12 @@ export class LedgerCoreError extends Error {
   }
 }
 
-/** The API key was rejected during token exchange (401 unauthorized). */
+/**
+ * Any 401: the API key was rejected during token exchange, or a signed request
+ * failed authentication (signature_missing, signature_invalid, timestamp_skew,
+ * nonce_reused, credential_expired, credential_revoked, legacy_credential_retired).
+ * environment_mismatch is a 403 and stays a plain LedgerCoreError.
+ */
 export class AuthenticationError extends LedgerCoreError {
   constructor(options: { status: number; code: string; message: string; requestId?: string | null }) {
     super(options);

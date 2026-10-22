@@ -1,6 +1,8 @@
 // Copyright 2025-2026 Alexander J. Sánchez T.
 // SPDX-License-Identifier: MIT
 
+import { createHash, createHmac } from "node:crypto";
+import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LedgerCore } from "../src/client.js";
 import { AuthenticationError, LedgerCoreError } from "../src/errors.js";
@@ -44,6 +46,12 @@ function tokenResponse(token = "jwt-1", expiresIn = 900): Response {
 }
 
 const KEY = "lk_sandbox_test";
+
+// Legacy-key clients warn on construction; keep the legacy tests quiet.
+beforeEach(() => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+});
+afterEach(() => vi.restoreAllMocks());
 
 describe("auth", () => {
   beforeEach(() => vi.useFakeTimers());
@@ -726,6 +734,203 @@ describe("ledgerTransfers", () => {
     const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
     await lc.ledgerTransfers.get("x1");
     expect(calls[1]!.url).toBe("http://api.test/v1/ledger-transfers/x1");
+  });
+});
+
+// ---- API credentials: signed requests (ADR-023) ----------------------------
+
+const AK = "ak_sandbox_TESTVECTORKEY00001";
+// Fake secret from contracts/test-vectors/request-signatures.json.
+const SECRET = "as_sandbox_TESTVECTORSECRETNOTREALxxxxxxxxxxxxxxxxxxxx";
+const NOW_MS = 1_700_000_000_000;
+
+interface Raw {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  body: string | undefined;
+}
+
+/** Records the exact bytes sent; answers every request with `respond`. */
+function rawFetch(respond: (n: number) => Response = () => json(200, { data: [] })) {
+  const calls: Raw[] = [];
+  const fetchMock = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({
+      url: String(input),
+      method: init?.method ?? "GET",
+      headers: { ...(init?.headers as Record<string, string>) },
+      body: init?.body as string | undefined,
+    });
+    return respond(calls.length);
+  }) as typeof fetch;
+  return { fetchMock, calls };
+}
+
+/** Rebuilds the canonical string from what was actually sent, by hand. */
+function canonicalOf(call: Raw): string {
+  const u = new URL(call.url);
+  const sorted = u.search
+    .slice(1)
+    .split("&")
+    .filter(Boolean)
+    .map((p) => p.split("=").map((s) => decodeURIComponent(s.replace(/\+/g, " "))) as [string, string])
+    .sort((a, b) => (a[0] === b[0] ? (a[1] < b[1] ? -1 : 1) : a[0] < b[0] ? -1 : 1))
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join("&");
+  return [
+    "LC1-HMAC-SHA256",
+    call.method,
+    u.host.toLowerCase(),
+    u.pathname,
+    sorted,
+    call.headers["X-Api-Key"],
+    call.headers["X-Timestamp"],
+    call.headers["X-Nonce"],
+    call.headers["Idempotency-Key"] ?? "",
+    createHash("sha256").update(call.body ?? "").digest("hex"),
+  ].join("\n");
+}
+
+const hmac = (canonical: string) => createHmac("sha256", SECRET).update(canonical).digest("hex");
+
+describe("signing mode (apiKey + apiSecret)", () => {
+  it("signs a GET with a query and sends no Authorization or token exchange", async () => {
+    const { fetchMock, calls } = rawFetch();
+    const lc = new LedgerCore({ apiKey: AK, apiSecret: SECRET, baseUrl: "http://api.test", fetch: fetchMock, now: () => NOW_MS });
+    await lc.transactions.list({ ledgerId: "l1", status: "posted", limit: 10 });
+    expect(calls).toHaveLength(1);
+    const c = calls[0]!;
+    expect(c.url).toBe("http://api.test/v1/transactions?ledger_id=l1&status=posted&limit=10");
+    expect(c.headers.Authorization).toBeUndefined();
+    expect(c.headers["X-Api-Key"]).toBe(AK);
+    expect(c.headers["X-Timestamp"]).toBe("1700000000");
+    expect(c.headers["X-Nonce"]).toMatch(/^[A-Za-z0-9_-]{16,64}$/);
+    const canonical = canonicalOf(c);
+    expect(canonical).toBe(
+      `LC1-HMAC-SHA256\nGET\napi.test\n/v1/transactions\nledger_id=l1&limit=10&status=posted\n${AK}\n1700000000\n${c.headers["X-Nonce"]}\n\n${createHash("sha256").update("").digest("hex")}`,
+    );
+    expect(c.headers["X-Signature"]).toBe(hmac(canonical));
+  });
+
+  it("signs the exact JSON body and the Idempotency-Key header of a POST", async () => {
+    const { fetchMock, calls } = rawFetch(() => json(201, { id: "t1" }));
+    const lc = new LedgerCore({ apiKey: AK, apiSecret: SECRET, baseUrl: "https://API.Test:8443/", fetch: fetchMock, now: () => NOW_MS + 999 });
+    await lc.transactions.create({ ledger_id: "l1", description: "Cuentas ñandú — 日本", postings: [], idempotencyKey: "dep-1" });
+    // The internal path that also sets the Idempotency-Key header.
+    await (lc as unknown as { request: (p: string, o: object) => Promise<unknown> }).request("/v1/holds", {
+      method: "POST",
+      body: { a: 1 },
+      idempotencyKey: "hdr-1",
+    });
+    const [post, hdr] = calls as [Raw, Raw];
+    expect(post.url).toBe("https://api.test:8443/v1/transactions");
+    expect(post.body).toContain("Cuentas ñandú — 日本");
+    expect(post.headers["X-Timestamp"]).toBe("1700000000");
+    expect(post.headers["X-Signature"]).toBe(hmac(canonicalOf(post)));
+    expect(hdr.headers["Idempotency-Key"]).toBe("hdr-1");
+    expect(canonicalOf(hdr).split("\n")[8]).toBe("hdr-1");
+    expect(hdr.headers["X-Signature"]).toBe(hmac(canonicalOf(hdr)));
+  });
+
+  it("uses a fresh nonce and timestamp on every attempt", async () => {
+    let now = NOW_MS;
+    const { fetchMock, calls } = rawFetch();
+    const lc = new LedgerCore({ apiKey: AK, apiSecret: SECRET, baseUrl: "http://api.test", fetch: fetchMock, now: () => now });
+    await lc.ledgers.list();
+    now += 2000;
+    await lc.ledgers.list();
+    expect(calls[0]!.headers["X-Nonce"]).not.toBe(calls[1]!.headers["X-Nonce"]);
+    expect(calls[0]!.headers["X-Timestamp"]).toBe("1700000000");
+    expect(calls[1]!.headers["X-Timestamp"]).toBe("1700000002");
+    expect(calls[0]!.headers["X-Signature"]).not.toBe(calls[1]!.headers["X-Signature"]);
+  });
+
+  it("does not retry a 401 and surfaces the typed error", async () => {
+    const { fetchMock, calls } = rawFetch(() =>
+      json(401, { error: { code: "timestamp_skew", message: "clock off", request_id: "r9" } }),
+    );
+    const lc = new LedgerCore({ apiKey: AK, apiSecret: SECRET, baseUrl: "http://api.test", fetch: fetchMock });
+    const err = await lc.ledgers.list().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AuthenticationError);
+    expect(err).toMatchObject({ status: 401, code: "timestamp_skew", requestId: "r9" });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("environment_mismatch is a 403 LedgerCoreError", async () => {
+    const { fetchMock } = rawFetch(() =>
+      json(403, { error: { code: "environment_mismatch", message: "sandbox key on live", request_id: "r8" } }),
+    );
+    const lc = new LedgerCore({ apiKey: AK, apiSecret: SECRET, baseUrl: "http://api.test", fetch: fetchMock });
+    const err = await lc.ledgers.list().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LedgerCoreError);
+    expect(err).not.toBeInstanceOf(AuthenticationError);
+    expect(err).toMatchObject({ status: 403, code: "environment_mismatch" });
+  });
+
+  it("never exposes the secret in errors, strings or serialization", async () => {
+    const { fetchMock } = rawFetch(() =>
+      json(401, { error: { code: "signature_invalid", message: "bad signature", request_id: "r7" } }),
+    );
+    const lc = new LedgerCore({ apiKey: AK, apiSecret: SECRET, baseUrl: "http://api.test", fetch: fetchMock });
+    const err = (await lc.ledgers.list().catch((e: unknown) => e)) as Error;
+    for (const text of [err.message, String(err), JSON.stringify(err), JSON.stringify(lc), inspect(lc, { depth: 5 })]) {
+      expect(text).not.toContain(SECRET);
+    }
+    const down = new LedgerCore({
+      apiKey: AK,
+      apiSecret: SECRET,
+      baseUrl: "http://api.test",
+      fetch: (async () => {
+        throw new Error("down");
+      }) as typeof fetch,
+    });
+    const connErr = (await down.ledgers.list().catch((e: unknown) => e)) as Error;
+    expect(`${connErr.message} ${String(connErr)}`).not.toContain(SECRET);
+  });
+});
+
+describe("constructor credential checks", () => {
+  const message = (opts: ConstructorParameters<typeof LedgerCore>[0]) => {
+    try {
+      new LedgerCore(opts);
+    } catch (e) {
+      expect(e).toBeInstanceOf(TypeError);
+      return (e as Error).message;
+    }
+    throw new Error("expected the constructor to throw");
+  };
+
+  it("rejects a secret without an ak_ key", () => {
+    expect(message({ apiKey: "lk_sandbox_x", apiSecret: SECRET })).not.toContain(SECRET);
+  });
+
+  it("rejects an ak_ key without its secret", () => {
+    expect(message({ apiKey: AK })).toMatch(/apiSecret/);
+    expect(message({ apiKey: AK, apiSecret: "" })).toMatch(/apiSecret/);
+  });
+});
+
+describe("legacy lk_ keys", () => {
+  it("still exchange a token, and warn exactly once per client", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse("jwt-1"),
+      () => json(200, { data: [] }),
+      () => json(200, { data: [] }),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    await lc.ledgers.list();
+    await lc.ledgers.list();
+    expect(calls[1]!.headers.Authorization).toBe("Bearer jwt-1");
+    expect(calls[1]!.headers["X-Signature"]).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).toMatch(/2027-02-01/);
+  });
+
+  it("does not warn in signing mode", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    new LedgerCore({ apiKey: AK, apiSecret: SECRET });
+    expect(warn).not.toHaveBeenCalled();
   });
 });
 

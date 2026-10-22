@@ -16,7 +16,7 @@ composer require ledgercore/sdk
 use LedgerCore\LedgerCore;
 use LedgerCore\Money;
 
-$lc = new LedgerCore(['api_key' => 'lk_sandbox_...', 'base_url' => 'http://localhost:8080']);
+$lc = new LedgerCore(['api_key' => 'ak_sandbox_...', 'api_secret' => 'as_sandbox_...', 'base_url' => 'http://localhost:8080']);
 $ledger = $lc->ledgers->create(['name' => 'main']);
 $wallet = $lc->accounts->create(['ledger_id' => $ledger['id'], 'name' => 'customer:42:wallet', 'type' => 'liability', 'normal_balance' => 'CREDIT']);
 $txn = $lc->transactions->create(['ledger_id' => $ledger['id'], 'postings' => [/* débitos = créditos */]]);
@@ -24,7 +24,9 @@ $txn = $lc->transactions->create(['ledger_id' => $ledger['id'], 'postings' => [/
 
 ### Autenticación
 
-Le pasas tu API key (`lk_sandbox_...` / `lk_live_...`) y el SDK gestiona todo lo demás: la intercambia por un JWT EdDSA de 15 minutos (`POST /v1/auth/token`), lo cachea, lo renueva solo cuando quedan <60 s de validez y reintenta una única vez con token fresco si la API responde 401.
+Le pasas tu credencial de API (`api_key` `ak_<env>_...` + `api_secret` `as_<env>_...`) y el SDK **firma cada request** con HMAC-SHA256 (ADR-023): headers `X-Api-Key`, `X-Timestamp`, `X-Nonce` y `X-Signature`, con un nonce y un timestamp nuevos en cada intento. El secreto nunca viaja ni se imprime. Tu reloj debe estar a menos de 300 s del servidor y un nonce jamás se reutiliza (el SDK genera uno aleatorio por request). El `api_secret` se muestra **una sola vez** al crear la credencial. Sin token JWT ni reintento ante 401: el error tipado (`AuthenticationException`) se propaga.
+
+**Deprecado:** la API key vieja `lk_...` (sin `api_secret`) sigue funcionando con intercambio de token (`POST /v1/auth/token`, JWT de 15 minutos) pero emite un `E_USER_DEPRECATED` por instancia y **deja de funcionar el 2027-02-01** (`legacy_credential_retired`).
 
 ### Dinero
 
@@ -68,7 +70,7 @@ foreach ($lc->transactions->listAll($ledgerId) as $txn) { /* ... */ }
 
 ### Errores
 
-Toda respuesta no-2xx lanza `LedgerCore\Exception\LedgerCoreException` con `status`, `errorCode` y `requestId` (de `error.request_id`, siempre presente). Catálogo estable en `LedgerCore\ErrorCode` (`ErrorCode::ALL`): `validation_failed`, `invalid_cursor`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `idempotency_conflict`, `unbalanced_transaction`, `insufficient_funds`, `rate_limited`, `service_unavailable`, `internal`. Credenciales rechazadas → `AuthenticationException`; red caída → `ConnectionException`.
+Toda respuesta no-2xx lanza `LedgerCore\Exception\LedgerCoreException` con `status`, `errorCode` y `requestId` (de `error.request_id`, siempre presente). Catálogo estable en `LedgerCore\ErrorCode` (`ErrorCode::ALL`): `validation_failed`, `invalid_cursor`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `idempotency_conflict`, `unbalanced_transaction`, `insufficient_funds`, `rate_limited`, `service_unavailable`, `internal` y los de firma (`signature_missing`, `signature_invalid`, `timestamp_skew`, `nonce_reused`, `credential_expired`, `credential_revoked`, `environment_mismatch`, `legacy_credential_retired`). Credenciales rechazadas → `AuthenticationException`; red caída → `ConnectionException`.
 
 ### Superficie completa
 
@@ -95,17 +97,18 @@ composer require ledgercore/sdk
 use LedgerCore\LedgerCore;
 use LedgerCore\Money;
 
-$lc = new LedgerCore(['api_key' => 'lk_sandbox_...']);
+$lc = new LedgerCore(['api_key' => 'ak_sandbox_...', 'api_secret' => 'as_sandbox_...']);
 $ledger = $lc->ledgers->create(['name' => 'main']);
 $wallet = $lc->accounts->create(['ledger_id' => $ledger['id'], 'name' => 'customer:42:wallet', 'type' => 'liability', 'normal_balance' => 'CREDIT']);
 $txn = $lc->transactions->create(['ledger_id' => $ledger['id'], 'postings' => [/* debits = credits */]]);
 ```
 
-- **Auth is handled for you**: the API key is exchanged for a 15-minute EdDSA JWT, cached, renewed under 60 s of remaining validity, and retried once on 401.
+- **Every request is signed for you** (ADR-023): pass `api_key` (`ak_<env>_...`) and `api_secret` (`as_<env>_...`) and the SDK adds `X-Api-Key`, `X-Timestamp`, `X-Nonce` and `X-Signature` (HMAC-SHA256 over method, host, path, query, idempotency key and body) with a fresh timestamp and nonce on every attempt. No token exchange, no `Authorization` header, and the secret never leaves your process. Your clock must be within 300 s of the server's; a nonce is single-use (the SDK generates a random one per request, never reuse one by hand). The secret is shown **once**, when the credential is created: store it in your secret manager. Rejections surface as `AuthenticationException` with a stable code (`signature_missing`, `signature_invalid`, `timestamp_skew`, `nonce_reused`, `credential_expired`, `credential_revoked`, `environment_mismatch`); a 401 is not retried.
+- **Legacy `lk_` keys are deprecated**: a bare `lk_...` key (no `api_secret`) still works through token exchange (15-minute JWT, renewed under 60 s, retried once on 401) but raises one `E_USER_DEPRECATED` per client instance and **stops working on 2027-02-01** (`legacy_credential_retired`). Migrate by creating an API credential and passing both parts.
 - **Money is always strings** in minor units: `Money::fromDecimal('100.50', 'USD', 2)` → `"10050"`; `Money::toDecimal` goes back. No silent rounding.
 - **Idempotency first-class**: pass `idempotency_key` to `transactions->create` or let the SDK generate a UUID v4; retries never duplicate money.
 - **Pagination everywhere**: every collection answers `['data', 'next_cursor']` (default 50, max 200, `next_cursor` null on the last page); `list($limit, $cursor)` plus `listAll()` generators on every collection.
 - **Webhooks**: `Webhook::verifySignature($rawBody, $header, $secret)` verifies `X-LedgerCore-Signature` in constant time with a 5-minute replay window; multiple `v1` entries (secret rotation, `previous_secret_expires_at` grace) verify if ANY matches.
-- **Typed exceptions**: non-2xx → `LedgerCoreException { status, errorCode, requestId }` with a stable code catalog in `LedgerCore\ErrorCode` (`validation_failed`, `invalid_cursor`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `idempotency_conflict`, `unbalanced_transaction`, `insufficient_funds`, `rate_limited`, `service_unavailable`, `internal`); bad credentials → `AuthenticationException`; network → `ConnectionException`.
+- **Typed exceptions**: non-2xx → `LedgerCoreException { status, errorCode, requestId }` with a stable code catalog in `LedgerCore\ErrorCode` (`validation_failed`, `invalid_cursor`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `idempotency_conflict`, `unbalanced_transaction`, `insufficient_funds`, `rate_limited`, the signature codes above, `service_unavailable`, `internal`); bad credentials → `AuthenticationException`; network → `ConnectionException`.
 
 Full surface: `ledgers`, `accounts` (incl. `entries`), `transactions` (create/list/get/post/reverse), `holds`, `periods`, `adjustmentRequests`, `fxQuotes`, `postingGroups`, `postingRules`, `postingEvents`, `ledgerTransfers`, `movements` (open/get/list), `statements->get`, `trialBalance->get`, `providerPositions->get`, `webhooks` (subscriptions CRUD, deliveries, signature verification).
