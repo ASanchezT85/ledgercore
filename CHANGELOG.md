@@ -9,6 +9,13 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Hot-account benchmark** (ledger-core, roadmap 6.28). `cmd/bench` gains
+  `-scenarios` and `-shards` plus the `provider-hot` and `provider-sharded`
+  scenarios; `scripts/bench-hot-account.sh` runs them against a throwaway
+  ledger-core and PostgreSQL in Docker. `docs/benchmark.md` records the
+  measurement, the bottleneck (the account row, then the journal lock) and how
+  to shard a provider account.
+
 - **Country by IP, offline** (identity, roadmap 7.8). `internal/geoip` reads an
   IPinfo Lite MMDB from `LEDGERCORE_GEOIP_DB` (no call per request, cached,
   "unknown" for private, unlisted or malformed addresses and when the file is
