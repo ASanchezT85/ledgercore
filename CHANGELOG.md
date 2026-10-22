@@ -144,6 +144,15 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Metadata on reversals** (ledger-core, roadmap 6.14). `POST
+  /v1/transactions/{id}/reverse` accepts `metadata`, checked like a transaction's
+  (scalars, no personal data, the ledger's `transaction_keys` allowlist). It is
+  stored on the reversal, emitted in `ledger.transaction.reversed` (new optional
+  `metadata` field), and part of the idempotency fingerprint through an
+  `omitempty` field: a retry with other metadata under the same key is a 409, and
+  reversals without `metadata` keep their fingerprint. A chargeback can now carry
+  the `settlement_id` of the batch it was deducted in, so reconciliation finds it.
+  The TypeScript and PHP SDKs expose the field on `transactions.reverse`.
 - **Staged movements, step 1: the movement object** (ledger-core, roadmap 6.36,
   [ADR-019](docs/adr/ADR-019-staged-movements.md)). A movement is one operation
   of the tenant (a remittance, a payroll run) in one ledger, from the moment it
