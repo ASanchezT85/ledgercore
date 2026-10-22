@@ -37,7 +37,9 @@ func newTraceBook() *traceBook {
 func (b *traceBook) add(path string, typ AccountType, fc FundClass, transit bool) {
 	id := uuid.New()
 	b.ids[path] = id
-	b.accts[id] = TraceAccount{Path: path, Type: typ, FundClass: fc, Transit: transit}
+	p, _ := ProviderOf(path, nil)
+	cp, _ := ClaimProviderOf(path)
+	b.accts[id] = TraceAccount{Path: path, Provider: p, ClaimProvider: cp, Type: typ, FundClass: fc, Transit: transit}
 }
 
 type tleg struct {

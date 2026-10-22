@@ -517,6 +517,7 @@ type createAccountRequest struct {
 	Liquidity     *string      `json:"liquidity"`
 	Transit       bool         `json:"transit"`
 	Suspense      bool         `json:"suspense"`
+	Provider      *string      `json:"provider"`
 	Metadata      metadataBody `json:"metadata"`
 }
 
@@ -550,6 +551,7 @@ func (h *handler) createAccount(w http.ResponseWriter, r *http.Request) {
 		Liquidity:     liquidityIn(req.Liquidity),
 		Transit:       req.Transit,
 		Suspense:      req.Suspense,
+		Provider:      req.Provider,
 		Metadata:      md,
 	})
 	if err != nil {

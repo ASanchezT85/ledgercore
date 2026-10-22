@@ -28,7 +28,8 @@ type exposureFixture struct {
 
 func (f exposureFixture) account(t *testing.T, s *Store, path string, typ domain.AccountType, nb domain.NormalBalance, fc domain.FundClass) domain.Account {
 	t.Helper()
-	a := domain.Account{ID: uuid.New(), TenantID: f.tenantID, LedgerID: f.ledger.ID, Name: path, Path: path,
+	provider, _ := domain.ProviderOf(path, nil)
+	a := domain.Account{ID: uuid.New(), TenantID: f.tenantID, LedgerID: f.ledger.ID, Name: path, Path: path, Provider: provider,
 		Type: typ, NormalBalance: nb, FundClass: fc, Status: "active", CreatedAt: time.Now().UTC(),
 		AllowNegative: typ == domain.AccountAsset} // a custody that goes negative is what the check exists to catch
 	if _, err := s.CreateAccount(context.Background(), a); err != nil {

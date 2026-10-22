@@ -289,6 +289,8 @@ type accountView struct {
 	Liquidity     string            `json:"liquidity"`
 	Transit       bool              `json:"transit"`
 	Suspense      bool              `json:"suspense"`
+	Provider      string            `json:"provider,omitempty"`
+	ClaimProvider string            `json:"claim_provider,omitempty"`
 	Postable      bool              `json:"postable"`
 	Metadata      map[string]string `json:"metadata"`
 	CreatedAt     time.Time         `json:"created_at"`
@@ -314,6 +316,8 @@ func newAccountView(a domain.Account) accountView {
 		Liquidity:     string(a.Liquidity),
 		Transit:       a.Transit,
 		Suspense:      a.Suspense,
+		Provider:      a.Provider,
+		ClaimProvider: a.ClaimProvider,
 		Postable:      a.Postable,
 		Metadata:      orEmpty(a.Metadata),
 		CreatedAt:     a.CreatedAt,

@@ -57,9 +57,10 @@ func setAccountStatus(t *testing.T, pool *pgxpool.Pool, f fixture, a domain.Acco
 
 func extraAccount(t *testing.T, s *Store, f fixture, name string, typ domain.AccountType, nb domain.NormalBalance, allowNegative bool) domain.Account {
 	t.Helper()
+	provider, _ := domain.ProviderOf(name, nil) // the inference CreateAccount applies
 	a := domain.Account{
 		ID: uuid.New(), TenantID: f.tenantID, LedgerID: f.ledger.ID,
-		Name: name, Path: name, Type: typ, NormalBalance: nb,
+		Name: name, Path: name, Provider: provider, Type: typ, NormalBalance: nb,
 		Status: domain.AccountActive, AllowNegative: allowNegative, CreatedAt: time.Now().UTC(),
 	}
 	if _, err := s.CreateAccount(context.Background(), a); err != nil {
