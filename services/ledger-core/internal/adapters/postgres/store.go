@@ -419,18 +419,9 @@ func lockLedgerPolicy(ctx context.Context, tx pgx.Tx, ledgerID uuid.UUID, mode s
 // it could then never move them again.
 func (s *Store) CreateAccount(ctx context.Context, a domain.Account) (domain.Account, error) {
 	var out domain.Account
-	liquidity := a.Liquidity
-	if liquidity == "" {
-		liquidity = domain.LiquidityLiquid
-	}
-	fundClass := a.FundClass
-	if fundClass == "" {
-		fundClass = domain.DefaultFundClass(a.Type)
-	}
 	err := pgxutil.WithTenantTx(ctx, s.pool, a.TenantID, func(tx pgx.Tx) error {
-		ancestors := domain.AncestorPaths(a.Path)
 		mode := "KEY SHARE"
-		if len(ancestors) > 0 {
+		if len(domain.AncestorPaths(a.Path)) > 0 {
 			mode = "UPDATE"
 		}
 		policy, err := lockLedgerPolicy(ctx, tx, a.LedgerID, mode)
@@ -440,34 +431,48 @@ func (s *Store) CreateAccount(ctx context.Context, a domain.Account) (domain.Acc
 		if err := domain.CheckAllowedKeys(a.Metadata, policy.AccountKeys); err != nil {
 			return err
 		}
-		if len(ancestors) > 0 {
-			var busy string
-			err := tx.QueryRow(ctx, `
-				SELECT a.path FROM accounts a
-				WHERE a.ledger_id = $1 AND a.path = ANY($2)
-				  AND (EXISTS (SELECT 1 FROM postings p WHERE p.account_id = a.id)
-				       OR EXISTS (SELECT 1 FROM holds h WHERE h.account_id = a.id AND h.status = 'active'))
-				ORDER BY length(a.path)
-				LIMIT 1`, a.LedgerID, ancestors).Scan(&busy)
-			if err == nil {
-				return fmt.Errorf("%w: %s cannot become a parent of %s", domain.ErrParentHasActivity, busy, a.Path)
-			}
-			if !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-		}
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO accounts (id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, fund_class, liquidity, transit, metadata, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-			a.ID, a.TenantID, a.LedgerID, a.Name, a.Path, string(a.Type), string(a.NormalBalance),
-			a.Status, a.AllowNegative, string(fundClass), string(liquidity), a.Transit, meta(a.Metadata), a.CreatedAt); err != nil {
-			return err
-		}
-		created, err := getAccountTx(ctx, tx, a.ID)
-		out = created
+		out, err = insertAccountTx(ctx, tx, a)
 		return err
 	})
 	return out, mapErr(err)
+}
+
+// insertAccountTx inserts a under a ledger lock the caller holds (FOR UPDATE
+// when the path has ancestors), refusing to turn an account with postings or
+// active holds into a parent.
+func insertAccountTx(ctx context.Context, tx pgx.Tx, a domain.Account) (domain.Account, error) {
+	liquidity := a.Liquidity
+	if liquidity == "" {
+		liquidity = domain.LiquidityLiquid
+	}
+	fundClass := a.FundClass
+	if fundClass == "" {
+		fundClass = domain.DefaultFundClass(a.Type)
+	}
+	if ancestors := domain.AncestorPaths(a.Path); len(ancestors) > 0 {
+		var busy string
+		err := tx.QueryRow(ctx, `
+			SELECT a.path FROM accounts a
+			WHERE a.ledger_id = $1 AND a.path = ANY($2)
+			  AND (EXISTS (SELECT 1 FROM postings p WHERE p.account_id = a.id)
+			       OR EXISTS (SELECT 1 FROM holds h WHERE h.account_id = a.id AND h.status = 'active'))
+			ORDER BY length(a.path)
+			LIMIT 1`, a.LedgerID, ancestors).Scan(&busy)
+		if err == nil {
+			return domain.Account{}, fmt.Errorf("%w: %s cannot become a parent of %s", domain.ErrParentHasActivity, busy, a.Path)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return domain.Account{}, err
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO accounts (id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, fund_class, liquidity, transit, metadata, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+		a.ID, a.TenantID, a.LedgerID, a.Name, a.Path, string(a.Type), string(a.NormalBalance),
+		a.Status, a.AllowNegative, string(fundClass), string(liquidity), a.Transit, meta(a.Metadata), a.CreatedAt); err != nil {
+		return domain.Account{}, err
+	}
+	return getAccountTx(ctx, tx, a.ID)
 }
 
 // accountColumns selects an account row from an unaliased `accounts`. The
@@ -681,9 +686,25 @@ func (s *Store) FreezeProvider(ctx context.Context, tenantID, ledgerID uuid.UUID
 	var out []domain.Account
 	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
 		// Under the ledger lock no account appears (or turns into a parent)
-		// between the selection and the row locks.
-		if err := lockLedger(ctx, tx, ledgerID, "KEY SHARE"); err != nil {
+		// between the selection and the row locks, and the rule cannot change
+		// (SetLossAllocation takes the ledger FOR UPDATE).
+		var rule string
+		err := tx.QueryRow(ctx, `SELECT COALESCE(loss_allocation, '') FROM ledgers WHERE id = $1 FOR KEY SHARE`, ledgerID).Scan(&rule)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("ledger %s: %w", ledgerID, app.ErrNotFound)
+		}
+		if err != nil {
 			return err
+		}
+		// Under by_provider the freeze also moves the holders' traced portions
+		// at P (ADR-020 §4). The ledger FOR UPDATE waits for the writes in
+		// flight and keeps new ones out until commit, so the fold and the move
+		// see the same books.
+		claim := !c.Unfreeze && domain.LossAllocation(rule) == domain.LossByProvider
+		if claim {
+			if err := lockLedger(ctx, tx, ledgerID, "UPDATE"); err != nil {
+				return err
+			}
 		}
 		rows, err := tx.Query(ctx, `SELECT `+accountColumns+` FROM accounts
 			WHERE ledger_id = $1 AND type IN ('asset', 'liability')`, ledgerID)
@@ -713,9 +734,127 @@ func (s *Store) FreezeProvider(ctx context.Context, tenantID, ledgerID uuid.UUID
 			return err
 		}
 		out, err = freezeLocked(ctx, tx, tenantID, locked, c, now, map[string]any{"provider": provider, "ledger_id": ledgerID})
+		if err != nil || !claim {
+			return err
+		}
+		claims, err := moveProviderClaimsTx(ctx, tx, tenantID, ledgerID, provider, c, now)
+		out = append(out, claims...)
 		return err
 	})
 	return out, mapErr(err)
+}
+
+// moveProviderClaimsTx moves each holder's traced portion at P out of its
+// wallet into liabilities:holder:<h>:provider_claim:<P> (created when
+// missing) in one transaction, and freezes the claim accounts (6.26, ADR-020
+// §4). The wallet legs come from the holder's postable customer liabilities,
+// available first, each capped at what it has free of holds; held money stays
+// where it is. The transaction carries the freeze reason as frozen_override,
+// so a holder frozen on its own is moved too. The caller holds the ledger FOR
+// UPDATE. Returns the claim accounts after the freeze.
+func moveProviderClaimsTx(ctx context.Context, tx pgx.Tx, tenantID, ledgerID uuid.UUID, provider string, c domain.FreezeChange, now time.Time) ([]domain.Account, error) {
+	accts, postings, err := providerTraceTx(ctx, tx, ledgerID, nil)
+	if err != nil {
+		return nil, err
+	}
+	claims := domain.TracedClaims(accts, postings, provider)
+	if len(claims) == 0 {
+		return nil, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT `+accountColumns+` FROM accounts
+		WHERE ledger_id = $1 AND type = 'liability' AND fund_class = 'customer' AND NOT transit ORDER BY path`, ledgerID)
+	if err != nil {
+		return nil, err
+	}
+	wallets := map[string][]domain.Account{}
+	for rows.Next() {
+		a, err := scanAccount(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		_, isProvider := domain.ProviderOf(a.Path, a.Metadata)
+		_, isClaim := domain.ClaimProviderOf(a.Path)
+		h, named := domain.HolderOf(a.Path, a.Metadata)
+		if a.Postable && named && !isProvider && !isClaim {
+			wallets[h] = append(wallets[h], a)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, ws := range wallets {
+		sort.SliceStable(ws, func(i, j int) bool {
+			return strings.HasSuffix(ws[i].Path, ":available") && !strings.HasSuffix(ws[j].Path, ":available")
+		})
+	}
+	var legs []domain.Posting
+	claimAccts := map[string]domain.Account{}
+	for _, cl := range claims {
+		left := cl.Amount
+		for _, w := range wallets[cl.Holder] {
+			bals, err := loadOwnBalancesTx(ctx, tx, w.ID)
+			if err != nil {
+				return nil, err
+			}
+			for _, b := range bals {
+				if take := min(left, b.Available(w.NormalBalance)); b.Asset == cl.Asset && take > 0 {
+					legs = append(legs, domain.Posting{ID: uuid.New(), AccountID: w.ID, Direction: domain.DirectionDebit,
+						Amount: money.Amount{Asset: cl.Asset, Units: take}})
+					left -= take
+				}
+			}
+		}
+		moved := cl.Amount - left
+		if moved == 0 {
+			continue
+		}
+		ca, ok := claimAccts[cl.Holder]
+		if !ok {
+			if ca, err = providerClaimAccountTx(ctx, tx, tenantID, ledgerID, cl.Holder, provider, now); err != nil {
+				return nil, err
+			}
+			claimAccts[cl.Holder] = ca
+		}
+		legs = append(legs, domain.Posting{ID: uuid.New(), AccountID: ca.ID, Direction: domain.DirectionCredit,
+			Amount: money.Amount{Asset: cl.Asset, Units: moved}})
+	}
+	if len(legs) == 0 {
+		return nil, nil
+	}
+	t := domain.Transaction{ID: uuid.New(), TenantID: tenantID, LedgerID: ledgerID,
+		Reference: "provider_claim:" + provider, Description: "freeze of provider " + provider + ": " + c.Reason,
+		Status: domain.TransactionPosted, EffectiveAt: now, PostedAt: &now, CreatedAt: now,
+		Postings: legs, FrozenOverrideReason: c.Reason}
+	t.IdempotencyKey = "provider_claim:" + t.ID.String()
+	if _, _, err := createTransactionTx(ctx, tx, t, transactionFingerprint(t), txOpts{}); err != nil {
+		return nil, err
+	}
+	ids := make([]uuid.UUID, 0, len(claimAccts))
+	for _, a := range claimAccts {
+		ids = append(ids, a.ID)
+	}
+	locked, err := lockAccountsInOrder(ctx, tx, ids)
+	if err != nil {
+		return nil, err
+	}
+	return freezeLocked(ctx, tx, tenantID, locked,
+		domain.FreezeChange{Mode: domain.FreezeAll, Reason: c.Reason, CaseRef: c.CaseRef}, now,
+		map[string]any{"provider": provider, "ledger_id": ledgerID, "provider_claim": true})
+}
+
+// providerClaimAccountTx returns holder h's provider_claim account for P,
+// creating it (customer-class liability) when the ledger has none.
+func providerClaimAccountTx(ctx context.Context, tx pgx.Tx, tenantID, ledgerID uuid.UUID, holder, provider string, now time.Time) (domain.Account, error) {
+	path := domain.ProviderClaimPath(holder, provider)
+	a, err := scanAccount(tx.QueryRow(ctx, `SELECT `+accountColumns+` FROM accounts WHERE ledger_id = $1 AND path = $2`, ledgerID, path))
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return a, err
+	}
+	return insertAccountTx(ctx, tx, domain.Account{ID: uuid.New(), TenantID: tenantID, LedgerID: ledgerID, Name: path, Path: path,
+		Type: domain.AccountLiability, NormalBalance: domain.NormalCredit, Status: "active",
+		FundClass: domain.FundCustomer, CreatedAt: now})
 }
 
 // ProviderCustody returns the one account that is P's custody in the ledger: a
@@ -3176,9 +3315,22 @@ func (s *Store) ProviderExposureData(ctx context.Context, tenantID, ledgerID uui
 // reversed transactions in commit order (journal_number), with effective_at <=
 // asOf when set. Account attributes are today's.
 func (s *Store) ProviderTrace(ctx context.Context, tenantID, ledgerID uuid.UUID, asOf *time.Time) (map[uuid.UUID]domain.TraceAccount, []domain.TracePosting, error) {
+	var (
+		accts    map[uuid.UUID]domain.TraceAccount
+		postings []domain.TracePosting
+	)
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		var err error
+		accts, postings, err = providerTraceTx(ctx, tx, ledgerID, asOf)
+		return err
+	})
+	return accts, postings, err
+}
+
+func providerTraceTx(ctx context.Context, tx pgx.Tx, ledgerID uuid.UUID, asOf *time.Time) (map[uuid.UUID]domain.TraceAccount, []domain.TracePosting, error) {
 	accts := map[uuid.UUID]domain.TraceAccount{}
 	var postings []domain.TracePosting
-	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+	err := func() error {
 		rows, err := tx.Query(ctx, `SELECT id, path, metadata, type, fund_class, transit FROM accounts WHERE ledger_id = $1`, ledgerID)
 		if err != nil {
 			return err
@@ -3217,7 +3369,7 @@ func (s *Store) ProviderTrace(ctx context.Context, tenantID, ledgerID uuid.UUID,
 			postings = append(postings, p)
 		}
 		return rows.Err()
-	})
+	}()
 	return accts, postings, err
 }
 

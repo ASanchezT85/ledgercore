@@ -5,6 +5,7 @@ package domain
 
 import (
 	"sort"
+	"strings"
 
 	"github.com/google/uuid"
 )
@@ -41,7 +42,37 @@ const unplaced = ""
 
 // transitBucket prefixes the bucket of one movement's transit: each movement
 // carries its own portions, so two movements on one transit account never mix.
+// A bucket name is the holder up to the first NUL; a transit has none.
 const transitBucket = "\x00transit:"
+
+// claimBucket follows the holder in the bucket of its provider_claim:<P>
+// accounts (6.26): they hold only P's portion, apart from the wallet.
+const claimBucket = "\x00claim:"
+
+// ProviderClaimPath is the account that holds holder h's claim on provider p
+// once p is frozen under by_provider (ADR-020 §4): a customer liability in the
+// holder's subtree.
+func ProviderClaimPath(holder, provider string) string {
+	return "liabilities:holder:" + holder + ":provider_claim:" + provider
+}
+
+// ClaimProviderOf extracts p from a path with a provider_claim:<p> segment.
+func ClaimProviderOf(path string) (string, bool) {
+	segs := strings.FieldsFunc(path, func(r rune) bool { return r == ':' || r == '/' })
+	for i := 0; i+1 < len(segs); i++ {
+		if strings.EqualFold(segs[i], "provider_claim") && segs[i+1] != "" {
+			return strings.ToLower(segs[i+1]), true
+		}
+	}
+	return "", false
+}
+
+func holderOfBucket(b string) string {
+	if i := strings.IndexByte(b, 0); i >= 0 {
+		return b[:i]
+	}
+	return b
+}
 
 type traceRole struct {
 	provider string // set for a customer-class asset of a provider
@@ -61,6 +92,9 @@ func roleOf(a TraceAccount, movement uuid.UUID) traceRole {
 		return traceRole{bucket: transitBucket + movement.String(), isBucket: true}
 	case a.Type == AccountLiability && !isProvider:
 		h, _ := HolderOf(a.Path, a.Metadata)
+		if p, ok := ClaimProviderOf(a.Path); ok {
+			return traceRole{bucket: h + claimBucket + p, isBucket: true}
+		}
 		return traceRole{bucket: h, isBucket: true}
 	}
 	return traceRole{}
@@ -91,12 +125,48 @@ func roleOf(a TraceAccount, movement uuid.UUID) traceRole {
 //     (a cost paid from custody) moves nothing, so the shortfall shows. Money
 //     into Q beyond what moved places unplaced portions at Q.
 //
-// Rows are by holder and asset; transit and holderless buckets add up in the
-// row with an empty holder. A row's Balance is the sum of its portions, so it
+// A holder's provider_claim:<P> accounts (6.26) are a bucket of their own, and
+// a transaction that credits one takes the debits from P first: the claim
+// carries exactly the holder's portion at P.
+//
+// Rows are by holder and asset (claims included); transit and holderless
+// buckets add up in the row with an empty holder. A row's Balance is the sum of its portions, so it
 // matches the bucket's net balance; a bucket at zero everywhere has no row.
 // ponytail: the fold runs from the start of the ledger on every read; start it
 // from 6.33's monthly snapshot when it gets slow.
 func TraceExposure(accts map[uuid.UUID]TraceAccount, postings []TracePosting) []HolderExposure {
+	return traceFold(accts, postings).rows()
+}
+
+// HolderClaim is the part of a holder's wallet traced to a provider.
+type HolderClaim struct {
+	Holder string
+	Asset  string
+	Amount int64
+}
+
+// TracedClaims is each named holder's portion at provider p still in its
+// wallet (claim, transit and holderless buckets left out), by holder then
+// asset: what a by_provider freeze of p moves to provider_claim:<p>.
+func TracedClaims(accts map[uuid.UUID]TraceAccount, postings []TracePosting, p string) []HolderClaim {
+	var out []HolderClaim
+	for asset, buckets := range traceFold(accts, postings).portions {
+		for b, port := range buckets {
+			if b != "" && holderOfBucket(b) == b && port[p] > 0 {
+				out = append(out, HolderClaim{Holder: b, Asset: asset, Amount: port[p]})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Holder != out[j].Holder {
+			return out[i].Holder < out[j].Holder
+		}
+		return out[i].Asset < out[j].Asset
+	})
+	return out
+}
+
+func traceFold(accts map[uuid.UUID]TraceAccount, postings []TracePosting) *fold {
 	ctxKey := func(p TracePosting) uuid.UUID {
 		if p.Movement != uuid.Nil {
 			return p.Movement
@@ -152,7 +222,7 @@ func TraceExposure(accts map[uuid.UUID]TraceAccount, postings []TracePosting) []
 		}
 		i = j
 	}
-	return f.rows()
+	return &f
 }
 
 // TracedBreaks is the per-holder backing check under by_provider: the holders'
@@ -247,6 +317,11 @@ func (f *fold) holders(asset string, deltas, flow map[string]int64) {
 			outs[p] = -v
 		} else if v > 0 {
 			ins[p] = v
+		}
+	}
+	for b, d := range deltas {
+		if i := strings.Index(b, claimBucket); i >= 0 && d > 0 {
+			outs[b[i+len(claimBucket):]] = d
 		}
 	}
 	pool := map[string]int64{}
@@ -364,11 +439,7 @@ func (f *fold) rows() []HolderExposure {
 	sums := map[hk]map[string]int64{}
 	for asset, buckets := range f.portions {
 		for b, port := range buckets {
-			h := b
-			if len(b) >= len(transitBucket) && b[:len(transitBucket)] == transitBucket {
-				h = ""
-			}
-			k := hk{h, asset}
+			k := hk{holderOfBucket(b), asset}
 			if sums[k] == nil {
 				sums[k] = map[string]int64{}
 			}

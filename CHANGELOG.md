@@ -9,6 +9,21 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Provider freeze moves traced portions to claims under `by_provider`**
+  (ledger-core, roadmap 6.26 part 2, [ADR-020](docs/adr/ADR-020-one-wallet-provider-exposure.md)
+  §4). On a `by_provider` ledger, `POST /v1/ledgers/{id}/providers/{provider}/freeze`
+  also moves, in the same database transaction, each named holder's portion
+  traced to the provider (the fold of 6.3) out of its wallet into a frozen
+  `liabilities:holder:<h>:provider_claim:<P>` (created when missing): one
+  posted transaction with reference `provider_claim:<P>`, booked with
+  `frozen_override` and the freeze reason. The wallets stay active, so a
+  holder keeps spending what it has at other providers but no longer the
+  failed provider's money (the Carla/Dario case of `sim_provider_failure`).
+  The freeze takes the ledger lock exclusively for that, so it waits for the
+  writes in flight. Under `pro_rata_pool`, or with no rule, nothing is
+  reclassified. The response also lists the claim accounts. The matrix keeps
+  showing each claim as the holder's exposure to P. No migration.
+
 - **Provider × holder matrix and per-holder backing under `by_provider`**
   (ledger-core, roadmap 6.3, [ADR-020](docs/adr/ADR-020-one-wallet-provider-exposure.md)
   §2). `GET /v1/ledgers/{id}/exposure-matrix` on a `by_provider` ledger is no

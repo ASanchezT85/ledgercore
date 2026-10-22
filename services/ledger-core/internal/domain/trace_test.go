@@ -217,3 +217,27 @@ func TestTraceTransitIsPerMovement(t *testing.T) {
 		row("dario", 100, 0, shares("psp_z", 100)),
 	})
 }
+
+// Roadmap 6.26, sim_provider_failure: once PSP Z is frozen under by_provider,
+// Carla's Z portion sits in provider_claim:psp_z and what she spends after
+// comes from her other portions, so Dario receives no Z money after the
+// failure. TracedClaims is what the freeze moves.
+func TestTraceClaimKeepsTheFrozenProvidersPortion(t *testing.T) {
+	b := newTraceBook()
+	b.add("liabilities:holder:carla:provider_claim:psp_z", AccountLiability, FundCustomer, false)
+	b.tx(uuid.Nil, dr(bankX, 100), cr(carW, 100))
+	b.tx(uuid.Nil, dr(pspZ, 300), cr(carW, 300))
+	claims := TracedClaims(b.accts, b.postings, "psp_z")
+	if want := []HolderClaim{{Holder: "carla", Asset: "USD", Amount: 300}}; !reflect.DeepEqual(claims, want) {
+		t.Fatalf("claims = %+v, want %+v", claims, want)
+	}
+	b.tx(uuid.Nil, dr(carW, 300), cr("liabilities:holder:carla:provider_claim:psp_z", 300)) // the freeze
+	if claims := TracedClaims(b.accts, b.postings, "psp_z"); len(claims) != 0 {
+		t.Fatalf("claims after the move = %+v, want none (a second freeze moves nothing)", claims)
+	}
+	b.tx(uuid.Nil, dr(carW, 100), cr(darW, 100)) // Carla pays Dario after the failure
+	check(t, b.rows(), []HolderExposure{
+		row("carla", 300, 0, shares("psp_z", 300)), // her claim, nothing else left
+		row("dario", 100, 0, shares("bank_x", 100)),
+	})
+}
