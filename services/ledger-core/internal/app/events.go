@@ -71,11 +71,12 @@ func NewTransactionPostedEvent(t domain.Transaction, postedAt time.Time) Transac
 
 // TransactionReversedEvent is the payload of ledger.transaction.reversed.
 type TransactionReversedEvent struct {
-	TransactionID         uuid.UUID `json:"transaction_id"`
-	ReversalTransactionID uuid.UUID `json:"reversal_transaction_id"`
-	LedgerID              uuid.UUID `json:"ledger_id"`
-	Reason                string    `json:"reason,omitempty"`
-	ReversedAt            time.Time `json:"reversed_at"`
+	TransactionID         uuid.UUID         `json:"transaction_id"`
+	ReversalTransactionID uuid.UUID         `json:"reversal_transaction_id"`
+	LedgerID              uuid.UUID         `json:"ledger_id"`
+	Reason                string            `json:"reason,omitempty"`
+	Metadata              map[string]string `json:"metadata,omitempty"`
+	ReversedAt            time.Time         `json:"reversed_at"`
 }
 
 // TransactionDiscardedEvent is the payload of ledger.transaction.discarded: a

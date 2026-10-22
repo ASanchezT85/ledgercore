@@ -816,6 +816,7 @@ type reverseTransactionRequest struct {
 	IdempotencyKey string              `json:"idempotency_key"`
 	Reason         string              `json:"reason"`
 	FrozenOverride *frozenOverrideBody `json:"frozen_override"`
+	Metadata       metadataBody        `json:"metadata"`
 }
 
 func (h *handler) reverseTransaction(w http.ResponseWriter, r *http.Request) {
@@ -842,10 +843,16 @@ func (h *handler) reverseTransaction(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	md, err := req.Metadata.toMap()
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
 	t, replayed, err := h.svc.ReverseTransaction(r.Context(), tenantID, id, app.ReverseTransactionInput{
 		IdempotencyKey: req.IdempotencyKey,
 		Reason:         req.Reason,
 		FrozenOverride: override,
+		Metadata:       md,
 	})
 	if err != nil {
 		writeErr(w, r, err)
