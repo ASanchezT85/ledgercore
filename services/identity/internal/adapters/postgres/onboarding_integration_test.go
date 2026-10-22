@@ -96,7 +96,7 @@ func newOnboardingEnv(t *testing.T) *onboardingEnv {
 		WithTwoFactor(e.store, cipher).WithAccounts(e.store, onb)
 	creds := app.NewCredentialService(e.store, e.store, cipher).WithAccounts(e.store)
 	e.handler = httpadapter.New(app.NewService(e.store, e.store, e.store, issuer).WithAccounts(e.store), e.pool, adminToken).
-		WithAuth(authSvc, false).WithOnboarding(onb).WithCredentials(creds, "internal").Handler()
+		WithAuth(authSvc, false).WithOnboarding(onb).WithBackOffice(app.NewBackOfficeService(e.store)).WithCredentials(creds, "internal").Handler()
 	return &onboardingEnv{env: e, sms: sms, onb: onb, creds: creds}
 }
 

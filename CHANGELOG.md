@@ -144,6 +144,24 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Back office of LedgerCore** (roadmap 7.5, identity + console,
+  [ADR-025](docs/adr/ADR-025-back-office-platform-operators.md)). A new role,
+  `platform_operator`, for LedgerCore staff: a user of a platform tenant
+  (migration `0009`, fixed id) who signs in with email, password and the
+  mandatory TOTP, holds no scope on any tenant's data and can never be assigned
+  by a tenant; a CHECK on `users` keeps the role inside that tenant and only
+  that role inside it. Operators are invited with the admin token
+  (`POST /v1/platform/operators`). The desk: `GET /v1/backoffice/accounts`
+  (the review queue, `status` filter), `GET /v1/backoffice/accounts/{id}` (signup
+  data and audited history) and `POST /v1/backoffice/accounts/{id}/decision`
+  (`approve | reject | suspend | reinstate`, **a reason every time**, each from
+  its own status so concurrent decisions cannot both win). Every decision is
+  audited with the operator as actor; suspending also suspends the tenant.
+  Console: `/backoffice` (queue, detail, decision form) and, for accounts, the
+  activation wizard `/onboarding`, the signup `/register` and
+  `/register/verify`, with progress, the "under review" screen and a way home
+  from each. **No maker-checker yet**: one operator decides alone.
+
 - **Onboarding with verification before operating** (roadmap 7.4, identity,
   [ADR-024](docs/adr/ADR-024-onboarding-state-machine.md)). A company or a person
   signs up with `POST /v1/onboarding/accounts` (kind, legal name, tax id, country,

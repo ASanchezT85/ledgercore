@@ -193,6 +193,24 @@ se rechaza con `403`.
   rellena los existentes). Suspender también pone `tenants.status = suspended`.
   Los códigos se mandan por `Mailer`/`SMSSender`; solo existen `LogMailer` y
   `LogSMS` (el log del servicio) hasta el SMTP (7.9) y un proveedor de SMS.
+- **Back office (7.5, [ADR-025](../../docs/adr/ADR-025-back-office-platform-operators.md))**:
+  los operadores de LedgerCore son usuarios del *tenant de plataforma*
+  (`domain.PlatformTenantID`, migración `0009`) con el rol `platform_operator`:
+  entran con correo, contraseña y TOTP obligatorio, **no tienen ningún scope**
+  sobre datos de tenants y un tenant no puede asignar el rol (un CHECK en `users`
+  lo mantiene dentro de ese tenant y solo a ese rol). Se invitan con el token de
+  admin: `POST /v1/platform/operators {email}`.
+
+  | Endpoint | Qué hace |
+  | --- | --- |
+  | `GET /v1/backoffice/accounts?status=&limit=` | la cola: por defecto `under_review`, la más antigua primero; `all` lista todo (nunca el tenant de plataforma) |
+  | `GET /v1/backoffice/accounts/{id}` | datos del alta, correo del owner e historial auditado |
+  | `POST /v1/backoffice/accounts/{id}/decision` | `{decision: approve\|reject\|suspend\|reinstate, reason}`; **el motivo es obligatorio** (≤ 1000); cada decisión parte de un estado (`approve`/`reject` ← `under_review`, `suspend` ← `approved`, `reinstate` ← `suspended`), si no `409` |
+
+  Cada decisión queda en `audit_log` (`account.status_changed`, actor
+  `user:<operador>`, motivo en `after`); suspender también suspende el tenant.
+  `requireOperator` (rol **y** tenant de plataforma) está en el servicio, no solo
+  en la ruta. Sin maker-checker todavía: decide un operador.
 - **Auditoría** (`audit_log`, sin secretos ni emails): `user.invite`,
   `user.accept_invitation`, `user.role_change`, `user.disable`/`user.enable`,
   `login.success`, `login.failed`, `logout`, `password.reset_requested`,

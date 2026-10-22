@@ -32,14 +32,20 @@ const accountCols = `a.tenant_id, a.status, COALESCE(a.kind, ''), COALESCE(a.leg
 	EXISTS (SELECT 1 FROM user_totp t JOIN users u ON u.id = t.user_id
 	        WHERE t.tenant_id = a.tenant_id AND t.confirmed_at IS NOT NULL AND u.role = 'owner')`
 
+// accountDests are the scan targets of accountCols, in order; status receives
+// the raw status string.
+func accountDests(a *domain.Account, status *string) []any {
+	p := &a.Profile
+	return []any{&a.TenantID, status, &p.Kind, &p.LegalName, &p.RegistrationNumber, &p.TaxID, &p.Country, &p.Region,
+		&p.City, &p.AddressLine, &p.PostalCode, &p.Website, &p.Phone,
+		&a.EmailVerifiedAt, &a.PhoneVerifiedAt, &a.SubmittedAt, &a.DecidedAt, &a.DecidedBy, &a.DecisionReason,
+		&a.StatusChangedAt, &a.CreatedAt, &a.TwoFactorEnrolled}
+}
+
 func scanAccount(row pgx.Row) (domain.Account, error) {
 	var a domain.Account
 	var status string
-	p := &a.Profile
-	err := row.Scan(&a.TenantID, &status, &p.Kind, &p.LegalName, &p.RegistrationNumber, &p.TaxID, &p.Country, &p.Region,
-		&p.City, &p.AddressLine, &p.PostalCode, &p.Website, &p.Phone,
-		&a.EmailVerifiedAt, &a.PhoneVerifiedAt, &a.SubmittedAt, &a.DecidedAt, &a.DecidedBy, &a.DecisionReason,
-		&a.StatusChangedAt, &a.CreatedAt, &a.TwoFactorEnrolled)
+	err := row.Scan(accountDests(&a, &status)...)
 	a.Status = domain.AccountStatus(status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Account{}, domain.ErrNotFound

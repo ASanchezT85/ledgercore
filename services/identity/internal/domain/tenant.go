@@ -26,6 +26,11 @@ const (
 	TenantStatusPurged = "purged"
 )
 
+// PlatformTenantID is the tenant that holds LedgerCore's own staff (the
+// back-office operators, roadmap 7.5). Migration 0009 creates it; it never
+// operates a ledger and never appears in the review queue.
+var PlatformTenantID = uuid.MustParse("00000000-0000-7000-8000-000000000001")
+
 // API key environments. They mirror libs/go/ident.EnvSandbox / EnvLive.
 const (
 	EnvironmentSandbox = "sandbox"
