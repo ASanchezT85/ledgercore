@@ -1018,6 +1018,30 @@ the tenant transaction that wrote the correction.
 **Tests:** `TestCorrectedDiscrepanciesCloseThemselves`,
 `TestMovementTransitResidualOpensAndResolves`.
 
+## I-16 · The due accounts of a transfer eliminate, reversals included, at every COMMIT
+
+For every transfer between ledgers (ADR-015) and every asset, the net movement
+of its source due account plus that of its target due account, counted over the
+whole family of the transfer (its two sides and every reversal of them, a
+reversal of a reversal included), is zero. Reversing a transfer therefore
+reverses both sides, in one database transaction
+(`POST /v1/ledger-transfers/{id}/reverse`); reversing one leg alone, or a
+partial reversal that is not matched on the other side, aborts at COMMIT
+(422 `transfer_unbalanced`). Whatever still breaks it (data older than the
+rule, or rows written behind the guards) is found by the periodic intercompany
+check and opens a critical `intercompany_break` exception in the reconciliation
+queue, which closes by itself when the break is gone (roadmap 6.22).
+
+**Enforced by:** DB. The deferred constraint triggers `ledger_transfers_check`,
+`transactions_transfer_check` and `transactions_transfer_reversal_check` call
+`check_ledger_transfer()`, which uses `transfer_elimination_nets()` (migration
+`0042`); the application answers first with `transfer_unbalanced`. Detection:
+App (`SweepIntercompany`) and reconciliation (`RecordIntercompanyChecked`).
+
+**Tests:** `TestLedgerTransferReversesAsAPair`,
+`TestOneSidedReversalOfATransferLegIsRefused`, `TestSweepIntercompanyListsBreaks`,
+`TestIntercompanyBreaksOpenAndCloseThemselves`.
+
 ## What is deliberately *not* an invariant
 
 - **Exactly-once webhook delivery.** At-least-once, always.

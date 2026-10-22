@@ -2058,3 +2058,64 @@ func (h *handler) getLedgerTransfer(w http.ResponseWriter, r *http.Request) {
 	}
 	httpx.WriteJSON(w, http.StatusOK, newLedgerTransferView(tr))
 }
+
+type reverseLedgerTransferRequest struct {
+	IdempotencyKey string              `json:"idempotency_key"`
+	Reason         string              `json:"reason"`
+	FrozenOverride *frozenOverrideBody `json:"frozen_override"`
+	Metadata       metadataBody        `json:"metadata"`
+	// Amount reverses only part of the transfer, in the source side's asset.
+	Amount *moneyBody `json:"amount"`
+}
+
+// reverseLedgerTransfer serves POST /v1/ledger-transfers/{id}/reverse: both
+// sides of a transfer in one call and one database transaction (6.22).
+func (h *handler) reverseLedgerTransfer(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req reverseLedgerTransferRequest
+	if r.ContentLength != 0 {
+		if err := httpx.DecodeJSON(w, r, &req); err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+			return
+		}
+	}
+	if req.IdempotencyKey == "" {
+		req.IdempotencyKey = r.Header.Get("Idempotency-Key")
+	}
+	override, ok := frozenOverride(w, r, req.FrozenOverride)
+	if !ok {
+		return
+	}
+	md, err := req.Metadata.toMap()
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	in := app.ReverseLedgerTransferInput{IdempotencyKey: req.IdempotencyKey, Reason: req.Reason, FrozenOverride: override, Metadata: md}
+	if req.Amount != nil {
+		amount, err := req.Amount.toAmount()
+		if err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "amount.amount must be a string-encoded integer")
+			return
+		}
+		in.Amount = &amount
+	}
+	rev, replayed, err := h.svc.ReverseLedgerTransfer(r.Context(), tenantID, id, in)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	status := http.StatusCreated
+	if replayed {
+		w.Header().Set(idempotencyReplayHeader, "true")
+		status = http.StatusOK
+	}
+	httpx.WriteJSON(w, status, newLedgerTransferReversalView(rev))
+}

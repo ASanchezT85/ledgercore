@@ -56,6 +56,9 @@ type config struct {
 	// StaleSweepInterval: how often open movements are checked against their
 	// ledger's stale_movement_after (ADR-019 §8).
 	StaleSweepInterval time.Duration
+	// IntercompanyCheckInterval: how often every tenant's ledger transfers are
+	// checked for due accounts that do not eliminate (ADR-015).
+	IntercompanyCheckInterval time.Duration
 }
 
 func loadConfig() (config, error) {
@@ -86,6 +89,14 @@ func loadConfig() (config, error) {
 			return config{}, fmt.Errorf("LEDGERCORE_BACKING_CHECK_INTERVAL must be a positive duration (e.g. 5m), got %q", v)
 		}
 		cfg.BackingCheckInterval = d
+	}
+	cfg.IntercompanyCheckInterval = 10 * time.Minute
+	if v := os.Getenv("LEDGERCORE_INTERCOMPANY_CHECK_INTERVAL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			return config{}, fmt.Errorf("LEDGERCORE_INTERCOMPANY_CHECK_INTERVAL must be a positive duration (e.g. 10m), got %q", v)
+		}
+		cfg.IntercompanyCheckInterval = d
 	}
 	cfg.StaleSweepInterval = 5 * time.Minute
 	if v := os.Getenv("LEDGERCORE_STALE_SWEEP_INTERVAL"); v != "" {
@@ -176,6 +187,7 @@ func run() error {
 	svc := app.NewService(store)
 	go svc.RunHoldSweeper(ctx, cfg.HoldSweepInterval)
 	go svc.RunBackingSweeper(ctx, cfg.BackingCheckInterval)
+	go svc.RunIntercompanySweeper(ctx, cfg.IntercompanyCheckInterval)
 	go svc.RunStaleSweeper(ctx, cfg.StaleSweepInterval)
 
 	// Outbox poller: only when NATS is configured. Without it the service

@@ -35,6 +35,11 @@ const (
 	// with the breaks it found (none when healthy). Sent on every pass so
 	// reconciliation can close the exceptions of breaks that are gone.
 	TopicProviderBackingChecked = "ledger.provider_backing.checked"
+	// TopicIntercompanyChecked: one pass of the intercompany check over a
+	// tenant's ledger transfers, with the ones whose due accounts do not
+	// eliminate (none when healthy). Sent on every pass so reconciliation can
+	// open the exceptions of new breaks and close those that are gone (6.22).
+	TopicIntercompanyChecked = "ledger.intercompany.checked"
 	// TopicMovementClosed: a staged movement became terminal (ADR-019 §4),
 	// carrying the transit it still held, if any.
 	TopicMovementClosed = "ledger.movement.closed"
