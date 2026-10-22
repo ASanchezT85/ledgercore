@@ -223,7 +223,7 @@ export function StatementDrawer({
           <p className="py-8 text-center text-sm text-ink-faint">Loading…</p>
         )}
         {state.status === "error" && (
-          <p className="py-8 text-center text-sm text-rose-400">
+          <p className="py-8 text-center text-sm text-danger">
             Could not load the statement: {state.message}
           </p>
         )}
@@ -265,7 +265,7 @@ export function StatementDrawer({
                   <div className="flex shrink-0 flex-col items-end">
                     <span
                       className={`num text-[13px] font-medium ${
-                        e.direction === "CREDIT" ? "text-accent" : "text-ink"
+                        e.direction === "CREDIT" ? "text-credit" : "text-debit"
                       }`}
                     >
                       {e.direction === "CREDIT" ? "+" : "−"}

@@ -221,6 +221,9 @@ type Ledger struct {
 	// StaleMovementAfter is how long a movement may stay open before the
 	// sweeper reports it stale (ADR-019 §8). Zero turns the check off.
 	StaleMovementAfter time.Duration `json:"stale_movement_after,omitempty"`
+	// AutoApproveReconciliation lets the reconciliation rule approve the
+	// adjustment requests it covers (AutoApproves, 6.20).
+	AutoApproveReconciliation bool `json:"auto_approve_reconciliation"`
 	// StepUpThresholds asks a person for a fresh TOTP elevation before posting
 	// at or above these amounts (ADR-030). Empty is off.
 	StepUpThresholds StepUpThresholds `json:"step_up_thresholds,omitempty"`
@@ -252,6 +255,13 @@ type Account struct {
 	// (unidentified deposits). The period close checklist reports the age of
 	// its balance (6.19). It changes nothing else.
 	Suspense bool `json:"suspense"`
+	// Provider is the counterparty the account is with (custody, receivable,
+	// payable of that provider), lower-case. A stored attribute, set at creation
+	// and never changed (6.6): the provider views read it, never the path.
+	Provider string `json:"provider,omitempty"`
+	// ClaimProvider marks a holder's provider_claim account (ADR-020 §4): the
+	// portion of the holder frozen with that provider. Never both with Provider.
+	ClaimProvider string `json:"claim_provider,omitempty"`
 	// FreezeMode, FreezeReason and FreezeCaseRef describe the freeze in force;
 	// all three are empty unless Status is frozen. A freeze made with a bare
 	// PATCH has mode all and no reason.
@@ -470,6 +480,7 @@ type ProviderAccountBalance struct {
 	Path          string
 	Type          AccountType
 	Metadata      map[string]string
+	Provider      string
 	Asset         string
 	PostedDebits  int64
 	PostedCredits int64
@@ -491,7 +502,11 @@ type ProviderPosition struct {
 	Positions []ProviderAssetPosition
 }
 
-// ProviderOf extracts the counterparty name of an account. metadata.provider
+// ProviderOf INFERS the counterparty of an account from its name. Since 6.6 it
+// is only a default: the migration that added accounts.provider used it for the
+// accounts that existed, and CreateAccount uses it when the client names no
+// provider (never for a transit account). Everything that reads a provider reads
+// Account.Provider. metadata.provider
 // wins as an explicit override; otherwise the account path must follow the
 // convention <type>:provider:<name>:... (":" or "/" both accepted as
 // separators, e.g. "assets:provider:acmepay:usd" or

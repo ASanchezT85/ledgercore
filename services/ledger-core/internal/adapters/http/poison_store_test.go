@@ -151,6 +151,9 @@ func (poisonStore) PeriodChecklist(context.Context, uuid.UUID, uuid.UUID, time.T
 func (poisonStore) SetMetadataPolicy(context.Context, uuid.UUID, uuid.UUID, domain.MetadataPolicy) (r0 domain.Ledger, err error) {
 	return r0, errPoison
 }
+func (poisonStore) SetAdjustmentPolicy(context.Context, uuid.UUID, uuid.UUID, bool) (r0 domain.Ledger, err error) {
+	return r0, errPoison
+}
 func (poisonStore) SetFXPolicy(context.Context, uuid.UUID, uuid.UUID, bool) (r0 domain.Ledger, err error) {
 	return r0, errPoison
 }

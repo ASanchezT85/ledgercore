@@ -57,6 +57,15 @@ cualquiera: POST /v1/adjustment-requests/{id}/execute  -> 201 transacción (post
   misma transacción con `X-Idempotent-Replay: true`. Si la transacción se
   rechaza (p. ej. el periodo pasó a `hard_closed` después de aprobar) la
   solicitud sigue `approved` y se puede cancelar.
+- **Partidas de conciliación en soft close (6.20):** si el libro activó
+  `auto_approve_reconciliation` (`PUT /v1/ledgers/{id}/adjustment-policy`), una
+  solicitud con `origin: {source_id, external_ref}` (solo una key con el scope
+  `ledger:reconciliation_source`) fechada en el periodo `soft_closed` que
+  ajusta la aprueba la regla (`system:reconciliation_rule`, auditado como
+  `adjustment_request.auto_approve`) y se ejecuta en la misma llamada. El resto
+  sigue con dos checkers; un `hard_closed` no acepta nada. Una línea del
+  extracto se reserva una sola vez por libro.
+  ([ADR-029](adr/ADR-029-period-close-checklist.md), addendum).
 - **Cierre del periodo:** un hard close no deja varada una solicitud
   `pending` o `approved` fechada en el periodo: responde 409
   `period_pending_adjustments`, salvo `force: true` con `reason` auditado

@@ -27,9 +27,10 @@ import (
 // its derived Postable flag.
 func createAccount(t *testing.T, s *Store, f fixture, ledgerID uuid.UUID, path string) (domain.Account, error) {
 	t.Helper()
+	provider, _ := domain.ProviderOf(path, nil) // the inference CreateAccount applies
 	return s.CreateAccount(context.Background(), domain.Account{
 		ID: uuid.New(), TenantID: f.tenantID, LedgerID: ledgerID,
-		Name: path, Path: path, Type: domain.AccountAsset, NormalBalance: domain.NormalDebit,
+		Name: path, Path: path, Provider: provider, Type: domain.AccountAsset, NormalBalance: domain.NormalDebit,
 		Status: domain.AccountActive, AllowNegative: true, CreatedAt: time.Now().UTC(),
 	})
 }
