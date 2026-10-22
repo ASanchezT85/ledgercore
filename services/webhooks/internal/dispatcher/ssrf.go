@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"syscall"
 	"time"
+
+	"github.com/ASanchezT85/ledgercore/services/webhooks/internal/domain"
 )
 
 // SSRF hardening for the delivery worker.
@@ -45,33 +47,11 @@ func (e errBlockedIP) Error() string {
 	return fmt.Sprintf("dispatcher: refusing to connect to blocked address %s (SSRF guard)", e.ip)
 }
 
-// isBlockedIP reports whether ip is one the dispatcher must never connect to:
-// loopback, private (RFC1918 / fc00::/7), link-local (169.254/16 incl. the
-// cloud metadata address, fe80::/10), CGNAT (100.64/10), multicast,
-// interface-local, and the unspecified address. Anything that is not a plain
-// global-unicast address is rejected.
-func isBlockedIP(ip net.IP) bool {
-	if ip == nil {
-		return true
-	}
-	if ip.IsLoopback() ||
-		ip.IsPrivate() ||
-		ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() ||
-		ip.IsInterfaceLocalMulticast() ||
-		ip.IsMulticast() ||
-		ip.IsUnspecified() {
-		return true
-	}
-	// Carrier-grade NAT 100.64.0.0/10 (RFC 6598): not covered by IsPrivate.
-	if v4 := ip.To4(); v4 != nil {
-		if v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
-			return true
-		}
-	}
-	// Belt and braces: only allow addresses classified as global unicast.
-	return !ip.IsGlobalUnicast()
-}
+// isBlockedIP is the dispatcher's name for the shared network policy
+// (domain.IsBlockedIP): loopback, private, link-local (including the cloud
+// metadata address), CGNAT, multicast, reserved and tunnelling ranges
+// (NAT64, 6to4, Teredo), unspecified. Only plain public unicast passes.
+func isBlockedIP(ip net.IP) bool { return domain.IsBlockedIP(ip) }
 
 // safeControl is the net.Dialer Control hook. address is "host:port" with host
 // already resolved to a literal IP, so validating it here vets the exact peer
@@ -118,6 +98,15 @@ func newSafeClient(timeout time.Duration) *http.Client {
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= maxRedirects {
 				return fmt.Errorf("dispatcher: stopped after %d redirects", maxRedirects)
+			}
+			// The redirected request replays the signed body: it may only go
+			// to the same host, and never from https down to http.
+			first := via[0].URL
+			if req.URL.Hostname() != first.Hostname() {
+				return fmt.Errorf("dispatcher: refusing a redirect to another host")
+			}
+			if first.Scheme == "https" && req.URL.Scheme != "https" {
+				return fmt.Errorf("dispatcher: refusing a redirect from https to http")
 			}
 			return nil
 		},

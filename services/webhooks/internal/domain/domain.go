@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -111,11 +112,17 @@ func NormalizeEventTypes(eventTypes []string) []string {
 
 // ---- Endpoint URL ---------------------------------------------------------------
 
-// ValidateEndpointURL checks that raw is an absolute http(s) URL. When
-// requireHTTPS is true (live environment) only https endpoints are accepted.
+// ValidateEndpointURL checks that raw is an absolute http(s) URL that could
+// ever be delivered to. When requireHTTPS is true (live environment) only
+// https endpoints are accepted. It also refuses what the dispatcher would
+// refuse at connect time (SSRF guard: internal names, literal private IPs) so
+// the mistake shows up when the subscription is created, and credentials in
+// the URL. A hostname that merely resolves to an internal address passes here
+// and is stopped by the dispatcher's connect-time check, the only one DNS
+// rebinding cannot get around.
 func ValidateEndpointURL(raw string, requireHTTPS bool) error {
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
+	if err != nil || u.Host == "" || len(raw) > 2048 {
 		return Invalidf("url must be an absolute http(s) URL")
 	}
 	switch u.Scheme {
@@ -126,6 +133,24 @@ func ValidateEndpointURL(raw string, requireHTTPS bool) error {
 		}
 	default:
 		return Invalidf("url scheme must be http or https")
+	}
+	if u.User != nil {
+		return Invalidf("url must not contain credentials")
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if ip := net.ParseIP(host); ip != nil {
+		if IsBlockedIP(ip) {
+			return Invalidf("url must point to a public address")
+		}
+		return nil
+	}
+	if host == "localhost" || !strings.Contains(host, ".") {
+		return Invalidf("url must point to a public address")
+	}
+	for _, suffix := range []string{".localhost", ".local", ".internal", ".localdomain", ".lan", ".home.arpa"} {
+		if strings.HasSuffix(host, suffix) {
+			return Invalidf("url must point to a public address")
+		}
 	}
 	return nil
 }
