@@ -134,6 +134,8 @@ services:
       LEDGERCORE_DATABASE_URL: "postgres://ledgercore_ledger_rt:${LEDGERCORE_LEDGER_RT_PASSWORD:-ledgercore_ledger_rt_dev}@postgres:5432/ledgercore?search_path=ledger"
       LEDGERCORE_NATS_URL: "nats://nats:4222"
       LEDGERCORE_JWKS_URL: "http://identity:8082/.well-known/jwks.json"
+      # ADR-023: how this service authenticates to identity to verify request signatures.
+      LEDGERCORE_INTERNAL_TOKEN: "${LEDGERCORE_INTERNAL_TOKEN:-dev-internal-token}"
       # Migrations run in the `migrate` one-shot as the owner role; runtime
       # never applies DDL.
       LEDGERCORE_AUTO_MIGRATE: "false"
@@ -170,6 +172,10 @@ services:
       LEDGERCORE_AUTH_DISABLED: "true"
       # Bootstrap token for system-level endpoints (create tenants/API keys).
       LEDGERCORE_ADMIN_TOKEN: "dev-admin-token"
+      # ADR-023: the other services call identity's /internal routes with this
+      # token to verify request signatures. Not routed by the gateway. Dev
+      # default only; the sandbox overlay requires a real one.
+      LEDGERCORE_INTERNAL_TOKEN: "${LEDGERCORE_INTERNAL_TOKEN:-dev-internal-token}"
       # Dev-only master key (encrypts signing keys at rest; see keycrypt).
       # Overridable so a stack that already re-encrypted with a custom key
       # keeps decrypting. NEVER reuse this value outside local dev.
@@ -200,6 +206,8 @@ services:
       LEDGERCORE_DATABASE_URL: "postgres://ledgercore_recon_rt:${LEDGERCORE_RECON_RT_PASSWORD:-ledgercore_recon_rt_dev}@postgres:5432/ledgercore?search_path=recon"
       LEDGERCORE_NATS_URL: "nats://nats:4222"
       LEDGERCORE_JWKS_URL: "http://identity:8082/.well-known/jwks.json"
+      # ADR-023: how this service authenticates to identity to verify request signatures.
+      LEDGERCORE_INTERNAL_TOKEN: "${LEDGERCORE_INTERNAL_TOKEN:-dev-internal-token}"
       LEDGERCORE_AUTO_MIGRATE: "false"
       LEDGERCORE_AUTH_DISABLED: "true"
       # Seals per-source callback signing secrets (ADR-017). Dev default
@@ -231,6 +239,8 @@ services:
       LEDGERCORE_DATABASE_URL: "postgres://ledgercore_webhooks_rt:${LEDGERCORE_WEBHOOKS_RT_PASSWORD:-ledgercore_webhooks_rt_dev}@postgres:5432/ledgercore?search_path=webhooks"
       LEDGERCORE_NATS_URL: "nats://nats:4222"
       LEDGERCORE_JWKS_URL: "http://identity:8082/.well-known/jwks.json"
+      # ADR-023: how this service authenticates to identity to verify request signatures.
+      LEDGERCORE_INTERNAL_TOKEN: "${LEDGERCORE_INTERNAL_TOKEN:-dev-internal-token}"
       LEDGERCORE_AUTO_MIGRATE: "false"
       LEDGERCORE_AUTH_DISABLED: "true"
       # Webhooks encrypts subscription secrets at rest (AES-256-GCM) and refuses

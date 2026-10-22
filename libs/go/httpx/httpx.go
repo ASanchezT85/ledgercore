@@ -153,34 +153,42 @@ func CORSDev(next http.Handler) http.Handler {
 // Canonical, stable error codes of the platform API. Every 4xx/5xx response
 // of every service uses one of these (documented in docs/errores-api.md).
 const (
-	CodeValidationFailed      = "validation_failed"           // 400: malformed or semantically invalid input
-	CodeInvalidCursor         = "invalid_cursor"              // 400: malformed pagination cursor
-	CodeUnauthorized          = "unauthorized"                // 401: missing/invalid credentials or tenant context
-	CodeForbidden             = "forbidden"                   // 403: authenticated but not allowed
-	CodeNotFound              = "not_found"                   // 404: resource does not exist within the tenant
-	CodeSelfApproval          = "self_approval"               // 403: the maker of an adjustment request cannot approve it
-	CodeConflict              = "conflict"                    // 409: uniqueness or lifecycle-state conflict
-	CodeIdempotencyConflict   = "idempotency_conflict"        // 409: idempotency key reused with a different payload
-	CodeRequestHashMismatch   = "request_hash_mismatch"       // 409: an approval names a hash other than the request's
-	CodeHoldExpired           = "hold_expired"                // 409: the hold reached expires_at and can no longer be captured or released
-	CodeUnbalancedTransaction = "unbalanced_transaction"      // 422: postings do not balance per asset
-	CodeInsufficientFunds     = "insufficient_funds"          // 422: available balance cannot cover the operation
-	CodeAccountInactive       = "account_inactive"            // 422: a frozen or closed account cannot be moved
-	CodeAccountNotPostable    = "account_not_postable"        // 422: a parent (aggregate) account cannot be moved
-	CodeParentHasActivity     = "parent_account_has_activity" // 422: a child cannot go under an account with postings or holds
-	CodePeriodClosed          = "period_closed"               // 422: effective_at falls in a closed accounting period
-	CodeApprovalRequired      = "approval_required"           // 422: an adjustment must go through an approved adjustment request
-	CodeFXQuoteExpired        = "fx_quote_expired"            // 422: a posting group cites an fx quote past its expires_at
-	CodeFXRateMismatch        = "fx_rate_mismatch"            // 422: a posting group's conversion legs disagree with its fx quote
-	CodeFXQuoteRequired       = "fx_quote_required"           // 422: the ledger requires an fx quote for a movement in more than one asset
-	CodeTransferUnbalanced    = "transfer_unbalanced"         // 422: the due accounts of a ledger transfer do not eliminate
-	CodeMetadataNotScalar     = "metadata_not_scalar"         // 422: a metadata value is an object, array or null
-	CodeMetadataTooLarge      = "metadata_too_large"          // 422: too many metadata keys, or a key/value too long
-	CodeMetadataPII           = "metadata_pii_detected"       // 422: a metadata key or value looks like personal data
-	CodeMetadataKeyNotAllowed = "metadata_key_not_allowed"    // 422: a metadata key is outside the ledger's allowlist
-	CodeRateLimited           = "rate_limited"                // 429: caller exceeded a rate/usage limit
-	CodeServiceUnavailable    = "service_unavailable"         // 503: dependency (e.g. database) unavailable
-	CodeInternal              = "internal"                    // 500: unexpected error, details only in logs
+	CodeValidationFailed        = "validation_failed"           // 400: malformed or semantically invalid input
+	CodeInvalidCursor           = "invalid_cursor"              // 400: malformed pagination cursor
+	CodeUnauthorized            = "unauthorized"                // 401: missing/invalid credentials or tenant context
+	CodeForbidden               = "forbidden"                   // 403: authenticated but not allowed
+	CodeSignatureMissing        = "signature_missing"           // 401: a signed request lacks one of X-Api-Key, X-Timestamp, X-Nonce, X-Signature
+	CodeSignatureInvalid        = "signature_invalid"           // 401: malformed signature material, unknown key id or HMAC mismatch
+	CodeTimestampSkew           = "timestamp_skew"              // 401: X-Timestamp is outside the 300 s window
+	CodeNonceReused             = "nonce_reused"                // 401: the X-Nonce was already used by this credential (replay)
+	CodeCredentialExpired       = "credential_expired"          // 401: the credential's expires_at passed
+	CodeCredentialRevoked       = "credential_revoked"          // 401: the credential was revoked
+	CodeEnvironmentMismatch     = "environment_mismatch"        // 403: the credential belongs to another environment than this deployment
+	CodeLegacyCredentialRetired = "legacy_credential_retired"   // 401: an lk_ API key (token exchange) after its sunset date
+	CodeNotFound                = "not_found"                   // 404: resource does not exist within the tenant
+	CodeSelfApproval            = "self_approval"               // 403: the maker of an adjustment request cannot approve it
+	CodeConflict                = "conflict"                    // 409: uniqueness or lifecycle-state conflict
+	CodeIdempotencyConflict     = "idempotency_conflict"        // 409: idempotency key reused with a different payload
+	CodeRequestHashMismatch     = "request_hash_mismatch"       // 409: an approval names a hash other than the request's
+	CodeHoldExpired             = "hold_expired"                // 409: the hold reached expires_at and can no longer be captured or released
+	CodeUnbalancedTransaction   = "unbalanced_transaction"      // 422: postings do not balance per asset
+	CodeInsufficientFunds       = "insufficient_funds"          // 422: available balance cannot cover the operation
+	CodeAccountInactive         = "account_inactive"            // 422: a frozen or closed account cannot be moved
+	CodeAccountNotPostable      = "account_not_postable"        // 422: a parent (aggregate) account cannot be moved
+	CodeParentHasActivity       = "parent_account_has_activity" // 422: a child cannot go under an account with postings or holds
+	CodePeriodClosed            = "period_closed"               // 422: effective_at falls in a closed accounting period
+	CodeApprovalRequired        = "approval_required"           // 422: an adjustment must go through an approved adjustment request
+	CodeFXQuoteExpired          = "fx_quote_expired"            // 422: a posting group cites an fx quote past its expires_at
+	CodeFXRateMismatch          = "fx_rate_mismatch"            // 422: a posting group's conversion legs disagree with its fx quote
+	CodeFXQuoteRequired         = "fx_quote_required"           // 422: the ledger requires an fx quote for a movement in more than one asset
+	CodeTransferUnbalanced      = "transfer_unbalanced"         // 422: the due accounts of a ledger transfer do not eliminate
+	CodeMetadataNotScalar       = "metadata_not_scalar"         // 422: a metadata value is an object, array or null
+	CodeMetadataTooLarge        = "metadata_too_large"          // 422: too many metadata keys, or a key/value too long
+	CodeMetadataPII             = "metadata_pii_detected"       // 422: a metadata key or value looks like personal data
+	CodeMetadataKeyNotAllowed   = "metadata_key_not_allowed"    // 422: a metadata key is outside the ledger's allowlist
+	CodeRateLimited             = "rate_limited"                // 429: caller exceeded a rate/usage limit
+	CodeServiceUnavailable      = "service_unavailable"         // 503: dependency (e.g. database) unavailable
+	CodeInternal                = "internal"                    // 500: unexpected error, details only in logs
 )
 
 // ---- JSON helpers ---------------------------------------------------------------

@@ -9,6 +9,36 @@ breaking change; each one is listed here explicitly.
 
 ### Changed — BREAKING
 
+- **Two-factor authentication (TOTP) is mandatory for every console user** (7.3,
+  identity). A correct password now only opens a `password_verified` session;
+  it becomes `active` after a TOTP code (Google Authenticator and compatible
+  apps) or one of ten single-use recovery codes. A user without an authenticator
+  can do only one thing after the password: set it up
+  (`POST /v1/auth/2fa/enrollment`, **idempotent** - a pending enrolment keeps
+  its secret, so a QR already scanned stays valid - then
+  `POST /v1/auth/2fa/enrollment/confirm`, which returns the recovery codes once).
+  Codes are RFC 6238 (SHA-1, 6 digits, 30 s, +-1 step) and a time step is never
+  accepted twice. The secret is stored encrypted with `LEDGERCORE_MASTER_KEY`
+  (the stable key that already seals the signing keys: it must not rotate per
+  deploy). Wrong codes use the existing progressive lockout, and a correct
+  password no longer clears the account counter (the second factor does), so
+  knowing the password does not give unlimited code guesses. An owner (anyone)
+  or admin (operators, viewers, auditors) resets another user's 2FA
+  (`DELETE /v1/users/{id}/2fa`); nobody resets themselves. New audit actions:
+  `2fa.enrollment_started`, `2fa.enrolled`, `2fa.verified`, `2fa.failed`,
+  `2fa.recovery_used`, `2fa.recovery_regenerated`, `2fa.reset`. `User` gets
+  `two_factor_enabled`; login answers `second_factor: verify | enroll`.
+  Migration `0006` deletes every open session. **Breaking**: everyone enrols at
+  their next login; API-key integrations are unaffected (`POST /v1/auth/token`).
+  See [ADR-022](docs/adr/ADR-022-mandatory-totp-second-factor.md).
+- **Console: the two-factor screens** (7.3). After the password, `/login/2fa`
+  asks identity what to show: first-time enrolment (QR drawn in the browser with
+  `uqr`, pinned, no network call; the secret as text as an alternative; a
+  confirmation code; then the ten recovery codes, shown once with a copy
+  button) or the code prompt (TOTP, or a recovery code). The Users page shows who
+  has 2FA, lets an owner/admin reset another user's, and lets each user
+  regenerate their recovery codes. `GET /v1/auth/2fa` also returns the session's
+  `csrf_token`, so a reloaded page can keep going.
 - **The console signs in with email + password, not with an API key** (7.2).
   The login page used to take an API key and keep it in `sessionStorage` /
   `localStorage` ("remember on this device"); that is gone. People now sign in
@@ -55,6 +85,16 @@ breaking change; each one is listed here explicitly.
   Both fields are new in the response, OpenAPI and the TypeScript SDK types;
   `docs/metadata-y-cobertura.md` has the rule.
 
+### Deprecated
+
+- **`POST /v1/auth/token` and the `lk_…` API keys** are retired on
+  **2027-02-01** (roadmap 7.6). Until then they work exactly as before, and the
+  token exchange answers with `Deprecation: true` and
+  `Sunset: Mon, 01 Feb 2027 00:00:00 GMT` and logs a `deprecated api key used`
+  warning. From that date, or earlier with `LEDGERCORE_LEGACY_API_KEYS=deny`, the
+  exchange answers `401 legacy_credential_retired`. Migrate to an API
+  credential (key + secret) and sign each request.
+
 ### Changed
 
 - **`rebuild-balances -apply` refuses on a broken journal chain** (ledger-core).
@@ -95,6 +135,28 @@ breaking change; each one is listed here explicitly.
   the table already carries `parent_movement_id` and `transit_residual` for the
   later steps, not exposed by the API. OpenAPI (both copies), the TypeScript and
   PHP SDKs and `services/ledger-core/README.md` cover it.
+- **API credentials: key + secret, and a signature on every request — identity
+  side** (roadmap 7.6, [ADR-023](docs/adr/ADR-023-signed-requests-with-api-credentials.md)).
+  An `api_key` (public, `ak_<env>_…`) and an `api_secret` (`as_<env>_…`, shown
+  once; stored **encrypted** with `LEDGERCORE_MASTER_KEY`, because the server
+  has to recompute the HMAC). Created by an owner or admin from a console
+  session (`POST /v1/api-credentials`) or with the admin token
+  (`POST /v1/tenants/{id}/api-credentials`); `scopes` is required (nothing is
+  granted by default), the term is 180 days by default (365 at most), sealed to
+  one environment, with `allowed_cidrs` reserved for the IP allow-list (7.7, not
+  enforced yet). `POST /v1/api-credentials/{id}/rotate` issues a successor and
+  keeps the old pair valid for an overlap window (24 h by default, 7 days at
+  most); `DELETE` revokes immediately. Identity verifies the signature for the
+  other services at `POST /internal/v1/signatures/verify` (guarded by
+  `LEDGERCORE_INTERNAL_TOKEN`, not published by the gateway): HMAC-SHA256 over
+  method, host, path, **query**, key id, timestamp, nonce, `Idempotency-Key` and
+  the body hash, ±300 s window, one-use nonces kept 600 s (the primary key of
+  `signature_nonces` is the replay guard, so it holds across replicas), revoked
+  / expired / wrong-environment states revealed only to a valid signer. The
+  scheme lives in `libs/go/reqsig`; the normative test vectors are in
+  `contracts/test-vectors/request-signatures.json`. The other services start
+  accepting signed requests in the next release step.
+
 - **`hold_id` on `POST /v1/posting-events`** (roadmap 6.1). An event can settle
   an active hold, as `hold_id` does on `POST /v1/transactions`: the rule's
   transaction captures and links the hold in the same database transaction, so

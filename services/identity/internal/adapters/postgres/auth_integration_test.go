@@ -28,6 +28,7 @@ import (
 	httpadapter "github.com/ASanchezT85/ledgercore/services/identity/internal/adapters/http"
 	"github.com/ASanchezT85/ledgercore/services/identity/internal/app"
 	"github.com/ASanchezT85/ledgercore/services/identity/internal/domain"
+	"github.com/ASanchezT85/ledgercore/services/identity/internal/keycrypt"
 )
 
 const (
@@ -68,7 +69,11 @@ type env struct {
 	secrets []string // every plaintext secret the test produced: none may reach the audit log
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T) *env { return newEnvWith(t, false) }
+
+// newEnvWith builds the service stack; twoFactor installs the production
+// policy (mandatory TOTP, secrets sealed with a master key).
+func newEnvWith(t *testing.T, twoFactor bool) *env {
 	t.Helper()
 	url := os.Getenv("LEDGERCORE_TEST_DATABASE_URL")
 	if url == "" {
@@ -97,6 +102,13 @@ func newEnv(t *testing.T) *env {
 	}
 	mail := make(mailbox, 16)
 	authSvc := app.NewAuthService(store, store, issuer, mail, "https://console.example.test")
+	if twoFactor {
+		cipher, err := keycrypt.New(strings.Repeat("0f", 32))
+		if err != nil {
+			t.Fatal(err)
+		}
+		authSvc.WithTwoFactor(store, cipher)
+	}
 	api := httpadapter.New(app.NewService(store, store, store, issuer), pool, adminToken).WithAuth(authSvc, false)
 	return &env{t: t, pool: pool, store: store, handler: api.Handler(), mail: mail, suffix: uuid.NewString()[:8]}
 }

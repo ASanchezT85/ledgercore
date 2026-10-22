@@ -142,6 +142,7 @@ say "docker compose config (base + sandbox overlay)"
 (
   export LEDGERCORE_DOMAIN=sandbox.example.test LEDGERCORE_ACME_EMAIL=ops@example.test \
     LEDGERCORE_ADMIN_TOKEN=ci-dummy-admin-token LEDGERCORE_MASTER_KEY=ci-dummy-master-key \
+    LEDGERCORE_INTERNAL_TOKEN=ci-dummy-internal-token \
     POSTGRES_PASSWORD=ci-dummy-postgres LEDGERCORE_MIGRATOR_PASSWORD=ci-dummy-migrator \
     LEDGERCORE_LEDGER_RT_PASSWORD=ci-dummy-ledger LEDGERCORE_IDENTITY_RT_PASSWORD=ci-dummy-identity \
     LEDGERCORE_RECON_RT_PASSWORD=ci-dummy-recon LEDGERCORE_WEBHOOKS_RT_PASSWORD=ci-dummy-webhooks

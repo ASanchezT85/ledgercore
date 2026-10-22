@@ -28,6 +28,13 @@ siguen sin auditarse.
 | identity | `user.disable` · `user.enable` | `PATCH /v1/users/{id}` con `status`; deshabilitar cierra sus sesiones | `user:<id>` | status → status |
 | identity | `login.success` | `POST /v1/auth/login` correcto | `user:<id>` | — → state de la sesión (`active` o `password_verified`) |
 | identity | `login.failed` | `POST /v1/auth/login` con contraseña mala (también cuenta inexistente, invitada o deshabilitada); los intentos bloqueados por la espera no dejan fila | `user:<id>` o `anonymous` | — → reason. El recurso de una cuenta inexistente es un prefijo de hash, y el tenant es el nulo |
+| identity | `2fa.enrollment_started` | primer `POST /v1/auth/2fa/enrollment` del usuario (las repeticiones, que devuelven el mismo secreto, no dejan fila) | `user:<id>` | — |
+| identity | `2fa.enrolled` | `POST /v1/auth/2fa/enrollment/confirm` correcto | `user:<id>` | — → número de códigos de recuperación (nunca el secreto ni los códigos) |
+| identity | `2fa.verified` | `POST /v1/auth/2fa/verify` con un código TOTP correcto | `user:<id>` | — |
+| identity | `2fa.failed` | código TOTP o de recuperación malo en `verify`, `enrollment/confirm` o `recovery-codes` (también cuenta en el bloqueo progresivo; los intentos bloqueados por la espera no dejan fila) | `user:<id>` | — → reason (`bad_totp`, `bad_recovery_code`) |
+| identity | `2fa.recovery_used` | `POST /v1/auth/2fa/verify` con un código de recuperación correcto | `user:<id>` | — → códigos restantes |
+| identity | `2fa.recovery_regenerated` | `POST /v1/auth/2fa/recovery-codes` | `user:<id>` | — → número de códigos |
+| identity | `2fa.reset` | `DELETE /v1/users/{id}/2fa`; borra autenticador, códigos y sesiones del usuario | `user:<id>` de quien resetea | — → si tenía autenticador, sesiones cerradas. El recurso es el usuario reseteado |
 | identity | `logout` | `POST /v1/auth/logout` | `user:<id>` | — |
 | identity | `password.reset_requested` | `POST /v1/auth/password/forgot` de una cuenta activa | `user:<id>` | — |
 | identity | `password.reset` | `POST /v1/auth/password/reset` | `user:<id>` | — → sesiones cerradas |

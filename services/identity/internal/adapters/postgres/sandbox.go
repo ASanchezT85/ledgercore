@@ -197,6 +197,10 @@ func (s *Store) FinalizeTenantPurge(ctx context.Context, tenantID uuid.UUID) (in
 			return fmt.Errorf("postgres: delete tenant api keys: %w", err)
 		}
 		deletedKeys = del.RowsAffected()
+		// API credentials (ADR-023) go too; their nonces cascade.
+		if _, err := tx.Exec(ctx, `DELETE FROM api_credentials WHERE tenant_id = $1`, tenantID); err != nil {
+			return fmt.Errorf("postgres: delete tenant api credentials: %w", err)
+		}
 		// Console users go with the tenant (their sessions and tokens cascade).
 		if _, err := tx.Exec(ctx, `DELETE FROM users WHERE tenant_id = $1`, tenantID); err != nil {
 			return fmt.Errorf("postgres: delete tenant users: %w", err)

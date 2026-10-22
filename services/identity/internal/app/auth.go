@@ -16,6 +16,7 @@ import (
 
 	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/services/identity/internal/domain"
+	"github.com/ASanchezT85/ledgercore/services/identity/internal/keycrypt"
 )
 
 // ErrForbidden: the caller is authenticated but their role does not allow the
@@ -37,7 +38,8 @@ type LoginFailure struct {
 	IPKey      string // domain.ThrottleKey(ip, ip)
 	TenantID   uuid.UUID
 	UserID     uuid.UUID // zero when the account does not exist
-	Reason     string    // "bad_password" (also used for unknown, invited, disabled)
+	Reason     string    // "bad_password" (also used for unknown, invited, disabled); "bad_totp", "bad_recovery_code"
+	Action     string    // audit action; empty means "login.failed"
 }
 
 // AuthRepository persists users, one-time tokens, sessions and lockout
@@ -80,10 +82,10 @@ type AuthRepository interface {
 	ClearAccountThrottle(ctx context.Context, accountKey string) error
 }
 
-// SecondFactor is the hook for roadmap 7.3: when Required says yes for a
+// SecondFactor is the policy for roadmap 7.3: when Required says yes for a
 // user, login creates the session as password_verified and the session only
-// authorizes after CompleteSecondFactor. The zero value of AuthService wires
-// noSecondFactor, so today every correct password yields an active session.
+// authorizes after CompleteSecondFactor. NewAuthService wires noSecondFactor;
+// production calls WithTwoFactor, which installs AlwaysSecondFactor.
 type SecondFactor interface {
 	Required(ctx context.Context, u domain.User) bool
 }
@@ -101,7 +103,9 @@ type AuthService struct {
 	issuer  *TokenIssuer
 	mailer  Mailer
 	second  SecondFactor
-	console string // base URL of the console, for links in emails
+	tf      TwoFactorRepository // nil until WithTwoFactor
+	box     *keycrypt.Cipher    // seals TOTP secrets; nil only in dev
+	console string              // base URL of the console, for links in emails
 	now     func() time.Time
 	async   func(func()) // runs mail sends that must not be timed; tests run it inline
 }
@@ -215,14 +219,19 @@ func (a *AuthService) Login(ctx context.Context, email, password, ip string) (Lo
 	if err := a.repo.CreateSession(userCtx(ctx, user.ID), s); err != nil {
 		return LoginResult{}, fmt.Errorf("app: create session: %w", err)
 	}
-	if err := a.repo.ClearAccountThrottle(ctx, accountKey); err != nil {
-		slog.Warn("clear account throttle", "error", err)
+	// With a second factor pending the counter is NOT cleared here: otherwise
+	// anyone holding the password could log in again after every 5 wrong codes
+	// and never reach a lockout. It is cleared once the factor checks out.
+	if state == domain.SessionActive {
+		if err := a.repo.ClearAccountThrottle(ctx, accountKey); err != nil {
+			slog.Warn("clear account throttle", "error", err)
+		}
 	}
 	return LoginResult{Cookie: cookie, Session: s, User: user}, nil
 }
 
-// CompleteSecondFactor promotes a password_verified session to active. It is
-// the entry point 7.3 calls once the TOTP (or recovery) code checked out.
+// CompleteSecondFactor promotes a password_verified session to active, once the
+// TOTP (or recovery) code checked out.
 func (a *AuthService) CompleteSecondFactor(ctx context.Context, sessionID uuid.UUID) error {
 	return a.repo.ActivateSession(ctx, sessionID)
 }
@@ -232,6 +241,19 @@ func (a *AuthService) CompleteSecondFactor(ctx context.Context, sessionID uuid.U
 // ErrInvalidCredentials; a session that is not active (second factor pending)
 // never authenticates.
 func (a *AuthService) Authenticate(ctx context.Context, cookie string) (Authenticated, error) {
+	au, err := a.AuthenticatePending(ctx, cookie)
+	if err != nil {
+		return Authenticated{}, err
+	}
+	if au.Session.State != domain.SessionActive {
+		return Authenticated{}, ErrInvalidCredentials
+	}
+	return au, nil
+}
+
+// AuthenticatePending is Authenticate without the state check: it also resolves
+// a password_verified session. Only the second-factor endpoints use it.
+func (a *AuthService) AuthenticatePending(ctx context.Context, cookie string) (Authenticated, error) {
 	if cookie == "" {
 		return Authenticated{}, ErrInvalidCredentials
 	}
@@ -243,7 +265,7 @@ func (a *AuthService) Authenticate(ctx context.Context, cookie string) (Authenti
 		}
 		return Authenticated{}, fmt.Errorf("app: find session: %w", err)
 	}
-	if !s.Live(now) || s.State != domain.SessionActive {
+	if !s.Live(now) {
 		return Authenticated{}, ErrInvalidCredentials
 	}
 	u, err := a.repo.GetUser(ctx, s.TenantID, s.UserID)

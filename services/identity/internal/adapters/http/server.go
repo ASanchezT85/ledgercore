@@ -52,6 +52,9 @@ type Server struct {
 	adminToken string
 	auth       AuthPort // nil disables the console-user endpoints
 	trustXFF   bool
+
+	creds         CredentialPort // nil disables API credentials (ADR-023)
+	internalToken string         // X-Internal-Token of the service-to-service routes
 }
 
 // New builds the HTTP adapter. adminToken is the shared secret required by
@@ -85,6 +88,9 @@ func (s *Server) Handler() http.Handler {
 
 	if s.auth != nil {
 		s.registerAuth(mux)
+	}
+	if s.creds != nil {
+		s.registerCredentials(mux)
 	}
 
 	// Admin (bootstrap) endpoints, gated by X-Admin-Token.
