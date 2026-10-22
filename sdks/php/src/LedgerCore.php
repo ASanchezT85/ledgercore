@@ -193,8 +193,9 @@ final class LedgerCore
 
         $requestId ??= $response->header('X-Request-Id');
         // Rejected credentials: every 401 (unauthorized, signature_invalid, timestamp_skew,
-        // nonce_reused, credential_expired...) and the 403 environment_mismatch.
-        if ($response->status === 401 || $code === ErrorCode::ENVIRONMENT_MISMATCH) {
+        // nonce_reused, credential_expired...) and the 403s environment_mismatch and
+        // ip_not_allowed (the credential's IP allow-list refused this address).
+        if ($response->status === 401 || $code === ErrorCode::ENVIRONMENT_MISMATCH || $code === ErrorCode::IP_NOT_ALLOWED) {
             return new AuthenticationException($message, $response->status, $code, $requestId);
         }
 

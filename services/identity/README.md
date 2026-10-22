@@ -83,7 +83,25 @@ Es la credencial de las integraciones ([ADR-023](../../docs/adr/ADR-023-signed-r
   host dentro de lo firmado.
 - Alcances (`scopes`) obligatorios y cerrados; vencimiento 180 días por defecto
   (365 máx.); rotación con solapamiento (24 h por defecto, 7 días máx.).
-  `allowed_cidrs` ya existe en el modelo y **no** se aplica todavía (7.7).
+- **Lista de IPs permitidas (7.7).** Cada credencial lleva `allowed_cidrs` (IPv4 e
+  IPv6, hasta 50 entradas; una IP suelta es /32 o /128, `/0` se rechaza) y un
+  `ip_mode`: `observe` deja pasar y cuenta las IPs fuera de la lista;
+  `enforce` responde `403 ip_not_allowed`. Una lista vacía significa "cualquier
+  IP". Una credencial `live` que nace con lista nace en `enforce`; el resto en
+  `observe`. El chequeo ocurre en identity, después del HMAC (quien no conoce el
+  secreto no aprende nada de la lista) y antes de consumir el nonce. Cada IP
+  distinta queda en `api_credential_ip_events` con un contador (`observed` |
+  `rejected`); cada rechazo escribe además `api_credential.ip_rejected` en
+  auditoría y cada cambio de la lista `api_credential.ip_allowlist.update`.
+  `PUT /v1/api-credentials/{id}/ip-allowlist` edita lista y modo;
+  `GET /v1/api-credentials/{id}/ip-events` lista las últimas IPs.
+- **De dónde sale la IP.** El middleware compartido (`libs/go/ident`) la resuelve
+  y se la manda a identity en `client_ip`. Es la IP del par TCP, salvo que ese
+  par esté en `LEDGERCORE_TRUSTED_PROXIES` (IPs/CIDRs separados por coma): solo
+  entonces se lee `X-Forwarded-For`, de derecha a izquierda, hasta el primer
+  salto que no sea un proxy confiable. Lo que el cliente escribió a la izquierda
+  nunca se lee. Sin la variable no se confía en la cabecera. Los JWT de usuarios
+  de consola no pasan por esta lista.
 - Los vectores normativos del canonical están en
   `contracts/test-vectors/request-signatures.json`; el código en `libs/go/reqsig`.
 
@@ -195,7 +213,7 @@ se rechaza con `403`.
   `LogSMS` (el log del servicio) hasta el SMTP (7.9) y un proveedor de SMS.
 - **Back office (7.5, [ADR-025](../../docs/adr/ADR-025-back-office-platform-operators.md))**:
   los operadores de LedgerCore son usuarios del *tenant de plataforma*
-  (`domain.PlatformTenantID`, migración `0009`) con el rol `platform_operator`:
+  (`domain.PlatformTenantID`, migración `0010`) con el rol `platform_operator`:
   entran con correo, contraseña y TOTP obligatorio, **no tienen ningún scope**
   sobre datos de tenants y un tenant no puede asignar el rol (un CHECK en `users`
   lo mantiene dentro de ese tenant y solo a ese rol). Se invitan con el token de

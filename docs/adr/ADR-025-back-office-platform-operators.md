@@ -12,7 +12,7 @@ a human who authenticated strongly.
 
 ## Decision
 - **Operators are console users of a special tenant.** The platform tenant has a
-  fixed id (`domain.PlatformTenantID`, created by migration `0009`) and holds only
+  fixed id (`domain.PlatformTenantID`, created by migration `0010`) and holds only
   users with the new role `platform_operator`. They sign in with email and
   password and the mandatory TOTP like everyone, so lockout, sessions, CSRF and
   the `Origin` rule are not re-implemented. The role carries **no scope** on any

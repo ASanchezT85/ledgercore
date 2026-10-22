@@ -46,7 +46,7 @@ shares.
   credential id), not hashed, because the server must recompute the HMAC. A
   credential belongs to a tenant and one environment (`sandbox` | `live`), has a
   closed scope list (**required** at creation, no default; never the wildcard), an `expires_at` (default 180 days, at most 365) and `revoked_at`.
-  `allowed_cidrs` is already a column and is **not** enforced yet (roadmap 7.7).
+  `allowed_cidrs` + `ip_mode` are the per-credential IP allow-list (roadmap 7.7, below).
 - **Rotation with overlap.** `POST /v1/api-credentials/{id}/rotate` mints a new
   credential with the same name, environment and scopes and shortens the old
   one's `expires_at` to `now + overlap` (default 24 h, at most 7 days). Both work
@@ -123,5 +123,31 @@ shares.
 - (−) Clients must keep their clock within ±300 s and send the exact bytes they
   hashed; proxies that rewrite the `Host` header break the signature (the
   gateway keeps it).
-- (−) Rate limiting of failed signatures and IP allow-lists are not part of this
-  decision (7.7 and the gateway).
+- (−) Rate limiting of failed signatures is not part of this decision (the gateway).
+
+## Amendment — IP allow-list per credential (roadmap 7.7)
+- **Policy.** `allowed_cidrs` (IPv4 and IPv6, canonical CIDR text, at most 50, `/0`
+  refused) and `ip_mode` live on the credential. An empty list means "any
+  address". `observe` lets a request from outside the list through and records
+  it; `enforce` answers `403 ip_not_allowed`. A new `live` credential that comes
+  with a list is born in `enforce`, every other one in `observe`; enforcing an
+  empty list is refused (it would read as a protection and do nothing).
+- **Where.** The check is in identity's `Verify`, right after the tenant check and
+  before the nonce is consumed, so it keeps the rule above: only a holder of the
+  secret learns anything about the list, and an unauthenticated caller writes no
+  rows. The shared middleware sends `client_ip`; an empty or unparseable one
+  never matches a non-empty list.
+- **Real client address.** The middleware takes the TCP peer. Only if the peer is
+  in `LEDGERCORE_TRUSTED_PROXIES` does it read `X-Forwarded-For`, walking it from
+  the right until the first address that is not a trusted proxy; everything the
+  client wrote to the left of that is ignored. With the variable unset the header
+  is never believed. (The console login lockout keeps its own
+  `LEDGERCORE_TRUST_FORWARDED_FOR` switch from 7.2.)
+- **Evidence.** Each distinct address outside the list is one counted row in
+  `api_credential_ip_events` (`observed` | `rejected`, RLS like the credentials),
+  so a noisy client costs one row; each rejection also writes an
+  `api_credential.ip_rejected` audit row with the code, and each list change an
+  `api_credential.ip_allowlist.update` row with before and after.
+- **Not decided here.** Production credentials without a list are still accepted
+  (the list is opt-in per credential); making a list mandatory for `live` is a
+  one-line policy change in `CredentialService.Create` if the owner wants it.

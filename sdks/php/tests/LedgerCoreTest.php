@@ -945,6 +945,19 @@ final class LedgerCoreTest extends TestCase
         }
     }
 
+    public function testIpNotAllowedIs403AuthenticationException(): void
+    {
+        $this->transport->queue(403, ['error' => ['code' => 'ip_not_allowed', 'message' => 'this credential may not be used from 198.51.100.9']]);
+
+        try {
+            $this->signedClient()->ledgers->list();
+            self::fail('expected AuthenticationException');
+        } catch (AuthenticationException $e) {
+            self::assertSame(403, $e->status);
+            self::assertSame(ErrorCode::IP_NOT_ALLOWED, $e->errorCode);
+        }
+    }
+
     public function testPlainForbiddenStaysLedgerCoreException(): void
     {
         $this->transport->queue(403, ['error' => ['code' => 'forbidden', 'message' => 'scope']]);
@@ -959,7 +972,7 @@ final class LedgerCoreTest extends TestCase
 
     public function testNewErrorCodesAreInTheCatalog(): void
     {
-        foreach (['signature_missing', 'signature_invalid', 'timestamp_skew', 'nonce_reused', 'credential_expired', 'credential_revoked', 'environment_mismatch', 'legacy_credential_retired'] as $code) {
+        foreach (['signature_missing', 'signature_invalid', 'timestamp_skew', 'nonce_reused', 'credential_expired', 'credential_revoked', 'environment_mismatch', 'ip_not_allowed', 'legacy_credential_retired'] as $code) {
             self::assertContains($code, ErrorCode::ALL);
         }
     }

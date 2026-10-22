@@ -94,6 +94,10 @@ services:
     restart: unless-stopped
     environment:
       LEDGERCORE_ENV: "sandbox-public"
+      # Roadmap 7.7: the gateway is the only way in, so the private ranges of the compose
+      # network are the proxies whose X-Forwarded-For is believed when a credential has an
+      # IP allow-list. Narrow it to the gateway's subnet if you know it.
+      LEDGERCORE_TRUSTED_PROXIES: "${LEDGERCORE_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"
       LEDGERCORE_AUTH_DISABLED: "false"
       # ADR-023: this deployment serves the sandbox environment only; a live
       # credential is refused here and a sandbox one is refused in production.
@@ -128,6 +132,10 @@ services:
     restart: unless-stopped
     environment:
       LEDGERCORE_ENV: "sandbox-public"
+      # Roadmap 7.7: the gateway is the only way in, so the private ranges of the compose
+      # network are the proxies whose X-Forwarded-For is believed when a credential has an
+      # IP allow-list. Narrow it to the gateway's subnet if you know it.
+      LEDGERCORE_TRUSTED_PROXIES: "${LEDGERCORE_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"
       LEDGERCORE_AUTH_DISABLED: "false"
       # ADR-023: this deployment serves the sandbox environment only; a live
       # credential is refused here and a sandbox one is refused in production.
@@ -143,6 +151,10 @@ services:
     restart: unless-stopped
     environment:
       LEDGERCORE_ENV: "sandbox-public"
+      # Roadmap 7.7: the gateway is the only way in, so the private ranges of the compose
+      # network are the proxies whose X-Forwarded-For is believed when a credential has an
+      # IP allow-list. Narrow it to the gateway's subnet if you know it.
+      LEDGERCORE_TRUSTED_PROXIES: "${LEDGERCORE_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"
       LEDGERCORE_AUTH_DISABLED: "false"
       # ADR-023: this deployment serves the sandbox environment only; a live
       # credential is refused here and a sandbox one is refused in production.

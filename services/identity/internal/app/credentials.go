@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +34,16 @@ type CredentialRepository interface {
 	// term at prevExpiresAt and links it to next.
 	RotateCredential(ctx context.Context, prev uuid.UUID, prevExpiresAt time.Time, next domain.APICredential) error
 	RevokeCredential(ctx context.Context, id uuid.UUID) error
+	// UpdateIPAllowlist replaces the list and mode of prev's credential and
+	// writes the audit row (before = prev, after = the new values).
+	UpdateIPAllowlist(ctx context.Context, prev domain.APICredential, cidrs []string, mode string) error
+	// RecordIPEvent counts one request from ip (an address outside the list):
+	// outcome "observed" or "rejected". A rejection also writes an audit row
+	// carrying the error code.
+	RecordIPEvent(ctx context.Context, c domain.APICredential, ip, outcome string) error
+	// ListIPEvents returns the most recently seen addresses, newest first, read
+	// under the tenant's row-level security.
+	ListIPEvents(ctx context.Context, tenantID, credentialID uuid.UUID, limit int) ([]domain.IPEvent, error)
 	// ConsumeNonce records (credentialID, nonce) and reports false when it was
 	// already recorded: the replay guard.
 	ConsumeNonce(ctx context.Context, credentialID uuid.UUID, nonce string, expiresAt time.Time) (bool, error)
@@ -111,6 +122,31 @@ type CredentialInput struct {
 	Scopes      []string
 	// ExpiresInDays defaults to 180 and may not exceed 365.
 	ExpiresInDays int
+	// AllowedCIDRs is the optional IP allow-list; IPMode is "observe" or
+	// "enforce". Empty IPMode picks enforce for a live credential that brings a
+	// list and observe otherwise.
+	AllowedCIDRs []string
+	IPMode       string
+}
+
+// resolveIPPolicy validates a list and mode. defaultMode is used when mode is
+// empty. Enforcing an empty list is refused: it would be a no-op that reads as
+// a protection.
+func resolveIPPolicy(cidrs []string, mode, defaultMode string) ([]string, string, error) {
+	list, err := domain.NormalizeAllowlist(cidrs)
+	if err != nil {
+		return nil, "", ValidationError{Msg: "allowed_cidrs: " + err.Error()}
+	}
+	if mode == "" {
+		mode = defaultMode
+	}
+	if !domain.ValidIPMode(mode) {
+		return nil, "", ValidationError{Msg: "ip_mode must be observe or enforce"}
+	}
+	if mode == domain.IPModeEnforce && len(list) == 0 {
+		return nil, "", ValidationError{Msg: "ip_mode enforce needs at least one entry in allowed_cidrs"}
+	}
+	return list, mode, nil
 }
 
 func normalizeCredential(name string, requested []string, expiresInDays int) (string, []string, time.Duration, error) {
@@ -155,7 +191,7 @@ func (s *CredentialService) mint(tenantID uuid.UUID, environment, name, actor st
 	now := s.now()
 	return domain.APICredential{
 		ID: id, TenantID: tenantID, Environment: environment, Name: name, APIKey: apiKey,
-		SecretEnc: sealed, Scopes: scopes, AllowedCIDRs: []string{}, CreatedBy: actor,
+		SecretEnc: sealed, Scopes: scopes, AllowedCIDRs: []string{}, IPMode: domain.IPModeObserve, CreatedBy: actor,
 		CreatedAt: now, ExpiresAt: now.Add(ttl),
 	}, secret, nil
 }
@@ -170,6 +206,14 @@ func (s *CredentialService) Create(ctx context.Context, tenantID uuid.UUID, acto
 	if err != nil {
 		return domain.APICredential{}, "", err
 	}
+	defaultMode := domain.IPModeObserve
+	if in.Environment == domain.EnvironmentLive && len(in.AllowedCIDRs) > 0 {
+		defaultMode = domain.IPModeEnforce
+	}
+	cidrs, mode, err := resolveIPPolicy(in.AllowedCIDRs, in.IPMode, defaultMode)
+	if err != nil {
+		return domain.APICredential{}, "", err
+	}
 	if _, err := s.tenants.GetTenant(ctx, tenantID); err != nil {
 		return domain.APICredential{}, "", err
 	}
@@ -180,6 +224,7 @@ func (s *CredentialService) Create(ctx context.Context, tenantID uuid.UUID, acto
 	if err != nil {
 		return domain.APICredential{}, "", err
 	}
+	c.AllowedCIDRs, c.IPMode = cidrs, mode
 	if err := s.repo.CreateCredential(ctx, c); err != nil {
 		return domain.APICredential{}, "", err
 	}
@@ -227,7 +272,7 @@ func (s *CredentialService) Rotate(ctx context.Context, tenantID, id uuid.UUID, 
 	if err != nil {
 		return domain.APICredential{}, "", err
 	}
-	next.AllowedCIDRs = prev.AllowedCIDRs
+	next.AllowedCIDRs, next.IPMode = prev.AllowedCIDRs, prev.IPMode
 	end := now.Add(overlap)
 	if end.After(prev.ExpiresAt) {
 		end = prev.ExpiresAt // rotating never extends the old term
@@ -248,6 +293,78 @@ func (s *CredentialService) Revoke(ctx context.Context, tenantID, id uuid.UUID) 
 		return domain.ErrNotFound
 	}
 	return s.repo.RevokeCredential(ctx, id)
+}
+
+// UpdateIPAllowlist replaces a credential's allow-list and/or mode (nil cidrs
+// keeps the list, empty mode keeps the mode), audited. A revoked credential is
+// not editable.
+func (s *CredentialService) UpdateIPAllowlist(ctx context.Context, tenantID, id uuid.UUID, cidrs *[]string, mode string) (domain.APICredential, error) {
+	c, err := s.repo.GetCredential(ctx, id)
+	if err != nil {
+		return domain.APICredential{}, err
+	}
+	if c.TenantID != tenantID {
+		return domain.APICredential{}, domain.ErrNotFound
+	}
+	if c.Revoked() {
+		return domain.APICredential{}, ValidationError{Msg: "a revoked credential cannot be edited"}
+	}
+	next := c.AllowedCIDRs
+	if cidrs != nil {
+		next = *cidrs
+	}
+	defaultMode := c.IPMode
+	if len(next) == 0 {
+		defaultMode = domain.IPModeObserve // emptying the list drops enforce unless asked otherwise
+	}
+	list, mode, err := resolveIPPolicy(next, mode, defaultMode)
+	if err != nil {
+		return domain.APICredential{}, err
+	}
+	if err := s.repo.UpdateIPAllowlist(ctx, c, list, mode); err != nil {
+		return domain.APICredential{}, err
+	}
+	c.AllowedCIDRs, c.IPMode = list, mode
+	return c, nil
+}
+
+// ListIPEvents returns the addresses most recently seen outside a credential's
+// allow-list (at most 50), newest first.
+func (s *CredentialService) ListIPEvents(ctx context.Context, tenantID, id uuid.UUID) ([]domain.IPEvent, error) {
+	c, err := s.repo.GetCredential(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if c.TenantID != tenantID {
+		return nil, domain.ErrNotFound
+	}
+	return s.repo.ListIPEvents(ctx, tenantID, id, 50)
+}
+
+// checkIP applies the credential's allow-list to the caller's address. It runs
+// only after the HMAC proved the caller holds the secret, so the rows it writes
+// are bounded by who holds one. In observe mode a failure to record is logged
+// and the request passes; in enforce mode the request is refused either way.
+func (s *CredentialService) checkIP(ctx context.Context, c domain.APICredential, clientIP string) error {
+	if len(c.AllowedCIDRs) == 0 || c.AllowsIP(clientIP) {
+		return nil
+	}
+	ip := "unknown"
+	if a, err := netip.ParseAddr(clientIP); err == nil {
+		ip = a.Unmap().WithZone("").String()
+	}
+	enforce := c.IPMode == domain.IPModeEnforce
+	outcome := "observed"
+	if enforce {
+		outcome = "rejected"
+	}
+	if err := s.repo.RecordIPEvent(ctx, c, ip, outcome); err != nil {
+		slog.Error("record credential ip event failed", "credential_id", c.ID, "ip", ip, "error", err)
+	}
+	if !enforce {
+		return nil
+	}
+	return sigErr(http.StatusForbidden, httpx.CodeIPNotAllowed, "this credential may not be used from "+ip)
 }
 
 // PurgeNonces deletes the nonces past their retention.
@@ -344,6 +461,9 @@ func (s *CredentialService) Verify(ctx context.Context, in reqsig.VerifyRequest)
 	// sign live requests even with a valid, unexpired credential.
 	if err := s.requireEnvironment(ctx, cred.TenantID, cred.Environment); err != nil {
 		return reqsig.VerifyResponse{}, sigErr(http.StatusForbidden, httpx.CodeForbidden, err.Error())
+	}
+	if err := s.checkIP(ctx, cred, in.ClientIP); err != nil {
+		return reqsig.VerifyResponse{}, err
 	}
 	fresh, err := s.repo.ConsumeNonce(ctx, cred.ID, in.Nonce, now.Add(reqsig.NonceTTL))
 	if err != nil {

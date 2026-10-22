@@ -153,7 +153,7 @@ func (b *BackOfficeService) Decide(ctx context.Context, au Authenticated, tenant
 func (a *AuthService) InvitePlatformOperator(ctx context.Context, email string) (domain.User, error) {
 	u, err := a.invite(ctx, domain.PlatformTenantID, email, domain.RolePlatformOperator)
 	if errors.Is(err, domain.ErrNotFound) {
-		return domain.User{}, errors.New("app: the platform tenant is missing (migration 0009 not applied)")
+		return domain.User{}, errors.New("app: the platform tenant is missing (migration 0010 not applied)")
 	}
 	return u, err
 }

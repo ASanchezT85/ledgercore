@@ -24,6 +24,8 @@ type fakeCreds struct {
 	mu     sync.Mutex
 	byID   map[uuid.UUID]domain.APICredential
 	nonces map[string]bool
+	// ipEvents counts RecordIPEvent calls by "outcome ip".
+	ipEvents map[string]int64
 }
 
 func newFakeCreds() *fakeCreds {
@@ -88,6 +90,29 @@ func (f *fakeCreds) RevokeCredential(_ context.Context, id uuid.UUID) error {
 	c.RevokedAt = &now
 	f.byID[id] = c
 	return nil
+}
+
+func (f *fakeCreds) UpdateIPAllowlist(_ context.Context, prev domain.APICredential, cidrs []string, mode string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c := f.byID[prev.ID]
+	c.AllowedCIDRs, c.IPMode = cidrs, mode
+	f.byID[prev.ID] = c
+	return nil
+}
+
+func (f *fakeCreds) RecordIPEvent(_ context.Context, _ domain.APICredential, ip, outcome string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ipEvents == nil {
+		f.ipEvents = map[string]int64{}
+	}
+	f.ipEvents[outcome+" "+ip]++
+	return nil
+}
+
+func (f *fakeCreds) ListIPEvents(context.Context, uuid.UUID, uuid.UUID, int) ([]domain.IPEvent, error) {
+	return nil, nil
 }
 
 func (f *fakeCreds) ConsumeNonce(_ context.Context, id uuid.UUID, nonce string, _ time.Time) (bool, error) {
