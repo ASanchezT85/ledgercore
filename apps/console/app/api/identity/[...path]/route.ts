@@ -23,6 +23,9 @@ const ROUTES: { pattern: RegExp; methods: string[] }[] = [
   { pattern: /^users$/, methods: ["GET"] },
   { pattern: /^users\/invitations$/, methods: ["POST"] },
   { pattern: /^users\/[0-9a-f-]{36}$/i, methods: ["PATCH"] },
+  { pattern: /^api-credentials$/, methods: ["GET", "POST"] },
+  { pattern: /^api-credentials\/[0-9a-f-]{36}\/rotate$/i, methods: ["POST"] },
+  { pattern: /^api-credentials\/[0-9a-f-]{36}$/i, methods: ["DELETE"] },
 ];
 
 const SESSION_COOKIE = "lc_session";
@@ -42,7 +45,7 @@ async function proxy(
     return json(404, "not_found", "resource not found");
   }
 
-  // A browser POST/PATCH must come from this very origin (login CSRF and
+  // A browser POST/PATCH/DELETE must come from this very origin (login CSRF and
   // friends); the session cookie is SameSite=Lax and writes also need the
   // CSRF header, so this is belt and braces.
   if (request.method !== "GET") {
@@ -80,7 +83,7 @@ async function proxy(
     upstream = await fetch(`${base}/v1/${rest}${query}`, {
       method: request.method,
       headers,
-      body: request.method === "GET" ? undefined : await request.text(),
+      body: request.method === "GET" || request.method === "DELETE" ? undefined : await request.text(),
       cache: "no-store",
       redirect: "manual",
     });
@@ -106,3 +109,4 @@ async function proxy(
 export const GET = proxy;
 export const POST = proxy;
 export const PATCH = proxy;
+export const DELETE = proxy;

@@ -10,8 +10,13 @@
  *   php examples/quickstart.php
  *
  * Env:
- *   LEDGERCORE_API_URL  gateway base URL (default http://localhost:8080)
- *   LEDGERCORE_API_KEY  existing key; when unset, a sandbox tenant is created
+ *   LEDGERCORE_API_URL     gateway base URL (default http://localhost:8080)
+ *   LEDGERCORE_API_KEY     API credential key (ak_...)
+ *   LEDGERCORE_API_SECRET  its secret (as_..., shown once at creation); every request is signed with it
+ *
+ * When the credential is unset, a sandbox tenant is created through the public
+ * signup, which still answers a legacy lk_ key (deprecated, retired on
+ * 2027-02-01): the SDK then falls back to token exchange and warns once.
  */
 
 declare(strict_types=1);
@@ -23,11 +28,13 @@ use LedgerCore\Money;
 
 $baseUrl = getenv('LEDGERCORE_API_URL') ?: 'http://localhost:8080';
 
-function getApiKey(string $baseUrl): string
+/** @return array{api_key: string, api_secret?: string} */
+function getCredentials(string $baseUrl): array
 {
-    $existing = getenv('LEDGERCORE_API_KEY');
-    if ($existing !== false && $existing !== '') {
-        return $existing;
+    $key = getenv('LEDGERCORE_API_KEY');
+    $secret = getenv('LEDGERCORE_API_SECRET');
+    if ($key !== false && $key !== '') {
+        return $secret !== false && $secret !== '' ? ['api_key' => $key, 'api_secret' => $secret] : ['api_key' => $key];
     }
     // Public self-service sandbox signup (one per email, rate limited).
     $ch = curl_init("{$baseUrl}/v1/sandbox/signups");
@@ -49,10 +56,10 @@ function getApiKey(string $baseUrl): string
     $signup = json_decode((string) $body, true, 512, JSON_THROW_ON_ERROR);
     echo "signed up sandbox tenant {$signup['slug']} ({$signup['tenant_id']})\n";
 
-    return $signup['api_key'];
+    return ['api_key' => $signup['api_key']];
 }
 
-$lc = new LedgerCore(['api_key' => getApiKey($baseUrl), 'base_url' => $baseUrl]);
+$lc = new LedgerCore(getCredentials($baseUrl) + ['base_url' => $baseUrl]);
 
 // 1. Ledger
 $ledger = $lc->ledgers->create(['name' => 'main', 'description' => 'Primary operating ledger']);

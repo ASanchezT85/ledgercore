@@ -15,7 +15,7 @@ npm install @ledgercore/sdk
 ```ts
 import { LedgerCore, Money } from "@ledgercore/sdk";
 
-const lc = new LedgerCore({ apiKey: "lk_sandbox_...", baseUrl: "http://localhost:8080" });
+const lc = new LedgerCore({ apiKey: "ak_sandbox_...", apiSecret: "as_sandbox_...", baseUrl: "http://localhost:8080" });
 const ledger = await lc.ledgers.create({ name: "main" });
 const wallet = await lc.accounts.create({ ledger_id: ledger.id, name: "customer:42:wallet", type: "liability", normal_balance: "CREDIT" });
 const txn = await lc.transactions.create({ ledger_id: ledger.id, postings: [/* débitos = créditos */] });
@@ -23,7 +23,13 @@ const txn = await lc.transactions.create({ ledger_id: ledger.id, postings: [/* d
 
 ### Autenticación
 
-Le pasas tu API key (`lk_sandbox_...` / `lk_live_...`) y el SDK gestiona todo lo demás: la intercambia por un JWT EdDSA de 15 minutos (`POST /v1/auth/token`), lo cachea, lo renueva solo cuando quedan <60 s de validez y reintenta una única vez con token fresco si la API responde 401.
+Le pasas tu credencial de API (`apiKey` `ak_sandbox_...` / `ak_live_...` + `apiSecret` `as_...`) y el SDK **firma cada petición** automáticamente (HMAC-SHA256 sobre método, host, ruta, query, cuerpo, hora y un nonce de un solo uso; ADR-023) con los headers `X-Api-Key`, `X-Timestamp`, `X-Nonce` y `X-Signature`. No hay intercambio de token ni header `Authorization`, y el secreto nunca sale del proceso.
+
+- El reloj del servidor que ejecuta el SDK debe estar a menos de **300 s** de la hora real (si no: 401 `timestamp_skew`).
+- Cada intento usa un nonce nuevo; nunca reutilices uno si firmas a mano con `canonicalRequest` / `signRequest`.
+- El secreto se muestra **una sola vez** al crear la credencial; guárdalo en tu gestor de secretos, no en el repo.
+- Un 401 no se reintenta: el error llega tipado (`AuthenticationError`: `signature_invalid`, `timestamp_skew`, `nonce_reused`, `credential_expired`, `credential_revoked`, ...).
+- **Las claves `lk_` están deprecadas** y dejan de funcionar el **2027-02-01**. Con una `lk_` (sin `apiSecret`) el SDK sigue intercambiando un JWT de 15 minutos y avisa una vez con `console.warn`. Crea una credencial de API y pasa `apiKey` + `apiSecret`.
 
 ### Dinero
 
@@ -65,7 +71,7 @@ for await (const txn of lc.transactions.listAll({ ledgerId })) { /* ... */ }
 
 ### Errores
 
-Toda respuesta no-2xx lanza `LedgerCoreError` con `status`, `code` y `requestId` (de `error.request_id`, siempre presente). Catálogo estable (exportado como `ERROR_CODES` / tipo `ErrorCode`): `validation_failed`, `invalid_cursor`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `idempotency_conflict`, `unbalanced_transaction`, `insufficient_funds`, `rate_limited`, `service_unavailable`, `internal`. Credenciales rechazadas → `AuthenticationError`; red caída → `ConnectionError`.
+Toda respuesta no-2xx lanza `LedgerCoreError` con `status`, `code` y `requestId` (de `error.request_id`, siempre presente). Catálogo estable (exportado como `ERROR_CODES` / tipo `ErrorCode`): `validation_failed`, `invalid_cursor`, `unauthorized`, `forbidden`, `signature_missing`, `signature_invalid`, `timestamp_skew`, `nonce_reused`, `credential_expired`, `credential_revoked`, `environment_mismatch`, `legacy_credential_retired`, `not_found`, `conflict`, `idempotency_conflict`, `unbalanced_transaction`, `insufficient_funds`, `rate_limited`, `service_unavailable`, `internal`. Credenciales rechazadas → `AuthenticationError`; red caída → `ConnectionError`.
 
 ### Superficie completa
 
@@ -91,17 +97,18 @@ npm install @ledgercore/sdk
 ```ts
 import { LedgerCore, Money } from "@ledgercore/sdk";
 
-const lc = new LedgerCore({ apiKey: "lk_sandbox_..." });
+const lc = new LedgerCore({ apiKey: "ak_sandbox_...", apiSecret: "as_sandbox_..." });
 const ledger = await lc.ledgers.create({ name: "main" });
 const wallet = await lc.accounts.create({ ledger_id: ledger.id, name: "customer:42:wallet", type: "liability", normal_balance: "CREDIT" });
 const txn = await lc.transactions.create({ ledger_id: ledger.id, postings: [/* debits = credits */] });
 ```
 
-- **Auth is handled for you**: the API key is exchanged for a 15-minute EdDSA JWT, cached, renewed under 60 s of remaining validity, and retried once on 401.
+- **Every request is signed for you**: pass `apiKey` (`ak_...`) + `apiSecret` (`as_...`) and the SDK adds `X-Api-Key`, `X-Timestamp`, `X-Nonce` and `X-Signature` (HMAC-SHA256 over method, host, path, query, body, time and a one-use nonce; ADR-023). No token exchange, no `Authorization` header; the secret never leaves the process. Your clock must be within 300 s of real time (else 401 `timestamp_skew`), every attempt uses a fresh nonce (never reuse one if you sign by hand with `canonicalRequest` / `signRequest`), a 401 is not retried, and the secret is shown **once** when the credential is created.
+- **Legacy `lk_` keys are deprecated** and stop working on **2027-02-01**. With an `lk_` key (no `apiSecret`) the SDK still exchanges a 15-minute JWT (cached, renewed under 60 s, retried once on 401) and logs one `console.warn` per client. Create an API credential and switch.
 - **Money is always strings** in minor units: `Money.fromDecimal("100.50", "USD", 2)` → `"10050"`; `Money.toDecimal` goes back. No silent rounding.
 - **Idempotency first-class**: pass `idempotencyKey` to `transactions.create` or let the SDK generate a UUID v4; retries never duplicate money.
 - **Pagination everywhere**: every collection answers `{ data, next_cursor }` (default 50, max 200, `next_cursor` null on the last page); `list({ limit, cursor })` plus `listAll()` auto-pagination on every collection.
 - **Webhooks**: `lc.webhooks.verifySignature(rawBody, header, secret)` verifies `X-LedgerCore-Signature` in constant time with a 5-minute replay window; multiple `v1` entries (secret rotation, `previous_secret_expires_at` grace) verify if ANY matches.
-- **Typed errors**: non-2xx → `LedgerCoreError { status, code, requestId }` with a stable code catalog (`ERROR_CODES`: `validation_failed`, `invalid_cursor`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `idempotency_conflict`, `unbalanced_transaction`, `insufficient_funds`, `rate_limited`, `service_unavailable`, `internal`); bad credentials → `AuthenticationError`; network → `ConnectionError`.
+- **Typed errors**: non-2xx → `LedgerCoreError { status, code, requestId }` with a stable code catalog (`ERROR_CODES`: `validation_failed`, `invalid_cursor`, `unauthorized`, `forbidden`, `signature_missing`, `signature_invalid`, `timestamp_skew`, `nonce_reused`, `credential_expired`, `credential_revoked`, `environment_mismatch`, `legacy_credential_retired`, `not_found`, `conflict`, `idempotency_conflict`, `unbalanced_transaction`, `insufficient_funds`, `rate_limited`, `service_unavailable`, `internal`); bad credentials → `AuthenticationError`; network → `ConnectionError`.
 
 Full surface: `ledgers`, `accounts` (incl. `entries`), `transactions` (create/list/get/post/reverse), `holds`, `periods`, `adjustmentRequests`, `fxQuotes`, `postingGroups`, `postingRules`, `postingEvents`, `ledgerTransfers`, `statements.get`, `trialBalance.get`, `providerPositions.get`, `webhooks` (subscriptions CRUD, deliveries, signature verification).

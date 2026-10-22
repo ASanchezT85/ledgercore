@@ -11,6 +11,18 @@ export {
   type ErrorCode,
 } from "./errors.js";
 export {
+  bodySha256,
+  canonicalQuery,
+  canonicalRequest,
+  signRequest,
+  newNonce,
+  isValidNonce,
+  isWithinWindow,
+  SIGNATURE_VERSION,
+  MAX_SKEW_SECONDS,
+  type CanonicalRequestInput,
+} from "./request-signature.js";
+export {
   verifySignature,
   SIGNATURE_HEADER,
   DEFAULT_TOLERANCE_SECONDS,

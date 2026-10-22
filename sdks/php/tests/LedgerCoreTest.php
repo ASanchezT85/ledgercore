@@ -9,6 +9,7 @@ namespace LedgerCore\Tests;
 
 use LedgerCore\Exception\AuthenticationException;
 use LedgerCore\Exception\LedgerCoreException;
+use LedgerCore\ErrorCode;
 use LedgerCore\LedgerCore;
 use PHPUnit\Framework\TestCase;
 
@@ -25,9 +26,10 @@ final class LedgerCoreTest extends TestCase
         $this->transport = new FakeTransport();
     }
 
+    /** Legacy (lk_) client; its once-per-instance deprecation notice is silenced here. */
     private function client(): LedgerCore
     {
-        return new LedgerCore([
+        return @new LedgerCore([
             'api_key' => self::KEY,
             'base_url' => self::BASE,
             'transport' => $this->transport,
@@ -680,5 +682,288 @@ final class LedgerCoreTest extends TestCase
             self::BASE . '/v1/trial-balance?ledger_id=l1&from=2026-10-01T00%3A00%3A00Z&as_of=2026-10-31T23%3A59%3A59Z',
             $this->transport->calls[1]['url'],
         );
+    }
+
+    // ---- Signed requests (ADR-023) ------------------------------------------
+
+    private const AK = 'ak_sandbox_TESTVECTORKEY00001';
+    private const SECRET = 'as_sandbox_TESTVECTORSECRETNOTREALxxxxxxxxxxxxxxxxxxxx';
+
+    private function signedClient(string $baseUrl = self::BASE): LedgerCore
+    {
+        return new LedgerCore([
+            'api_key' => self::AK,
+            'api_secret' => self::SECRET,
+            'base_url' => $baseUrl,
+            'transport' => $this->transport,
+            'clock' => fn (): int => $this->now,
+        ]);
+    }
+
+    /**
+     * Recomputes the signature without RequestSigner: the canonical is spelled
+     * out line by line from the wire data.
+     *
+     * @param array{method: string, url: string, headers: array<string, string>, body: mixed, raw: ?string} $call
+     */
+    private static function expectedSignature(array $call, string $host, string $path, string $query, string $idempotencyKey): string
+    {
+        $h = $call['headers'];
+        $canonical = implode("\n", [
+            'LC1-HMAC-SHA256',
+            $call['method'],
+            $host,
+            $path,
+            $query,
+            self::AK,
+            $h['X-Timestamp'],
+            $h['X-Nonce'],
+            $idempotencyKey,
+            hash('sha256', $call['raw'] ?? ''),
+        ]);
+
+        return hash_hmac('sha256', $canonical, self::SECRET);
+    }
+
+    public function testSignedGetCarriesFourHeadersAndNoBearerNorTokenExchange(): void
+    {
+        $this->transport->queueToken(); // must stay unused
+        $this->transport->queue(200, ['data' => []]);
+
+        $this->signedClient()->transactions->list('l1', 'posted', 10);
+
+        self::assertCount(1, $this->transport->calls);
+        $call = $this->transport->calls[0];
+        self::assertSame(self::BASE . '/v1/transactions?ledger_id=l1&status=posted&limit=10', $call['url']);
+        $h = $call['headers'];
+        self::assertArrayNotHasKey('Authorization', $h);
+        self::assertSame(self::AK, $h['X-Api-Key']);
+        self::assertSame((string) $this->now, $h['X-Timestamp']);
+        self::assertMatchesRegularExpression('/\A[A-Za-z0-9_-]{16,64}\z/', $h['X-Nonce']);
+        self::assertSame(
+            self::expectedSignature($call, 'api.test', '/v1/transactions', 'ledger_id=l1&limit=10&status=posted', ''),
+            $h['X-Signature'],
+        );
+        self::assertNull($call['raw']);
+    }
+
+    public function testSignedPostSignsExactBodyAndIdempotencyKeyHeader(): void
+    {
+        $this->transport->queue(201, ['id' => 't1']);
+
+        $this->signedClient()->request('POST', '/v1/transactions', [], ['ledger_id' => 'l1', 'description' => 'Cuentas ñandú'], false, 'dep-0001');
+
+        $call = $this->transport->calls[0];
+        self::assertSame('dep-0001', $call['headers']['Idempotency-Key']);
+        self::assertSame('application/json', $call['headers']['Content-Type']);
+        self::assertSame('{"ledger_id":"l1","description":"Cuentas \u00f1and\u00fa"}', $call['raw']);
+        self::assertSame(
+            self::expectedSignature($call, 'api.test', '/v1/transactions', '', 'dep-0001'),
+            $call['headers']['X-Signature'],
+        );
+    }
+
+    public function testSignedPostWithoutIdempotencyHeaderSignsEmptyLine(): void
+    {
+        $this->transport->queue(201, ['id' => 't1']);
+
+        $this->signedClient()->transactions->create(['ledger_id' => 'l1', 'postings' => []]);
+
+        $call = $this->transport->calls[0];
+        self::assertArrayNotHasKey('Idempotency-Key', $call['headers']);
+        self::assertSame(
+            self::expectedSignature($call, 'api.test', '/v1/transactions', '', ''),
+            $call['headers']['X-Signature'],
+        );
+    }
+
+    public function testSignedPathIsSignedAsSentWithEncodedSegments(): void
+    {
+        $this->transport->queue(200, ['id' => 'l1']);
+
+        $this->signedClient()->ledgers->get('a b/c');
+
+        $call = $this->transport->calls[0];
+        self::assertSame(self::BASE . '/v1/ledgers/a%20b%2Fc', $call['url']);
+        self::assertSame(
+            self::expectedSignature($call, 'api.test', '/v1/ledgers/a%20b%2Fc', '', ''),
+            $call['headers']['X-Signature'],
+        );
+    }
+
+    public function testSignedHostFollowsHostHeaderRules(): void
+    {
+        foreach ([
+            ['http://API.Test:8080', 'api.test:8080'],
+            ['http://api.test:80', 'api.test'],
+            ['https://api.test:443', 'api.test'],
+            ['https://Api.Test', 'api.test'],
+            ['http://127.0.0.1:8080', '127.0.0.1:8080'],
+        ] as [$base, $host]) {
+            $this->transport = new FakeTransport();
+            $this->transport->queue(200, ['data' => []]);
+            $this->signedClient($base)->ledgers->list();
+            $call = $this->transport->calls[0];
+            self::assertSame(
+                self::expectedSignature($call, $host, '/v1/ledgers', '', ''),
+                $call['headers']['X-Signature'],
+                $base,
+            );
+        }
+    }
+
+    public function testEveryAttemptGetsAFreshNonceAndTimestamp(): void
+    {
+        $this->transport->queue(200, ['data' => []]);
+        $this->transport->queue(200, ['data' => []]);
+        $lc = $this->signedClient();
+
+        $lc->ledgers->list();
+        $this->now += 7;
+        $lc->ledgers->list();
+
+        [$a, $b] = $this->transport->calls;
+        self::assertNotSame($a['headers']['X-Nonce'], $b['headers']['X-Nonce']);
+        self::assertSame((string) ($this->now - 7), $a['headers']['X-Timestamp']);
+        self::assertSame((string) $this->now, $b['headers']['X-Timestamp']);
+        self::assertNotSame($a['headers']['X-Signature'], $b['headers']['X-Signature']);
+    }
+
+    public function testSignedModeDoesNotRetryOn401AndSurfacesTheTypedError(): void
+    {
+        $this->transport->queue(401, ['error' => ['code' => 'timestamp_skew', 'message' => 'clock off', 'request_id' => 'r1']]);
+
+        try {
+            $this->signedClient()->ledgers->list();
+            self::fail('expected AuthenticationException');
+        } catch (AuthenticationException $e) {
+            self::assertSame(401, $e->status);
+            self::assertSame(ErrorCode::TIMESTAMP_SKEW, $e->errorCode);
+            self::assertSame('r1', $e->requestId);
+        }
+        self::assertCount(1, $this->transport->calls);
+    }
+
+    public function testEnvironmentMismatchIs403AuthenticationException(): void
+    {
+        $this->transport->queue(403, ['error' => ['code' => 'environment_mismatch', 'message' => 'sandbox key on live']]);
+
+        try {
+            $this->signedClient()->ledgers->list();
+            self::fail('expected AuthenticationException');
+        } catch (AuthenticationException $e) {
+            self::assertSame(403, $e->status);
+            self::assertSame(ErrorCode::ENVIRONMENT_MISMATCH, $e->errorCode);
+        }
+    }
+
+    public function testPlainForbiddenStaysLedgerCoreException(): void
+    {
+        $this->transport->queue(403, ['error' => ['code' => 'forbidden', 'message' => 'scope']]);
+
+        try {
+            $this->signedClient()->ledgers->list();
+            self::fail('expected LedgerCoreException');
+        } catch (LedgerCoreException $e) {
+            self::assertNotInstanceOf(AuthenticationException::class, $e);
+        }
+    }
+
+    public function testNewErrorCodesAreInTheCatalog(): void
+    {
+        foreach (['signature_missing', 'signature_invalid', 'timestamp_skew', 'nonce_reused', 'credential_expired', 'credential_revoked', 'environment_mismatch', 'legacy_credential_retired'] as $code) {
+            self::assertContains($code, ErrorCode::ALL);
+        }
+    }
+
+    public function testConstructorRejectsMismatchedCredentialParts(): void
+    {
+        $cases = [
+            'ak without secret' => ['api_key' => self::AK],
+            'ak with empty secret' => ['api_key' => self::AK, 'api_secret' => ''],
+            'secret with lk key' => ['api_key' => 'lk_sandbox_x', 'api_secret' => self::SECRET],
+        ];
+        foreach ($cases as $name => $options) {
+            try {
+                new LedgerCore($options + ['transport' => $this->transport]);
+                self::fail("expected InvalidArgumentException: {$name}");
+            } catch (\InvalidArgumentException $e) {
+                self::assertStringContainsString('api_secret', $e->getMessage(), $name);
+                self::assertStringNotContainsString(self::SECRET, $e->getMessage(), $name);
+            }
+        }
+    }
+
+    public function testSignedModeNeedsAnAbsoluteBaseUrl(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->signedClient('not a url');
+    }
+
+    /** @return list<array{int, string}> */
+    private function captureErrors(callable $fn): array
+    {
+        $seen = [];
+        set_error_handler(static function (int $no, string $str) use (&$seen): bool {
+            $seen[] = [$no, $str];
+
+            return true;
+        });
+        try {
+            $fn();
+        } finally {
+            restore_error_handler();
+        }
+
+        return $seen;
+    }
+
+    public function testLegacyKeyStillWorksAndWarnsOncePerInstance(): void
+    {
+        $this->transport->queueToken('jwt-1');
+        $this->transport->queue(200, ['data' => []]);
+        $this->transport->queue(200, ['data' => []]);
+
+        $seen = $this->captureErrors(function (): void {
+            $lc = new LedgerCore([
+                'api_key' => self::KEY,
+                'base_url' => self::BASE,
+                'transport' => $this->transport,
+                'clock' => fn (): int => $this->now,
+            ]);
+            $lc->ledgers->list();
+            $lc->ledgers->list();
+        });
+
+        self::assertCount(1, $seen);
+        self::assertSame(E_USER_DEPRECATED, $seen[0][0]);
+        self::assertStringContainsString('2027-02-01', $seen[0][1]);
+        self::assertSame('Bearer jwt-1', $this->transport->calls[1]['headers']['Authorization']);
+        self::assertArrayNotHasKey('X-Signature', $this->transport->calls[1]['headers']);
+    }
+
+    public function testSignedModeRaisesNoDeprecation(): void
+    {
+        self::assertSame([], $this->captureErrors(fn () => $this->signedClient()));
+    }
+
+    public function testSecretNeverLeaksIntoMessagesOrDumps(): void
+    {
+        $lc = $this->signedClient();
+        self::assertStringNotContainsString(self::SECRET, print_r($lc, true));
+        self::assertStringNotContainsString(self::SECRET, var_export($lc->__debugInfo(), true));
+
+        foreach ([[401, 'signature_invalid'], [500, 'internal']] as [$status, $code]) {
+            $this->transport->queue($status, ['error' => ['code' => $code, 'message' => 'nope']]);
+            try {
+                $lc->ledgers->list();
+                self::fail('expected an exception');
+            } catch (LedgerCoreException $e) {
+                self::assertStringNotContainsString(self::SECRET, $e->getMessage());
+            }
+        }
+        foreach ($this->transport->calls as $call) {
+            self::assertStringNotContainsString(self::SECRET, json_encode($call, JSON_THROW_ON_ERROR));
+        }
     }
 }

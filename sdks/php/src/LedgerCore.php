@@ -30,12 +30,16 @@ use LedgerCore\Transport\TransportInterface;
 /**
  * LedgerCore API client.
  *
- *   $lc = new LedgerCore(['api_key' => 'lk_sandbox_...']);
+ *   $lc = new LedgerCore(['api_key' => 'ak_sandbox_...', 'api_secret' => 'as_sandbox_...']);
  *   $ledger = $lc->ledgers->create(['name' => 'main']);
  *
- * Authentication is handled internally: the API key is exchanged for a
- * short-lived (15 min) JWT on first use, cached, renewed before expiry
- * (<60 s left) and re-exchanged once on an unexpected 401.
+ * Authentication is handled internally (ADR-023). With an API credential
+ * (`api_key` `ak_...` + `api_secret`) every request is signed with
+ * HMAC-SHA256 (X-Api-Key, X-Timestamp, X-Nonce, X-Signature); the secret never
+ * leaves the process. A legacy `lk_...` key (deprecated, retired on
+ * 2027-02-01) is still exchanged for a short-lived (15 min) JWT on first use,
+ * cached, renewed before expiry (<60 s left) and re-exchanged once on an
+ * unexpected 401.
  */
 final class LedgerCore
 {
@@ -61,7 +65,11 @@ final class LedgerCore
     public readonly Webhooks $webhooks;
 
     private readonly string $apiKey;
+    /** Signing secret; null in legacy (token exchange) mode. Never printed or logged. */
+    private readonly ?string $apiSecret;
     private readonly string $baseUrl;
+    /** Host header a client sends for baseUrl (lower case, port only when not the scheme default). */
+    private readonly string $signedHost;
     private readonly TransportInterface $transport;
 
     /** @var callable(): int */
@@ -71,7 +79,7 @@ final class LedgerCore
     private int $tokenExpiresAt = 0; // epoch seconds
 
     /**
-     * @param array{api_key: string, base_url?: string, timeout?: int, transport?: TransportInterface, clock?: callable(): int} $options
+     * @param array{api_key: string, api_secret?: string, base_url?: string, timeout?: int, transport?: TransportInterface, clock?: callable(): int} $options
      */
     public function __construct(array $options)
     {
@@ -79,7 +87,24 @@ final class LedgerCore
             throw new \InvalidArgumentException('api_key is required');
         }
         $this->apiKey = $options['api_key'];
+        $secret = ($options['api_secret'] ?? '') === '' ? null : $options['api_secret'];
+        $isCredential = str_starts_with($this->apiKey, 'ak_');
+        if ($isCredential && $secret === null) {
+            throw new \InvalidArgumentException('api_secret is required with an ak_ api_key (it is shown once, when the credential is created)');
+        }
+        if (!$isCredential && $secret !== null) {
+            throw new \InvalidArgumentException('api_secret is only valid with an ak_ api_key');
+        }
+        $this->apiSecret = $secret;
         $this->baseUrl = rtrim($options['base_url'] ?? self::DEFAULT_BASE_URL, '/');
+        $this->signedHost = self::hostOf($this->baseUrl);
+        if ($secret === null) {
+            // Once per client instance, not per request.
+            trigger_error(
+                'LedgerCore: legacy lk_ API keys are deprecated and stop working on 2027-02-01; create an API credential (api_key + api_secret) and pass both.',
+                E_USER_DEPRECATED,
+            );
+        }
         $this->transport = $options['transport'] ?? new CurlTransport($options['timeout'] ?? 10);
         $this->clock = $options['clock'] ?? static fn (): int => time();
 
@@ -100,6 +125,26 @@ final class LedgerCore
         $this->webhooks = new Webhooks($this);
     }
 
+    /** Keeps the secret out of var_dump()/print_r() output. */
+    public function __debugInfo(): array
+    {
+        return ['baseUrl' => $this->baseUrl, 'apiKey' => $this->apiKey, 'signing' => $this->apiSecret !== null];
+    }
+
+    /** host[:port] as an HTTP client sends it in the Host header, lower-cased. */
+    private static function hostOf(string $baseUrl): string
+    {
+        $parts = parse_url($baseUrl);
+        if ($parts === false || !isset($parts['host'])) {
+            throw new \InvalidArgumentException('base_url must be an absolute URL');
+        }
+        $host = strtolower($parts['host']);
+        $port = $parts['port'] ?? null;
+        $default = strtolower($parts['scheme'] ?? '') === 'https' ? 443 : 80;
+
+        return $port === null || $port === $default ? $host : "{$host}:{$port}";
+    }
+
     // ---- Auth ---------------------------------------------------------------
 
     private function getToken(bool $fresh = false): string
@@ -116,16 +161,7 @@ final class LedgerCore
             json_encode(['api_key' => $this->apiKey], JSON_THROW_ON_ERROR),
         );
         if ($response->status !== 200) {
-            $error = $this->toException($response);
-            if ($response->status === 401) {
-                throw new AuthenticationException(
-                    $error->getMessage(),
-                    $error->status,
-                    $error->errorCode,
-                    $error->requestId,
-                );
-            }
-            throw $error;
+            throw $this->toException($response);
         }
 
         /** @var array{access_token: string, expires_in: int} $body */
@@ -152,44 +188,60 @@ final class LedgerCore
             }
         }
 
-        return new LedgerCoreException($message, $response->status, $code, $requestId ?? $response->header('X-Request-Id'));
+        $requestId ??= $response->header('X-Request-Id');
+        // Rejected credentials: every 401 (unauthorized, signature_invalid, timestamp_skew,
+        // nonce_reused, credential_expired...) and the 403 environment_mismatch.
+        if ($response->status === 401 || $code === ErrorCode::ENVIRONMENT_MISMATCH) {
+            return new AuthenticationException($message, $response->status, $code, $requestId);
+        }
+
+        return new LedgerCoreException($message, $response->status, $code, $requestId);
     }
 
     /**
      * Performs an authenticated API request. Internal: used by the resource
      * classes; not part of the supported public surface.
      *
+     * `$idempotencyKey` is sent as the `Idempotency-Key` header (and signed).
+     *
      * @param array<string, string|int|null> $query
      * @param array<string, mixed>|null      $body
      *
      * @return array<string, mixed>
      */
-    public function request(string $method, string $path, array $query = [], ?array $body = null, bool $freshToken = false): array
+    public function request(string $method, string $path, array $query = [], ?array $body = null, bool $freshToken = false, ?string $idempotencyKey = null): array
     {
-        $token = $this->getToken($freshToken);
-
         $url = $this->baseUrl . $path;
         $filtered = array_filter($query, static fn ($v) => $v !== null);
-        if ($filtered !== []) {
-            $url .= '?' . http_build_query($filtered);
+        $rawQuery = $filtered === [] ? '' : http_build_query($filtered);
+        if ($rawQuery !== '') {
+            $url .= '?' . $rawQuery;
         }
 
-        $headers = [
-            'Authorization' => "Bearer {$token}",
-            'Accept' => 'application/json',
-        ];
+        $headers = ['Accept' => 'application/json'];
         $encodedBody = null;
         if ($body !== null) {
             $headers['Content-Type'] = 'application/json';
             $encodedBody = json_encode($body === [] ? new \stdClass() : $body, JSON_THROW_ON_ERROR);
         }
+        if ($idempotencyKey !== null) {
+            $headers['Idempotency-Key'] = $idempotencyKey;
+        }
+
+        if ($this->apiSecret !== null) {
+            // Fresh timestamp and nonce on every attempt: a nonce is single-use.
+            $headers += $this->signatureHeaders($method, $url, $rawQuery, $idempotencyKey ?? '', $encodedBody ?? '');
+        } else {
+            $headers['Authorization'] = 'Bearer ' . $this->getToken($freshToken);
+        }
 
         $response = $this->transport->request($method, $url, $headers, $encodedBody);
 
-        if ($response->status === 401 && !$freshToken) {
+        if ($response->status === 401 && $this->apiSecret === null && !$freshToken) {
             // The cached token was rejected (revoked key, clock skew...):
-            // force a fresh exchange and retry exactly once.
-            return $this->request($method, $path, $query, $body, true);
+            // force a fresh exchange and retry exactly once. A signed request
+            // has no token to refresh: the typed error surfaces instead.
+            return $this->request($method, $path, $query, $body, true, $idempotencyKey);
         }
         if ($response->status < 200 || $response->status >= 300) {
             throw $this->toException($response);
@@ -200,6 +252,35 @@ final class LedgerCore
 
         /** @var array<string, mixed> */
         return json_decode($response->body, true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    /**
+     * X-Api-Key / X-Timestamp / X-Nonce / X-Signature for one request attempt.
+     *
+     * @return array<string, string>
+     */
+    private function signatureHeaders(string $method, string $url, string $rawQuery, string $idempotencyKey, string $body): array
+    {
+        $timestamp = (string) ($this->clock)();
+        $nonce = RequestSigner::newNonce();
+        $canonical = RequestSigner::canonicalRequest(
+            $method,
+            $this->signedHost,
+            (string) parse_url($url, PHP_URL_PATH),
+            $rawQuery,
+            $idempotencyKey,
+            $this->apiKey,
+            $timestamp,
+            $nonce,
+            RequestSigner::bodySha256($body),
+        );
+
+        return [
+            'X-Api-Key' => $this->apiKey,
+            'X-Timestamp' => $timestamp,
+            'X-Nonce' => $nonce,
+            'X-Signature' => RequestSigner::sign((string) $this->apiSecret, $canonical),
+        ];
     }
 
     /** Generates an RFC 4122 UUID v4 (used for default idempotency keys). */

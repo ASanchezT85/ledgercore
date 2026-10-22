@@ -7,7 +7,11 @@ declare(strict_types=1);
 
 namespace LedgerCore\Exception;
 
-/** The API key was rejected during token exchange (401 unauthorized). */
+/**
+ * The credential was rejected: a 401 (`unauthorized`, `signature_missing`, `signature_invalid`,
+ * `timestamp_skew`, `nonce_reused`, `credential_expired`, `credential_revoked`,
+ * `legacy_credential_retired`) or the 403 `environment_mismatch`.
+ */
 class AuthenticationException extends LedgerCoreException
 {
 }

@@ -39,6 +39,14 @@ final class ErrorCode
     public const METADATA_PII_DETECTED = 'metadata_pii_detected';
     public const METADATA_KEY_NOT_ALLOWED = 'metadata_key_not_allowed';
     public const RATE_LIMITED = 'rate_limited';
+    public const SIGNATURE_MISSING = 'signature_missing';
+    public const SIGNATURE_INVALID = 'signature_invalid';
+    public const TIMESTAMP_SKEW = 'timestamp_skew';
+    public const NONCE_REUSED = 'nonce_reused';
+    public const CREDENTIAL_EXPIRED = 'credential_expired';
+    public const CREDENTIAL_REVOKED = 'credential_revoked';
+    public const ENVIRONMENT_MISMATCH = 'environment_mismatch';
+    public const LEGACY_CREDENTIAL_RETIRED = 'legacy_credential_retired';
     public const SERVICE_UNAVAILABLE = 'service_unavailable';
     public const INTERNAL = 'internal';
 
@@ -69,6 +77,14 @@ final class ErrorCode
         self::METADATA_PII_DETECTED,
         self::METADATA_KEY_NOT_ALLOWED,
         self::RATE_LIMITED,
+        self::SIGNATURE_MISSING,
+        self::SIGNATURE_INVALID,
+        self::TIMESTAMP_SKEW,
+        self::NONCE_REUSED,
+        self::CREDENTIAL_EXPIRED,
+        self::CREDENTIAL_REVOKED,
+        self::ENVIRONMENT_MISMATCH,
+        self::LEGACY_CREDENTIAL_RETIRED,
         self::SERVICE_UNAVAILABLE,
         self::INTERNAL,
     ];

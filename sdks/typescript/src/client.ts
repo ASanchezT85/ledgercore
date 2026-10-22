@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { AuthenticationError, ConnectionError, LedgerCoreError } from "./errors.js";
+import { bodySha256, canonicalRequest, newNonce, signRequest } from "./request-signature.js";
 import { verifySignature, type VerifySignatureOptions } from "./webhook-signature.js";
 import type {
   Account,
@@ -51,8 +52,19 @@ import type {
 } from "./types.js";
 
 export interface LedgerCoreOptions {
-  /** Tenant API key (lk_sandbox_... / lk_live_...). */
+  /**
+   * API credential key id (ak_sandbox_... / ak_live_...), used together with
+   * `apiSecret`. A legacy lk_ key (no secret) still works until 2027-02-01.
+   */
   apiKey: string;
+  /**
+   * API credential secret (as_sandbox_... / as_live_...), shown once when the
+   * credential is created. It never leaves the process: every request is
+   * signed with it (ADR-023).
+   */
+  apiSecret?: string;
+  /** Clock in epoch milliseconds. Defaults to Date.now; inject one for deterministic tests. */
+  now?: () => number;
   /** API gateway base URL. Defaults to http://localhost:8080 (local stack). */
   baseUrl?: string;
   /** Per-request timeout in milliseconds. Default 10 000. */
@@ -65,7 +77,9 @@ interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   query?: Record<string, string | number | undefined>;
   body?: unknown;
-  /** Set on 401 retry to force a fresh token exchange. */
+  /** Sent as the Idempotency-Key header (and signed with the request). */
+  idempotencyKey?: string;
+  /** Set on 401 retry to force a fresh token exchange (legacy lk_ keys only). */
   freshToken?: boolean;
 }
 
@@ -91,15 +105,21 @@ function uuid(): string {
  *   const lc = new LedgerCore({ apiKey: "lk_sandbox_..." });
  *   const ledger = await lc.ledgers.create({ name: "main" });
  *
- * Authentication is handled internally: the API key is exchanged for a
- * short-lived (15 min) JWT on first use, cached, renewed before expiry and
- * re-exchanged once on an unexpected 401.
+ * Authentication is handled internally. With `{ apiKey: "ak_...", apiSecret:
+ * "as_..." }` every request is signed (HMAC-SHA256, ADR-023) and no token is
+ * exchanged. With a legacy `lk_` key the key is exchanged for a short-lived
+ * (15 min) JWT on first use, cached, renewed before expiry and re-exchanged
+ * once on an unexpected 401; that mode stops working on 2027-02-01.
  */
 export class LedgerCore {
   private readonly apiKey: string;
+  // A #private field: it is not enumerable, so it cannot leak through
+  // JSON.stringify, console.log or util.inspect of the client.
+  readonly #apiSecret: string | undefined;
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
+  private readonly now: () => number;
 
   private token: string | null = null;
   private tokenExpiresAt = 0; // epoch ms
@@ -107,16 +127,31 @@ export class LedgerCore {
 
   constructor(options: LedgerCoreOptions) {
     if (!options.apiKey) throw new TypeError("apiKey is required");
+    const signing = options.apiKey.startsWith("ak_");
+    if (options.apiSecret && !signing) {
+      throw new TypeError("apiSecret goes with an ak_ API credential key; an lk_ key has no secret");
+    }
+    if (signing && !options.apiSecret) {
+      throw new TypeError("an ak_ API credential key needs its apiSecret");
+    }
     this.apiKey = options.apiKey;
+    this.#apiSecret = options.apiSecret || undefined;
     this.baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
     this.timeoutMs = options.timeoutMs ?? 10_000;
     this.fetchImpl = options.fetch ?? fetch;
+    this.now = options.now ?? (() => Date.now());
+    if (!signing) {
+      console.warn(
+        "[ledgercore] lk_ API keys are deprecated and stop working on 2027-02-01. " +
+          "Create an API credential (key + secret) and pass apiKey and apiSecret instead.",
+      );
+    }
   }
 
   // ---- Auth ---------------------------------------------------------------
 
   private async getToken(fresh = false): Promise<string> {
-    if (!fresh && this.token && Date.now() < this.tokenExpiresAt - REFRESH_SKEW_MS) {
+    if (!fresh && this.token && this.now() < this.tokenExpiresAt - REFRESH_SKEW_MS) {
       return this.token;
     }
     // Deduplicate concurrent exchanges.
@@ -132,15 +167,10 @@ export class LedgerCore {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ api_key: this.apiKey }),
     });
-    if (!res.ok) {
-      const err = await this.toError(res);
-      throw res.status === 401
-        ? new AuthenticationError({ status: err.status, code: err.code, message: err.message, requestId: err.requestId })
-        : err;
-    }
+    if (!res.ok) throw await this.toError(res);
     const body = (await res.json()) as { access_token: string; expires_in: number };
     this.token = body.access_token;
-    this.tokenExpiresAt = Date.now() + body.expires_in * 1000;
+    this.tokenExpiresAt = this.now() + body.expires_in * 1000;
     return this.token;
   }
 
@@ -171,33 +201,61 @@ export class LedgerCore {
     } catch {
       /* non-JSON error body */
     }
-    return new LedgerCoreError({
-      status: res.status,
-      code,
-      message,
-      requestId: requestId ?? res.headers.get("X-Request-Id"),
+    const init = { status: res.status, code, message, requestId: requestId ?? res.headers.get("X-Request-Id") };
+    return res.status === 401 ? new AuthenticationError(init) : new LedgerCoreError(init);
+  }
+
+  /** The four ADR-023 headers for one attempt: fresh timestamp and nonce every time. */
+  private signedHeaders(
+    method: string,
+    url: URL,
+    body: string,
+    idempotencyKey: string | undefined,
+  ): Record<string, string> {
+    const timestamp = String(Math.floor(this.now() / 1000));
+    const nonce = newNonce();
+    const canonical = canonicalRequest({
+      method,
+      host: url.host,
+      path: url.pathname,
+      rawQuery: url.search.slice(1),
+      idempotencyKey: idempotencyKey ?? "",
+      apiKey: this.apiKey,
+      timestamp,
+      nonce,
+      bodySha256: bodySha256(body),
     });
+    return {
+      "X-Api-Key": this.apiKey,
+      "X-Timestamp": timestamp,
+      "X-Nonce": nonce,
+      "X-Signature": signRequest(this.#apiSecret!, canonical),
+    };
   }
 
   private async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-    const token = await this.getToken(options.freshToken ?? false);
+    const signing = this.#apiSecret !== undefined;
+    const token = signing ? null : await this.getToken(options.freshToken ?? false);
     const url = new URL(this.baseUrl + path);
     for (const [key, value] of Object.entries(options.query ?? {})) {
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
-    const headers: Record<string, string> = {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/json",
-    };
-    if (options.body !== undefined) headers["Content-Type"] = "application/json";
+    const method = options.method ?? "GET";
+    // The exact string that is sent is the string that is hashed.
+    const body = options.body !== undefined ? JSON.stringify(options.body) : undefined;
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (options.idempotencyKey) headers["Idempotency-Key"] = options.idempotencyKey;
+    if (signing) {
+      Object.assign(headers, this.signedHeaders(method, url, body ?? "", options.idempotencyKey));
+    } else {
+      headers.Authorization = `Bearer ${token}`;
+    }
 
-    const res = await this.rawFetch(url.toString(), {
-      method: options.method ?? "GET",
-      headers,
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-    });
+    const res = await this.rawFetch(url.toString(), { method, headers, body });
 
-    if (res.status === 401 && !options.freshToken) {
+    // Signed requests have no token to refresh: a 401 is final.
+    if (res.status === 401 && !signing && !options.freshToken) {
       // The cached token was rejected (revoked key, clock skew...): force a
       // fresh exchange and retry exactly once.
       return this.request<T>(path, { ...options, freshToken: true });

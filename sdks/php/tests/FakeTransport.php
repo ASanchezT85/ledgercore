@@ -13,7 +13,7 @@ use LedgerCore\Transport\TransportResponse;
 /** Scripted transport: each queued response answers one request in order. */
 final class FakeTransport implements TransportInterface
 {
-    /** @var list<array{method: string, url: string, headers: array<string, string>, body: mixed}> */
+    /** @var list<array{method: string, url: string, headers: array<string, string>, body: mixed, raw: ?string}> */
     public array $calls = [];
 
     /** @var list<TransportResponse> */
@@ -36,6 +36,7 @@ final class FakeTransport implements TransportInterface
             'url' => $url,
             'headers' => $headers,
             'body' => $body === null ? null : json_decode($body, true),
+            'raw' => $body,
         ];
         $response = array_shift($this->queue);
         if ($response === null) {

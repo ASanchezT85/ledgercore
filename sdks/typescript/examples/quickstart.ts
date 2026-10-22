@@ -8,15 +8,21 @@
  *   npx tsx examples/quickstart.ts
  *
  * Env:
- *   LEDGERCORE_API_URL  gateway base URL (default http://localhost:8080)
- *   LEDGERCORE_API_KEY  existing key; when unset, a sandbox tenant is created
+ *   LEDGERCORE_API_URL     gateway base URL (default http://localhost:8080)
+ *   LEDGERCORE_API_KEY     API credential key id (ak_sandbox_...)
+ *   LEDGERCORE_API_SECRET  its secret (as_sandbox_...), shown once at creation;
+ *                          every request is signed with it (ADR-023)
+ *
+ * When the key and secret are unset, a sandbox tenant is created and its
+ * legacy lk_ key is used (deprecated: stops working on 2027-02-01).
  */
 import { LedgerCore, Money } from "../src/index.js";
 
 const baseUrl = process.env.LEDGERCORE_API_URL ?? "http://localhost:8080";
 
-async function getApiKey(): Promise<string> {
-  if (process.env.LEDGERCORE_API_KEY) return process.env.LEDGERCORE_API_KEY;
+async function getCredentials(): Promise<{ apiKey: string; apiSecret?: string }> {
+  const { LEDGERCORE_API_KEY: apiKey, LEDGERCORE_API_SECRET: apiSecret } = process.env;
+  if (apiKey) return { apiKey, apiSecret };
   // Public self-service sandbox signup (one per email, rate limited).
   const res = await fetch(`${baseUrl}/v1/sandbox/signups`, {
     method: "POST",
@@ -29,10 +35,10 @@ async function getApiKey(): Promise<string> {
   if (!res.ok) throw new Error(`sandbox signup failed: ${res.status} ${await res.text()}`);
   const signup = (await res.json()) as { api_key: string; tenant_id: string; slug: string };
   console.log(`signed up sandbox tenant ${signup.slug} (${signup.tenant_id})`);
-  return signup.api_key;
+  return { apiKey: signup.api_key };
 }
 
-const lc = new LedgerCore({ apiKey: await getApiKey(), baseUrl });
+const lc = new LedgerCore({ ...(await getCredentials()), baseUrl });
 
 // 1. Ledger
 const ledger = await lc.ledgers.create({ name: "main", description: "Primary operating ledger" });
