@@ -6,6 +6,7 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -35,18 +36,87 @@ type movementView struct {
 	// StaleAt is null until the movement stays open past its ledger's
 	// stale_movement_after (ADR-019 §8).
 	StaleAt *time.Time `json:"stale_at"`
+	// ParentMovementID is set on a return (ADR-019 §6).
+	ParentMovementID *uuid.UUID `json:"parent_movement_id"`
+	// Figures are per asset (ADR-019 §5); omitted on writes, which do not
+	// read them.
+	Figures []figuresView `json:"figures,omitempty"`
+}
+
+// figuresView is one asset of a movement's figures; amounts are minor units
+// as strings, and may be negative (a refund gives revenue back).
+type figuresView struct {
+	Asset   string `json:"asset"`
+	Transit string `json:"transit"`
+	Revenue string `json:"revenue"`
+	Cost    string `json:"cost"`
+	Margin  string `json:"margin"`
 }
 
 func newMovementView(m domain.Movement) movementView {
 	v := movementView{
 		ID: m.ID, LedgerID: m.LedgerID, Type: m.Type, Reference: m.Reference, Status: string(m.Status),
 		FXQuoteID: m.FXQuoteID, OpenedAt: m.OpenedAt, LastStageAt: m.LastStageAt, ClosedAt: m.ClosedAt,
-		Metadata: orEmpty(m.Metadata), StaleAt: m.StaleAt,
+		Metadata: orEmpty(m.Metadata), StaleAt: m.StaleAt, ParentMovementID: m.ParentMovementID,
 	}
 	for _, a := range m.TransitResidual {
 		v.TransitResidual = append(v.TransitResidual, newMoneyView(a))
 	}
+	if m.Figures != nil {
+		v.Figures = make([]figuresView, len(m.Figures))
+		for i, f := range m.Figures {
+			v.Figures[i] = figuresView{Asset: f.Asset, Transit: strconv.FormatInt(f.Transit, 10),
+				Revenue: strconv.FormatInt(f.Revenue, 10), Cost: strconv.FormatInt(f.Cost, 10),
+				Margin: strconv.FormatInt(f.Margin(), 10)}
+		}
+	}
 	return v
+}
+
+type movementSummaryRowView struct {
+	Type      string `json:"type"`
+	Asset     string `json:"asset"`
+	Movements int64  `json:"movements"`
+	Revenue   string `json:"revenue"`
+	Cost      string `json:"cost"`
+	Margin    string `json:"margin"`
+}
+
+// summarizeMovements serves GET /v1/movements/summary (ADR-019 §5).
+func (h *handler) summarizeMovements(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	ledgerID, ok := optionalUUID(w, r, q.Get("ledger_id"), "ledger_id")
+	if !ok {
+		return
+	}
+	var bounds [2]*time.Time
+	for i, name := range []string{"from", "to"} {
+		t, ok := optionalTime(w, r, q.Get(name), name)
+		if !ok {
+			return
+		}
+		if !t.IsZero() {
+			bounds[i] = &t
+		}
+	}
+	rows, err := h.svc.SummarizeMovements(r.Context(), tenantID, ledgerID, bounds[0], bounds[1])
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	resp := struct {
+		Data []movementSummaryRowView `json:"data"`
+	}{Data: make([]movementSummaryRowView, len(rows))}
+	for i, x := range rows {
+		resp.Data[i] = movementSummaryRowView{Type: x.Type, Asset: x.Asset, Movements: x.Movements,
+			Revenue: strconv.FormatInt(x.Revenue, 10), Cost: strconv.FormatInt(x.Cost, 10),
+			Margin: strconv.FormatInt(x.Revenue-x.Cost, 10)}
+	}
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
 type setMovementPolicyRequest struct {
@@ -101,6 +171,8 @@ type openMovementRequest struct {
 	Reference      string       `json:"reference"`
 	FXQuoteID      *uuid.UUID   `json:"fx_quote_id"`
 	Metadata       metadataBody `json:"metadata"`
+	// ParentMovementID opens a return of a completed movement (ADR-019 §6).
+	ParentMovementID *uuid.UUID `json:"parent_movement_id"`
 }
 
 func (h *handler) openMovement(w http.ResponseWriter, r *http.Request) {
@@ -123,7 +195,7 @@ func (h *handler) openMovement(w http.ResponseWriter, r *http.Request) {
 	}
 	m, replayed, err := h.svc.OpenMovement(r.Context(), tenantID, app.OpenMovementInput{
 		LedgerID: req.LedgerID, IdempotencyKey: req.IdempotencyKey, Type: req.Type, Reference: req.Reference,
-		FXQuoteID: req.FXQuoteID, Metadata: md,
+		FXQuoteID: req.FXQuoteID, Metadata: md, ParentMovementID: req.ParentMovementID,
 	})
 	if err != nil {
 		writeErr(w, r, err)
