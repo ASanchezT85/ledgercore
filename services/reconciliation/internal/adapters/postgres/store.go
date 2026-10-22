@@ -343,7 +343,7 @@ func (t *txStore) InsertMatch(ctx context.Context, m domain.MatchRecord) error {
 		return fmt.Errorf("postgres: mark externals matched: %w", err)
 	}
 	if int(tag.RowsAffected()) != len(m.ExternalIDs) {
-		return fmt.Errorf("postgres: %w: a statement row of match %s is no longer unmatched", domain.ErrConflict, m.ID)
+		return fmt.Errorf("%w: a statement row of match %s is no longer unmatched", domain.ErrConflict, m.ID)
 	}
 	tag, err = t.tx.Exec(ctx, `
 		UPDATE ledger_entries_mirror SET match_id = $1
@@ -352,7 +352,7 @@ func (t *txStore) InsertMatch(ctx context.Context, m domain.MatchRecord) error {
 		return fmt.Errorf("postgres: mark entries matched: %w", err)
 	}
 	if int(tag.RowsAffected()) != len(m.EntryIDs) {
-		return fmt.Errorf("postgres: %w: a ledger entry of match %s is already matched", domain.ErrConflict, m.ID)
+		return fmt.Errorf("%w: a ledger entry of match %s is already matched", domain.ErrConflict, m.ID)
 	}
 	return nil
 }

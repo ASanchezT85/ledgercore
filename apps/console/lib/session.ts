@@ -39,7 +39,7 @@ export interface SessionClaims {
   exp: number;
 }
 
-export type Role = "owner" | "admin" | "operator" | "viewer" | "auditor";
+export type Role = "owner" | "admin" | "operator" | "viewer" | "auditor" | "platform_operator";
 
 export interface ConsoleUser {
   id: string;
@@ -56,6 +56,8 @@ export interface SessionInfo {
   user: ConsoleUser;
   tenant: { id: string; name: string; slug: string };
   environment: "sandbox" | "live";
+  /** Onboarding status of the tenant (7.4): live credentials need "approved". */
+  account_status: string;
   scopes: string[];
   csrf_token: string;
   expires_at: string;

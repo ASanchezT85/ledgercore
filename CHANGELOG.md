@@ -7,6 +7,17 @@ breaking change; each one is listed here explicitly.
 
 ## [Unreleased]
 
+### Security (7.10)
+
+- **Webhook endpoints are checked at creation and at connect time** (7.10 step 3).
+  A subscription URL with credentials, `localhost`, an internal name or a
+  private, loopback, link-local, CGNAT or reserved IP (also wrapped in IPv6:
+  mapped, NAT64, 6to4, Teredo) is now `400 validation_failed`. The dispatcher
+  already vetted the resolved IP at connect time (DNS rebinding); it now covers
+  those wrapped and reserved ranges too and follows redirects only within the
+  same host, never from https to http. A sandbox subscription to `localhost`
+  used to be accepted but could never be delivered; it is now rejected.
+
 ### Changed — BREAKING
 
 - **Two-factor authentication (TOTP) is mandatory for every console user** (7.3,
@@ -160,6 +171,68 @@ breaking change; each one is listed here explicitly.
   `provider_claim:<P>` under `by_provider` waits for the movement walk and the
   `loss_allocation` setting (6.3). TypeScript `ledgers.freezeProvider` /
   `unfreezeProvider` and PHP `ledgers->freezeProvider()` / `unfreezeProvider()`.
+- **Back office of LedgerCore** (roadmap 7.5, identity + console,
+  [ADR-025](docs/adr/ADR-025-back-office-platform-operators.md)). A new role,
+  `platform_operator`, for LedgerCore staff: a user of a platform tenant
+  (migration `0010`, fixed id) who signs in with email, password and the
+  mandatory TOTP, holds no scope on any tenant's data and can never be assigned
+  by a tenant; a CHECK on `users` keeps the role inside that tenant and only
+  that role inside it. Operators are invited with the admin token
+  (`POST /v1/platform/operators`). The desk: `GET /v1/backoffice/accounts`
+  (the review queue, `status` filter), `GET /v1/backoffice/accounts/{id}` (signup
+  data and audited history) and `POST /v1/backoffice/accounts/{id}/decision`
+  (`approve | reject | suspend | reinstate`, **a reason every time**, each from
+  its own status so concurrent decisions cannot both win). Every decision is
+  audited with the operator as actor; suspending also suspends the tenant.
+  Console: `/backoffice` (queue, detail, decision form) and, for accounts, the
+  activation wizard `/onboarding`, the signup `/register` and
+  `/register/verify`, with progress, the "under review" screen and a way home
+  from each. **No maker-checker yet**: one operator decides alone.
+
+- **IP allow-list per API credential** (identity + the shared auth middleware,
+  roadmap 7.7). A credential carries `allowed_cidrs` (IPv4 and IPv6, up to 50, a
+  bare address is a /32 or /128) and an `ip_mode`: `observe` lets a request from
+  outside the list through and counts the address; `enforce` answers
+  `403 ip_not_allowed`. An empty list still means any address. A `live`
+  credential created with a list is born in `enforce`, any other in `observe`
+  (`allowed_cidrs` and `ip_mode` are accepted by `POST /v1/api-credentials` and
+  the admin create; rotation copies them). `PUT /v1/api-credentials/{id}/ip-allowlist`
+  edits list and mode, `GET /v1/api-credentials/{id}/ip-events` lists the last
+  50 addresses seen outside the list with a hit counter. The check is in
+  identity's verification (after the HMAC, before the nonce is consumed), so it
+  covers ledger-core, reconciliation and webhooks. The client address is the TCP
+  peer; `X-Forwarded-For` is read only when the peer is in the new
+  `LEDGERCORE_TRUSTED_PROXIES` (IPs/CIDRs), walking it from the right to the
+  first untrusted hop, so a forged header never counts. Audited:
+  `api_credential.ip_allowlist.update` and, per refusal,
+  `api_credential.ip_rejected` with `ip_not_allowed`. Migration `0009`
+  (`ip_mode`, `api_credential_ip_events`, RLS). The Developers page edits the
+  list, switches the mode and shows the last addresses; both SDKs know the new
+  code. The sandbox overlay trusts the compose network's private ranges as
+  proxies.
+
+- **Onboarding with verification before operating** (roadmap 7.4, identity,
+  [ADR-024](docs/adr/ADR-024-onboarding-state-machine.md)). A company or a person
+  signs up with `POST /v1/onboarding/accounts` (kind, legal name, tax id, country,
+  region, city, address, postal code normalized per country, phone in E.164;
+  validated on the server, no KYC) and the account walks a state machine —
+  `registered → email_verified → mfa_enrolled → sandbox → under_review →
+  approved | rejected`, plus `approved ⇄ suspended` — with every transition in the
+  audit log (`account.register`, `account.status_changed`, `verification.*`). Email
+  and phone are checked with one-time 6-digit codes (hash only, 10 minutes, 5
+  attempts, one code per 60 s and 5 per hour, a new code revokes the old one);
+  `LogSMS` sits behind a new `SMSSender` interface like `LogMailer` does for
+  email, no real provider. **Decision D1:** with email, authenticator and phone
+  verified the account gets **sandbox** credentials; **live** credentials, live
+  signed requests and the live console token exist only once the account is
+  `approved` — enforced when a credential or legacy key is created or rotated and
+  on every signature verification, and fail-closed for a tenant with no record.
+  New: `GET /v1/onboarding`, `POST /v1/onboarding/{email/verify,email/resend,
+  phone/send,phone/verify,review}`; the session gains `account_status`. Migration
+  `0008` backfills existing tenants (no TTL → `approved`, public sandbox →
+  `sandbox`). Opt-in with `LEDGERCORE_ONBOARDING=true` (on in the dev compose
+  stack). Until 7.9 and an SMS provider the codes are written to the service log.
+
 - **Freezing a holder atomically, with modes, a reason and a case reference**
   (ledger-core, roadmap 6.17, [ADR-020](docs/adr/ADR-020-one-wallet-provider-exposure.md) section 4).
   `POST /v1/accounts/{id}/freeze` freezes the account **and every account under

@@ -49,6 +49,8 @@ tags:
   - name: ApiCredentials
   - name: Auth
   - name: Console
+  - name: Onboarding
+  - name: BackOffice
   - name: Users
 
 paths:
@@ -235,6 +237,13 @@ paths:
         A sandbox tenant can only create `sandbox` credentials. Credentials
         are sealed to their environment: a `sandbox` credential is refused by a
         production deployment (`environment_mismatch`).
+
+        The account's onboarding status gates the environment: `sandbox`
+        credentials need a verified account (status `sandbox` or later),
+        `live` ones need an `approved` account. Otherwise `403 forbidden` with
+        `account_not_verified` / `account_not_approved` in the message. A live
+        credential of an account that is no longer approved (suspended) is
+        refused at signature verification too.
       security:
         - consoleSession: []
           csrfToken: []
@@ -313,6 +322,77 @@ paths:
       responses:
         '204':
           description: Credential revoked.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/api-credentials/{id}/ip-allowlist:
+    put:
+      operationId: updateApiCredentialIpAllowlist
+      tags: [ApiCredentials]
+      summary: Edit a credential's IP allow-list and mode
+      description: |
+        Replaces `allowed_cidrs` (IPv4 and IPv6, a bare address is a /32 or /128,
+        at most 50, `/0` is refused) and/or `ip_mode`. Omit `allowed_cidrs` to keep
+        the list; send `[]` to clear it (which also drops `enforce` to `observe`
+        unless `ip_mode` says otherwise). `enforce` needs at least one entry.
+        Every change is audited as `api_credential.ip_allowlist.update`.
+
+        With `ip_mode: observe` a request from outside the list passes and the
+        address is counted; with `enforce` it is refused with `403 ip_not_allowed`.
+        An empty list means any address. The address is the TCP peer of the
+        service that receives the request, or the client reported through
+        `X-Forwarded-For` only when that peer is one of the service's trusted
+        proxies (`LEDGERCORE_TRUSTED_PROXIES`).
+      security:
+        - consoleSession: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApiCredentialIpAllowlist'
+      responses:
+        '200':
+          description: The credential with its new list and mode.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiCredential'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/api-credentials/{id}/ip-events:
+    get:
+      operationId: listApiCredentialIpEvents
+      tags: [ApiCredentials]
+      summary: Addresses seen outside a credential's allow-list
+      description: |
+        The 50 most recently seen distinct addresses that used the credential from
+        outside its list, newest first, each with a hit counter and whether it
+        was `observed` (let through) or `rejected` (`ip_not_allowed`).
+      security:
+        - consoleSession: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Recent addresses.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ApiCredentialIpEvent'
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -903,6 +983,390 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /v1/onboarding/accounts:
+    post:
+      operationId: registerAccount
+      tags: [Onboarding]
+      summary: Sign up a company or a person
+      description: |
+        Public (no session), only when the deployment sets `LEDGERCORE_ONBOARDING=true`.
+        Validates the form **on the server**, then creates the tenant, its owner
+        (already active, with the given password under the same policy as an
+        invitation) and the onboarding record in one transaction, and sends a
+        6-digit code to the email. The account starts at `registered`; **no
+        credentials of any environment exist until it is verified** (sandbox) and
+        approved by the back office (live). There is no KYC: the data is for the
+        back office to read, not a verified identity. The owner may sign in right
+        away, and must enrol an authenticator like everyone.
+
+        An email that already belongs to a user answers `409 conflict`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountSignup'
+      responses:
+        '201':
+          description: Account created; the verification code was emailed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tenant_id, status]
+                properties:
+                  tenant_id:
+                    type: string
+                    format: uuid
+                  status:
+                    $ref: '#/components/schemas/AccountStatus'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: That email already belongs to a user (`conflict`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/onboarding/email/verify:
+    post:
+      operationId: verifyAccountEmail
+      tags: [Onboarding]
+      summary: Verify the email with the code
+      description: |
+        Public. A code lives 10 minutes, works once and dies after 5 wrong
+        guesses (ask for another with `/v1/onboarding/email/resend`). Every
+        failure — unknown address, wrong, expired, used or exhausted code —
+        answers the same `400 validation_failed`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code]
+              additionalProperties: false
+              properties:
+                email:
+                  type: string
+                code:
+                  type: string
+                  description: Six digits.
+      responses:
+        '204':
+          description: Verified; the account advanced as far as its facts allow.
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/onboarding/email/resend:
+    post:
+      operationId: resendAccountEmailCode
+      tags: [Onboarding]
+      summary: Ask for a new email code
+      description: |
+        Public. Always answers `202`, whether or not the address belongs to an
+        unverified account and whether or not the limit refused: at most one
+        code per 60 seconds and 5 per hour per channel. A new code revokes the
+        previous one.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              additionalProperties: false
+              properties:
+                email:
+                  type: string
+      responses:
+        '202':
+          description: Accepted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    const: accepted
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/onboarding:
+    get:
+      operationId: getOnboarding
+      tags: [Onboarding]
+      summary: Where the account stands
+      description: |
+        The tenant's onboarding record: its status, which of the three
+        verifications are done, and the data given at signup (`profile` is
+        `null` for tenants that did not sign up through the form). After a
+        rejection, `decision_reason` says why.
+      security:
+        - consoleSession: []
+      responses:
+        '200':
+          description: The onboarding record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Onboarding'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/onboarding/phone/send:
+    post:
+      operationId: sendPhoneCode
+      tags: [Onboarding]
+      summary: Text a verification code to the phone given at signup
+      description: |
+        Owners only. Same code rules as the email (10 minutes, 5 attempts) and
+        the same limits: one per 60 seconds, 5 per hour (`429` with
+        `Retry-After`). Until an SMS provider exists the text is written to the
+        service log.
+      security:
+        - consoleSession: []
+          csrfToken: []
+      responses:
+        '202':
+          description: Accepted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    const: accepted
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyAttempts' }
+
+  /v1/onboarding/phone/verify:
+    post:
+      operationId: verifyPhone
+      tags: [Onboarding]
+      summary: Verify the phone with the code
+      description: |
+        Owners only. When email, authenticator and phone are all verified the
+        account becomes `sandbox`: sandbox credentials can be created from then on.
+      security:
+        - consoleSession: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TwoFactorCode'
+      responses:
+        '204':
+          description: Verified.
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/onboarding/review:
+    post:
+      operationId: requestReview
+      tags: [Onboarding]
+      summary: Ask the back office to approve the account
+      description: |
+        Owners only. A `sandbox` account (or a `rejected` one, to try again)
+        becomes `under_review`; any other status answers `409 conflict`. Only
+        an approval by the LedgerCore back office makes live credentials possible.
+      security:
+        - consoleSession: []
+          csrfToken: []
+      responses:
+        '202':
+          description: The account is under review.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    const: under_review
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: The account is not in a status that allows a review request (`conflict`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/backoffice/accounts:
+    get:
+      operationId: listReviewAccounts
+      tags: [BackOffice]
+      summary: The review queue
+      description: |
+        **Platform operators only** (LedgerCore staff; any tenant role, owners
+        included, gets `403`). Accounts in the given status, oldest submission
+        first. The default, `under_review`, is the queue. The platform tenant is
+        never listed.
+      security:
+        - consoleSession: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [registered, email_verified, mfa_enrolled, sandbox, under_review, approved, rejected, suspended, all]
+            default: under_review
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: The accounts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ReviewAccount'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/backoffice/accounts/{id}:
+    get:
+      operationId: getReviewAccount
+      tags: [BackOffice]
+      summary: One account, with its history
+      description: |
+        Platform operators only. The data the operator decides on plus the
+        audited history of the account (registration, verifications, every
+        status change with its actor and reason). `{id}` is the tenant id; the
+        platform tenant answers `404`.
+      security:
+        - consoleSession: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: The account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewAccount'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/backoffice/accounts/{id}/decision:
+    post:
+      operationId: decideReviewAccount
+      tags: [BackOffice]
+      summary: Approve, reject, suspend or reinstate an account
+      description: |
+        Platform operators only. **A reason is required for every decision**
+        (at most 1000 characters). Each decision starts from one status:
+        `approve` and `reject` from `under_review`, `suspend` from `approved`,
+        `reinstate` from `suspended`; anything else is `409 conflict`, so two
+        operators deciding at once cannot both win. `approve` makes live
+        credentials possible; `suspend` also suspends the tenant (nobody signs
+        in, no signature verifies) and `reinstate` lifts it. The decision, its
+        reason and the operator are in the audit log (`account.status_changed`).
+      security:
+        - consoleSession: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision, reason]
+              additionalProperties: false
+              properties:
+                decision:
+                  type: string
+                  enum: [approve, reject, suspend, reinstate]
+                reason:
+                  type: string
+                  maxLength: 1000
+                  description: Shown to the account owner after a rejection.
+      responses:
+        '200':
+          description: The account after the decision.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewAccount'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The account is not in the status the decision starts from (`conflict`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/platform/operators:
+    post:
+      operationId: invitePlatformOperator
+      tags: [BackOffice]
+      summary: Invite a member of LedgerCore staff
+      description: |
+        Admin token only (bootstrap). Invites an email as a `platform_operator`
+        of the platform tenant: a one-time invitation to set the password, then
+        the mandatory authenticator at the first login. A tenant cannot create
+        platform operators in any way, and the database refuses the role outside
+        the platform tenant.
+      security:
+        - adminToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              additionalProperties: false
+              properties:
+                email:
+                  type: string
+      responses:
+        '201':
+          description: Invited.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409':
+          description: That email already belongs to a user (`conflict`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
   /v1/users:
     get:
       operationId: listUsers
@@ -1258,7 +1722,7 @@ components:
                 service_unavailable, internal, signature_missing,
                 signature_invalid, timestamp_skew, nonce_reused,
                 credential_expired, credential_revoked,
-                environment_mismatch, legacy_credential_retired.
+                environment_mismatch, ip_not_allowed, legacy_credential_retired.
             message:
               type: string
             request_id:
@@ -1391,6 +1855,56 @@ components:
           minimum: 1
           maximum: 365
           description: Term of the credential. Default 180.
+        allowed_cidrs:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+          description: Optional IP allow-list (IPv4/IPv6 addresses or CIDRs). Empty or absent means any address.
+        ip_mode:
+          $ref: '#/components/schemas/IpMode'
+
+    IpMode:
+      type: string
+      enum: [observe, enforce]
+      description: |
+        What a request from outside a non-empty `allowed_cidrs` gets. `observe`
+        lets it through and counts the address; `enforce` answers `403 ip_not_allowed`.
+        Default when omitted: `enforce` for a `live` credential created with a
+        list, `observe` otherwise.
+
+    ApiCredentialIpAllowlist:
+      type: object
+      additionalProperties: false
+      properties:
+        allowed_cidrs:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+          description: The new list. Omit to keep the current one; `[]` clears it.
+        ip_mode:
+          $ref: '#/components/schemas/IpMode'
+
+    ApiCredentialIpEvent:
+      type: object
+      required: [ip, outcome, hits, first_seen_at, last_seen_at]
+      properties:
+        ip:
+          type: string
+          description: The address, or `unknown` when the service could not tell.
+        outcome:
+          type: string
+          enum: [observed, rejected]
+        hits:
+          type: integer
+          format: int64
+        first_seen_at:
+          type: string
+          format: date-time
+        last_seen_at:
+          type: string
+          format: date-time
 
     ApiCredentialRotate:
       type: object
@@ -1409,7 +1923,7 @@ components:
 
     ApiCredential:
       type: object
-      required: [id, tenant_id, environment, name, api_key, scopes, allowed_cidrs, status, created_by, created_at, expires_at, revoked_at, rotated_to]
+      required: [id, tenant_id, environment, name, api_key, scopes, allowed_cidrs, ip_mode, status, created_by, created_at, expires_at, revoked_at, rotated_to]
       properties:
         id:
           type: string
@@ -1432,7 +1946,9 @@ components:
           type: array
           items:
             type: string
-          description: Reserved for the IP allow-list (roadmap 7.7). Stored, not enforced yet; empty means any address.
+          description: IP allow-list, canonical CIDR text (a bare address is `/32` or `/128`). Empty means any address.
+        ip_mode:
+          $ref: '#/components/schemas/IpMode'
         status:
           type: string
           enum: [active, expired, revoked]
@@ -1466,7 +1982,11 @@ components:
 
     Role:
       type: string
-      enum: [owner, admin, operator, viewer, auditor]
+      enum: [owner, admin, operator, viewer, auditor, platform_operator]
+      description: |
+        `platform_operator` is LedgerCore staff (the back office, 7.5): it exists
+        only in the platform tenant, holds no scope on any tenant's data and can
+        never be assigned by a tenant (`403`).
 
     User:
       type: object
@@ -1504,7 +2024,7 @@ components:
 
     Session:
       type: object
-      required: [user, tenant, environment, scopes, csrf_token, expires_at]
+      required: [user, tenant, environment, account_status, scopes, csrf_token, expires_at]
       properties:
         user:
           $ref: '#/components/schemas/User'
@@ -1521,6 +2041,8 @@ components:
               type: string
         environment:
           $ref: '#/components/schemas/Environment'
+        account_status:
+          $ref: '#/components/schemas/AccountStatus'
         scopes:
           type: array
           items:
@@ -1531,6 +2053,142 @@ components:
           type: string
           format: date-time
           description: Absolute end of the session (12 hours after login).
+
+    AccountStatus:
+      type: string
+      enum: [registered, email_verified, mfa_enrolled, sandbox, under_review, approved, rejected, suspended]
+      description: |
+        `registered → email_verified → mfa_enrolled → sandbox → under_review →
+        approved | rejected` (a rejected account can ask again), and
+        `approved ⇄ suspended`. The first four are driven by facts — email code,
+        authenticator, phone code — and may happen in any order. `sandbox`
+        credentials exist from `sandbox` on; `live` ones only when `approved`.
+
+    AccountProfile:
+      type: object
+      required: [kind, legal_name, tax_id, country, region, city, address_line, postal_code, phone]
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum: [company, person]
+        legal_name:
+          type: string
+          description: Company name or the person's full name (2-255 characters).
+        registration_number:
+          type: string
+          description: Companies only; optional.
+        tax_id:
+          type: string
+        country:
+          type: string
+          description: ISO 3166-1 alpha-2 (case-insensitive on input; upper case in responses).
+          examples: [CL]
+        region:
+          type: string
+          description: State or province.
+        city:
+          type: string
+        address_line:
+          type: string
+        postal_code:
+          type: string
+          description: Checked and normalized for the country (generic rule where there is none).
+        website:
+          type: string
+          description: Optional http(s) address.
+        phone:
+          type: string
+          description: International format; spaces, dashes and parentheses are stripped.
+          examples: ['+56912345678']
+
+    AccountSignup:
+      type: object
+      required: [email, password, profile]
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+        password:
+          type: string
+          description: 12-128 characters, not a common password, not the email.
+        profile:
+          $ref: '#/components/schemas/AccountProfile'
+
+    Onboarding:
+      type: object
+      required: [tenant_id, status, steps, profile, submitted_at, decided_at, status_changed_at]
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/AccountStatus'
+        steps:
+          type: object
+          required: [email_verified, two_factor_enrolled, phone_verified]
+          properties:
+            email_verified:
+              type: boolean
+            two_factor_enrolled:
+              type: boolean
+            phone_verified:
+              type: boolean
+        profile:
+          oneOf:
+            - $ref: '#/components/schemas/AccountProfile'
+            - type: 'null'
+        submitted_at:
+          type: [string, 'null']
+          format: date-time
+        decided_at:
+          type: [string, 'null']
+          format: date-time
+        decision_reason:
+          type: string
+          description: The back office's reason, after a decision.
+        status_changed_at:
+          type: string
+          format: date-time
+
+    ReviewAccount:
+      allOf:
+        - $ref: '#/components/schemas/Onboarding'
+        - type: object
+          required: [name, slug, owner_email, created_at]
+          properties:
+            name:
+              type: string
+              description: The tenant's name (the legal name given at signup).
+            slug:
+              type: string
+            owner_email:
+              type: string
+            decided_by:
+              type: string
+              description: The actor of the last decision, `user:<operator id>`.
+            created_at:
+              type: string
+              format: date-time
+            history:
+              type: array
+              description: Only in the single-account response, oldest first.
+              items:
+                type: object
+                required: [occurred_at, action, actor, before, after]
+                properties:
+                  occurred_at:
+                    type: string
+                    format: date-time
+                  action:
+                    type: string
+                    examples: [account.status_changed]
+                  actor:
+                    type: string
+                  before:
+                    type: [object, 'null']
+                  after:
+                    type: [object, 'null']
 
     TokenPassword:
       type: object

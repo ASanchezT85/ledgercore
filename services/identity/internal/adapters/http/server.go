@@ -53,6 +53,8 @@ type Server struct {
 	auth       AuthPort // nil disables the console-user endpoints
 	trustXFF   bool
 
+	onboarding    OnboardingPort // nil disables signup and verification (7.4)
+	backoffice    BackOfficePort // nil disables the review desk (7.5)
 	creds         CredentialPort // nil disables API credentials (ADR-023)
 	internalToken string         // X-Internal-Token of the service-to-service routes
 }
@@ -89,6 +91,12 @@ func (s *Server) Handler() http.Handler {
 	if s.auth != nil {
 		s.registerAuth(mux)
 	}
+	if s.auth != nil && s.onboarding != nil {
+		s.registerOnboarding(mux)
+	}
+	if s.auth != nil && s.backoffice != nil {
+		s.registerBackOffice(mux)
+	}
 	if s.creds != nil {
 		s.registerCredentials(mux)
 	}
@@ -103,7 +111,8 @@ func (s *Server) Handler() http.Handler {
 	// Query parameters are as strict as bodies: anything a route does not list
 	// here is a 400 validation_failed (a route absent from the map takes none).
 	var h http.Handler = obs.Route(httpx.StrictQuery(mux, map[string][]string{
-		"GET /v1/tenants": httpx.WithPage(),
+		"GET /v1/tenants":             httpx.WithPage(),
+		"GET /v1/backoffice/accounts": {"status", "limit"},
 	}))
 	// Browser clients (the console) call token issuance cross-origin; the
 	// shared dev CORS middleware answers preflights and mirrors the origin,
@@ -112,6 +121,7 @@ func (s *Server) Handler() http.Handler {
 	h = httpx.Logger(h)
 	h = httpx.RequestID(h)
 	h = httpx.Recover(h)
+	h = httpx.SecurityHeaders(h)
 	return h
 }
 

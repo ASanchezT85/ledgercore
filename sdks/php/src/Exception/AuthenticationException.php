@@ -10,7 +10,7 @@ namespace LedgerCore\Exception;
 /**
  * The credential was rejected: a 401 (`unauthorized`, `signature_missing`, `signature_invalid`,
  * `timestamp_skew`, `nonce_reused`, `credential_expired`, `credential_revoked`,
- * `legacy_credential_retired`) or the 403 `environment_mismatch`.
+ * `legacy_credential_retired`) or the 403 `environment_mismatch` / `ip_not_allowed`.
  */
 class AuthenticationException extends LedgerCoreException
 {

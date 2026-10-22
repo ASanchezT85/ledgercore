@@ -23,6 +23,10 @@ const (
 	RoleOperator Role = "operator" // reads and writes ledger + reconciliation, reads webhooks
 	RoleViewer   Role = "viewer"   // reads ledger + reconciliation
 	RoleAuditor  Role = "auditor"  // reads every service, writes nothing
+	// RolePlatformOperator is LedgerCore's own staff (roadmap 7.5): it lives only
+	// in the platform tenant, sees and decides every account's onboarding review,
+	// and holds no scope on any tenant's data.
+	RolePlatformOperator Role = "platform_operator"
 )
 
 // roleScopes maps a role to the JWT scopes its sessions mint. The wildcard
@@ -48,6 +52,7 @@ var roleScopes = map[Role][]string{
 	RoleAuditor: {
 		ident.ScopeLedgerRead, ident.ScopeReconRead, ident.ScopeWebhooksRead,
 	},
+	RolePlatformOperator: {},
 }
 
 // Roles lists every role, most privileged first.
@@ -57,7 +62,7 @@ var Roles = []Role{RoleOwner, RoleAdmin, RoleOperator, RoleViewer, RoleAuditor}
 func (r Role) Valid() bool { _, ok := roleScopes[r]; return ok }
 
 // Scopes returns a copy of the scopes a session of this role mints.
-func (r Role) Scopes() []string { return append([]string(nil), roleScopes[r]...) }
+func (r Role) Scopes() []string { return append([]string{}, roleScopes[r]...) }
 
 // CanManageUsers reports whether the role may invite, re-role and disable
 // users (owner and admin).
@@ -70,6 +75,11 @@ func (r Role) CanManageCredentials() bool { return r == RoleOwner || r == RoleAd
 // CanAssign reports whether a user of role r may grant (or take away) the
 // target role: owners manage everyone, admins everyone below admin.
 func (r Role) CanAssign(target Role) bool {
+	// Nobody inside a tenant grants platform staff: it is created only through
+	// the admin API (and the database refuses it outside the platform tenant).
+	if target == RolePlatformOperator {
+		return false
+	}
 	switch r {
 	case RoleOwner:
 		return target.Valid()

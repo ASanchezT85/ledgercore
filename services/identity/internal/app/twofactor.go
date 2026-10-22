@@ -256,6 +256,11 @@ func (a *AuthService) ConfirmEnrollment(ctx context.Context, au Authenticated, c
 		}
 	}
 	a.clearAccountThrottle(ctx, u)
+	if a.advancer != nil {
+		if err := a.advancer.Advance(ctx, u.TenantID); err != nil {
+			slog.Error("advance account after enrolment", "tenant_id", u.TenantID, "error", err)
+		}
+	}
 	return plain, nil
 }
 

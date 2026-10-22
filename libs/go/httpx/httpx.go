@@ -164,6 +164,7 @@ const (
 	CodeCredentialExpired       = "credential_expired"          // 401: the credential's expires_at passed
 	CodeCredentialRevoked       = "credential_revoked"          // 401: the credential was revoked
 	CodeEnvironmentMismatch     = "environment_mismatch"        // 403: the credential belongs to another environment than this deployment
+	CodeIPNotAllowed            = "ip_not_allowed"              // 403: the caller's IP is not in the credential's allow-list (enforce mode)
 	CodeLegacyCredentialRetired = "legacy_credential_retired"   // 401: an lk_ API key (token exchange) after its sunset date
 	CodeNotFound                = "not_found"                   // 404: resource does not exist within the tenant
 	CodeSelfApproval            = "self_approval"               // 403: the maker of an adjustment request cannot approve it
@@ -220,6 +221,11 @@ func WriteJSON(w http.ResponseWriter, status int, v any) {
 // {"error":{"code","message","request_id"}}. The request id comes from the
 // RequestID middleware via r's context.
 func WriteError(w http.ResponseWriter, r *http.Request, status int, code, msg string) {
+	if code == CodeInternal {
+		// Last line of defence (7.10): whatever a caller passes, an internal
+		// error never carries detail; that stays in the logs.
+		msg = "an internal error occurred"
+	}
 	var body errorBody
 	body.Error.Code = code
 	body.Error.Message = msg

@@ -18,12 +18,12 @@ import (
 )
 
 const credentialColumns = `id, tenant_id, environment, name, api_key, secret_enc, scopes, allowed_cidrs,
-	created_by, created_at, expires_at, revoked_at, rotated_to`
+	ip_mode, created_by, created_at, expires_at, revoked_at, rotated_to`
 
 func scanCredential(row pgx.Row) (domain.APICredential, error) {
 	var c domain.APICredential
 	err := row.Scan(&c.ID, &c.TenantID, &c.Environment, &c.Name, &c.APIKey, &c.SecretEnc, &c.Scopes, &c.AllowedCIDRs,
-		&c.CreatedBy, &c.CreatedAt, &c.ExpiresAt, &c.RevokedAt, &c.RotatedTo)
+		&c.IPMode, &c.CreatedBy, &c.CreatedAt, &c.ExpiresAt, &c.RevokedAt, &c.RotatedTo)
 	return c, err
 }
 
@@ -32,11 +32,15 @@ func insertCredential(ctx context.Context, tx pgx.Tx, c domain.APICredential) er
 	if cidrs == nil {
 		cidrs = []string{} // the column is NOT NULL
 	}
+	mode := c.IPMode
+	if mode == "" {
+		mode = domain.IPModeObserve
+	}
 	_, err := tx.Exec(ctx,
 		`INSERT INTO api_credentials (`+credentialColumns+`)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
 		c.ID, c.TenantID, c.Environment, c.Name, c.APIKey, c.SecretEnc, c.Scopes, cidrs,
-		c.CreatedBy, c.CreatedAt, c.ExpiresAt, c.RevokedAt, c.RotatedTo)
+		mode, c.CreatedBy, c.CreatedAt, c.ExpiresAt, c.RevokedAt, c.RotatedTo)
 	return err
 }
 
@@ -50,7 +54,7 @@ func (s *Store) CreateCredential(ctx context.Context, c domain.APICredential) er
 		return audit.Record(ctx, tx, audit.Event{
 			TenantID: c.TenantID, Action: "api_credential.create", ResourceType: "api_credential", ResourceID: c.ID.String(),
 			After: map[string]any{"environment": c.Environment, "name": c.Name, "api_key": c.APIKey,
-				"scopes": c.Scopes, "expires_at": c.ExpiresAt},
+				"scopes": c.Scopes, "expires_at": c.ExpiresAt, "allowed_cidrs": c.AllowedCIDRs, "ip_mode": c.IPMode},
 		})
 	})
 	if err != nil {
@@ -161,6 +165,92 @@ func (s *Store) RevokeCredential(ctx context.Context, id uuid.UUID) error {
 		return fmt.Errorf("postgres: revoke api credential: %w", err)
 	}
 	return nil
+}
+
+// UpdateIPAllowlist replaces the list and mode and audits the change.
+func (s *Store) UpdateIPAllowlist(ctx context.Context, prev domain.APICredential, cidrs []string, mode string) error {
+	if cidrs == nil {
+		cidrs = []string{}
+	}
+	err := pgxutil.WithSystemTx(ctx, s.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`UPDATE api_credentials SET allowed_cidrs = $2, ip_mode = $3 WHERE id = $1 AND revoked_at IS NULL`,
+			prev.ID, cidrs, mode)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return domain.ErrNotFound
+		}
+		return audit.Record(ctx, tx, audit.Event{
+			TenantID: prev.TenantID, Action: "api_credential.ip_allowlist.update", ResourceType: "api_credential", ResourceID: prev.ID.String(),
+			Before: map[string]any{"allowed_cidrs": prev.AllowedCIDRs, "ip_mode": prev.IPMode},
+			After:  map[string]any{"allowed_cidrs": cidrs, "ip_mode": mode, "api_key": prev.APIKey},
+		})
+	})
+	if errors.Is(err, domain.ErrNotFound) {
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("postgres: update ip allowlist: %w", err)
+	}
+	return nil
+}
+
+// RecordIPEvent upserts the (credential, ip, outcome) counter. A rejection also
+// leaves an audit row with its error code: every refusal is traceable, while
+// the counter keeps a noisy client from growing the events table.
+// ponytail: one audit row per rejected request; sample per (credential, ip) if a
+// misconfigured client ever floods it.
+func (s *Store) RecordIPEvent(ctx context.Context, c domain.APICredential, ip, outcome string) error {
+	err := pgxutil.WithSystemTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO api_credential_ip_events (credential_id, tenant_id, ip, outcome)
+			 VALUES ($1, $2, $3, $4)
+			 ON CONFLICT (credential_id, ip, outcome)
+			 DO UPDATE SET hits = api_credential_ip_events.hits + 1, last_seen_at = now()`,
+			c.ID, c.TenantID, ip, outcome); err != nil {
+			return err
+		}
+		if outcome != "rejected" {
+			return nil
+		}
+		return audit.Record(ctx, tx, audit.Event{
+			TenantID: c.TenantID, Action: "api_credential.ip_rejected", ResourceType: "api_credential", ResourceID: c.ID.String(),
+			After: map[string]any{"code": "ip_not_allowed", "ip": ip, "api_key": c.APIKey},
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("postgres: record ip event: %w", err)
+	}
+	return nil
+}
+
+// ListIPEvents reads under the tenant's RLS, so another tenant's rows are
+// invisible even if a credential id leaks.
+func (s *Store) ListIPEvents(ctx context.Context, tenantID, credentialID uuid.UUID, limit int) ([]domain.IPEvent, error) {
+	var out []domain.IPEvent
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT ip, outcome, hits, first_seen_at, last_seen_at FROM api_credential_ip_events
+			 WHERE credential_id = $1 ORDER BY last_seen_at DESC, ip LIMIT $2`, credentialID, limit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var e domain.IPEvent
+			if err := rows.Scan(&e.IP, &e.Outcome, &e.Hits, &e.FirstSeenAt, &e.LastSeenAt); err != nil {
+				return err
+			}
+			out = append(out, e)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list ip events: %w", err)
+	}
+	return out, nil
 }
 
 // ConsumeNonce records the nonce; false means it was already there (replay).

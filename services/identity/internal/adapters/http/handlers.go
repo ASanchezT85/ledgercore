@@ -48,6 +48,7 @@ type apiKeyResponse struct {
 func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 	var verr app.ValidationError
 	var locked app.LockedOutError
+	var throttled app.CodeThrottledError
 	switch {
 	case errors.As(err, &verr):
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, verr.Error())
@@ -59,6 +60,13 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, "that email already created a sandbox tenant")
 	case errors.Is(err, domain.ErrSignupLimitReached):
 		httpx.WriteError(w, r, http.StatusTooManyRequests, httpx.CodeRateLimited, "the daily sandbox signup limit was reached; try again tomorrow")
+	case errors.Is(err, domain.ErrAccountNotApproved), errors.Is(err, domain.ErrAccountNotVerified):
+		httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeForbidden, err.Error())
+	case errors.Is(err, domain.ErrInvalidTransition):
+		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, "the account is not in a status that allows this")
+	case errors.As(err, &throttled):
+		w.Header().Set("Retry-After", strconv.Itoa(int(throttled.RetryAfter.Seconds())+1))
+		httpx.WriteError(w, r, http.StatusTooManyRequests, httpx.CodeRateLimited, "too many codes requested; wait before asking for another")
 	case errors.Is(err, app.ErrForbidden):
 		httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeForbidden, "your role does not allow this action")
 	case errors.Is(err, domain.ErrInvalidToken):

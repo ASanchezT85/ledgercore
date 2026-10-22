@@ -83,7 +83,25 @@ Es la credencial de las integraciones ([ADR-023](../../docs/adr/ADR-023-signed-r
   host dentro de lo firmado.
 - Alcances (`scopes`) obligatorios y cerrados; vencimiento 180 días por defecto
   (365 máx.); rotación con solapamiento (24 h por defecto, 7 días máx.).
-  `allowed_cidrs` ya existe en el modelo y **no** se aplica todavía (7.7).
+- **Lista de IPs permitidas (7.7).** Cada credencial lleva `allowed_cidrs` (IPv4 e
+  IPv6, hasta 50 entradas; una IP suelta es /32 o /128, `/0` se rechaza) y un
+  `ip_mode`: `observe` deja pasar y cuenta las IPs fuera de la lista;
+  `enforce` responde `403 ip_not_allowed`. Una lista vacía significa "cualquier
+  IP". Una credencial `live` que nace con lista nace en `enforce`; el resto en
+  `observe`. El chequeo ocurre en identity, después del HMAC (quien no conoce el
+  secreto no aprende nada de la lista) y antes de consumir el nonce. Cada IP
+  distinta queda en `api_credential_ip_events` con un contador (`observed` |
+  `rejected`); cada rechazo escribe además `api_credential.ip_rejected` en
+  auditoría y cada cambio de la lista `api_credential.ip_allowlist.update`.
+  `PUT /v1/api-credentials/{id}/ip-allowlist` edita lista y modo;
+  `GET /v1/api-credentials/{id}/ip-events` lista las últimas IPs.
+- **De dónde sale la IP.** El middleware compartido (`libs/go/ident`) la resuelve
+  y se la manda a identity en `client_ip`. Es la IP del par TCP, salvo que ese
+  par esté en `LEDGERCORE_TRUSTED_PROXIES` (IPs/CIDRs separados por coma): solo
+  entonces se lee `X-Forwarded-For`, de derecha a izquierda, hasta el primer
+  salto que no sea un proxy confiable. Lo que el cliente escribió a la izquierda
+  nunca se lee. Sin la variable no se confía en la cabecera. Los JWT de usuarios
+  de consola no pasan por esta lista.
 - Los vectores normativos del canonical están en
   `contracts/test-vectors/request-signatures.json`; el código en `libs/go/reqsig`.
 
@@ -167,6 +185,50 @@ se rechaza con `403`.
   sesiones existentes. Si el único owner de un tenant pierde el teléfono *y* los
   códigos, no puede resetearse: un operador borra su fila de `user_totp` en la
   base (por eso conviene tener un segundo owner).
+- **Onboarding con verificación (7.4, [ADR-024](../../docs/adr/ADR-024-onboarding-state-machine.md))**:
+  `tenant_accounts` guarda el estado de cada tenant y los datos del alta
+  (empresa o persona, país, región, ciudad, dirección, código postal normalizado,
+  teléfono E.164). Estados: `registered → email_verified → mfa_enrolled → sandbox →
+  under_review → approved | rejected`, y `approved ⇄ suspended`; las aristas
+  viven en `domain.CanTransition`. Los primeros cuatro avanzan por **hechos** (código
+  de correo, autenticador confirmado, código de teléfono) en cualquier orden:
+  `AdvanceAccount` los lee y mueve el estado, con una fila de auditoría por paso.
+
+  | Endpoint | Qué hace |
+  | --- | --- |
+  | `POST /v1/onboarding/accounts` | público, solo con `LEDGERCORE_ONBOARDING=true`: valida el formulario en el servidor, crea tenant + owner activo + cuenta y manda el código al correo |
+  | `POST /v1/onboarding/email/verify` · `…/email/resend` | públicos; respuestas idénticas exista o no la cuenta; el reenvío siempre es `202` |
+  | `GET /v1/onboarding` | sesión: estado, qué pasos están hechos, datos del alta, motivo si hubo rechazo |
+  | `POST /v1/onboarding/phone/send` · `…/phone/verify` | owner con sesión activa (CSRF): SMS con el código |
+  | `POST /v1/onboarding/review` | owner: `sandbox` (o `rejected`) → `under_review` |
+
+  Códigos: 6 dígitos, solo su SHA-256 salado, 10 min, un uso, mueren a los 5
+  intentos fallidos (el contador se confirma aunque la respuesta sea "no"), uno
+  por 60 s y 5 por hora por canal. **Decisión D1**: sandbox desde `sandbox`, live
+  solo con `approved`; la regla (`requireAccountFor`) se aplica al crear o rotar
+  una credencial o llave `lk_`, al verificar cada firma y al canjear una llave. Un
+  tenant sin fila en `tenant_accounts` no obtiene nada (la migración `0008`
+  rellena los existentes). Suspender también pone `tenants.status = suspended`.
+  Los códigos se mandan por `Mailer`/`SMSSender`; solo existen `LogMailer` y
+  `LogSMS` (el log del servicio) hasta el SMTP (7.9) y un proveedor de SMS.
+- **Back office (7.5, [ADR-025](../../docs/adr/ADR-025-back-office-platform-operators.md))**:
+  los operadores de LedgerCore son usuarios del *tenant de plataforma*
+  (`domain.PlatformTenantID`, migración `0010`) con el rol `platform_operator`:
+  entran con correo, contraseña y TOTP obligatorio, **no tienen ningún scope**
+  sobre datos de tenants y un tenant no puede asignar el rol (un CHECK en `users`
+  lo mantiene dentro de ese tenant y solo a ese rol). Se invitan con el token de
+  admin: `POST /v1/platform/operators {email}`.
+
+  | Endpoint | Qué hace |
+  | --- | --- |
+  | `GET /v1/backoffice/accounts?status=&limit=` | la cola: por defecto `under_review`, la más antigua primero; `all` lista todo (nunca el tenant de plataforma) |
+  | `GET /v1/backoffice/accounts/{id}` | datos del alta, correo del owner e historial auditado |
+  | `POST /v1/backoffice/accounts/{id}/decision` | `{decision: approve\|reject\|suspend\|reinstate, reason}`; **el motivo es obligatorio** (≤ 1000); cada decisión parte de un estado (`approve`/`reject` ← `under_review`, `suspend` ← `approved`, `reinstate` ← `suspended`), si no `409` |
+
+  Cada decisión queda en `audit_log` (`account.status_changed`, actor
+  `user:<operador>`, motivo en `after`); suspender también suspende el tenant.
+  `requireOperator` (rol **y** tenant de plataforma) está en el servicio, no solo
+  en la ruta. Sin maker-checker todavía: decide un operador.
 - **Auditoría** (`audit_log`, sin secretos ni emails): `user.invite`,
   `user.accept_invitation`, `user.role_change`, `user.disable`/`user.enable`,
   `login.success`, `login.failed`, `logout`, `password.reset_requested`,
@@ -264,6 +326,7 @@ Ver [.env.example](.env.example). Resumen: `LEDGERCORE_HTTP_ADDR` (default
 `LEDGERCORE_MASTER_KEY` (cifra las claves de firma JWT y los secretos de las credenciales),
 `LEDGERCORE_INTERNAL_TOKEN` (cómo se autentican los otros servicios en `/internal`; sin él la
 verificación responde 503), `LEDGERCORE_LEGACY_API_KEYS` (`deny` apaga el intercambio de `lk_…` antes del 2027-02-01),
+`LEDGERCORE_ONBOARDING` (`true` abre el alta pública de cuentas; apagado por defecto),
 `LEDGERCORE_AUTO_MIGRATE`, `LEDGERCORE_CONSOLE_URL` (base de los enlaces de los
 emails; default `http://localhost:3000`), `LEDGERCORE_TRUST_FORWARDED_FOR`
 (`true` solo si identity queda detrás del gateway/consola) y
