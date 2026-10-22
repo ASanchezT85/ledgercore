@@ -3640,7 +3640,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/LedgerTransferReversal'
         '200':
-          description: Idempotent replay of an earlier pair reversal (`X-Idempotent-Replay: true`).
+          description: 'Idempotent replay of an earlier pair reversal (`X-Idempotent-Replay: true`).'
           content:
             application/json:
               schema:
