@@ -1,6 +1,6 @@
 # ADR-019 — Staged movements: one operation, its stages and its own transit
 
-**Status:** accepted (steps 1 to 3 of 6 implemented; plan below) · **Date:** 2026-10-21 · **Scope:** `services/ledger-core`, one consumer in `services/reconciliation`
+**Status:** accepted (steps 1 to 4 of 6 implemented; plan below) · **Date:** 2026-10-21 · **Scope:** `services/ledger-core`, one consumer in `services/reconciliation`
 
 ## Context
 
@@ -405,6 +405,18 @@ Two variants of (c) were rejected:
      open exception behind a residual is step 4.
 4. **Reconciliation.** Consume `ledger.movement.closed` / `.transit_cleared`:
    open and resolve `movement_transit_residual`.
+   - One durable consumer, `recon-movements`, on `ledger.movement.>` (step 5's
+     `ledger.movement.stale` lands on it too); events it does not handle are
+     acknowledged and skipped.
+   - The exception lives on the tenant's system source `ledger:movements`, has
+     no run, is `high` by default and has `details.key` = the movement id. A
+     movement holds at most one residual in its life, so there is **one
+     exception per movement**, in any status (unique index, recon migration
+     `0010`): a redelivered close opens nothing.
+   - `transit_cleared` resolves it (audited as `discrepancy.update`, actor
+     `system`). A clear that overtakes its close (a NAK redelivery reorders the
+     two) records the exception already resolved, so the late close opens
+     nothing and no exception stays open for a residual that is gone.
 5. **Age.** `stale_movement_after`, sweeper, `ledger.movement.stale`,
    `movement_stale` exception.
 6. **Margin and returns.** Derived figures on `GET`, `GET

@@ -197,6 +197,17 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Staged movements, step 4: a transit residual opens a reconciliation
+  exception** (reconciliation, roadmap 6.36,
+  [ADR-019](docs/adr/ADR-019-staged-movements.md) §4, I-14). New durable consumer
+  `recon-movements` on `ledger.movement.>`: `ledger.movement.closed` with a
+  non-empty `transit_residual` opens a `movement_transit_residual` discrepancy
+  (new kind, `high` by default, no run) on the tenant's system source
+  `ledger:movements`, and `ledger.movement.transit_cleared` resolves it. One
+  exception per movement in any status, so redeliveries and a clear that
+  overtakes its close neither duplicate nor strand it. Recon migration
+  `0010_movement_transit_residual.sql`; OpenAPI (both copies) lists the kind.
+
 - **Staged movements, step 3: close, transit residual and stage `correct`**
   (ledger-core, roadmap 6.36, [ADR-019](docs/adr/ADR-019-staged-movements.md)).
   `POST /v1/movements/{id}/close` with `outcome: completed | failed | cancelled`

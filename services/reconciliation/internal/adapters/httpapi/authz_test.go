@@ -129,6 +129,9 @@ func (fakeTxStore) EnsureSource(_ context.Context, s domain.Source) (domain.Sour
 func (fakeTxStore) HasOpenDiscrepancy(context.Context, domain.DiscrepancyKind, string) (bool, error) {
 	return false, nil
 }
+func (fakeTxStore) FindDiscrepancyByKey(context.Context, domain.DiscrepancyKind, string) (domain.Discrepancy, error) {
+	return domain.Discrepancy{}, domain.ErrNotFound
+}
 func (fakeTxStore) InsertOutboxEnvelope(context.Context, events.Envelope) error { return nil }
 
 type fakeStore struct{}

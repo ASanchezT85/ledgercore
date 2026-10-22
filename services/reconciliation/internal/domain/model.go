@@ -92,6 +92,10 @@ const (
 	// KindProviderBackingBreak: the ledger reports customer funds that no
 	// provider backs (ADR-020). Opened by ledger.provider_backing.broken.
 	KindProviderBackingBreak DiscrepancyKind = "provider_backing_break"
+	// KindMovementTransitResidual: a staged movement closed with transit left
+	// (ADR-019 section 4). Opened by ledger.movement.closed, resolved by
+	// ledger.movement.transit_cleared.
+	KindMovementTransitResidual DiscrepancyKind = "movement_transit_residual"
 )
 
 // DiscrepancyStatus is the triage state of a discrepancy.
@@ -242,7 +246,7 @@ func DefaultSeverity(k DiscrepancyKind) Severity {
 	switch k {
 	case KindBalanceMismatch, KindProviderBackingBreak:
 		return SeverityCritical
-	case KindAmountMismatch, KindDuplicate, KindSettlementMismatch:
+	case KindAmountMismatch, KindDuplicate, KindSettlementMismatch, KindMovementTransitResidual:
 		return SeverityHigh
 	default:
 		return SeverityMedium
