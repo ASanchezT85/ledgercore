@@ -148,6 +148,9 @@ func (poisonStore) SetLossAllocation(context.Context, uuid.UUID, uuid.UUID, doma
 func (poisonStore) ProviderExposureData(context.Context, uuid.UUID, uuid.UUID, *time.Time) (r0 domain.Ledger, r1 []domain.ExposureAccount, err error) {
 	return r0, r1, errPoison
 }
+func (poisonStore) ProviderTrace(context.Context, uuid.UUID, uuid.UUID, *time.Time) (r0 map[uuid.UUID]domain.TraceAccount, r1 []domain.TracePosting, err error) {
+	return r0, r1, errPoison
+}
 func (poisonStore) Coverage(context.Context, uuid.UUID, uuid.UUID, *time.Time) (r0 []domain.CoverageRow, err error) {
 	return r0, errPoison
 }

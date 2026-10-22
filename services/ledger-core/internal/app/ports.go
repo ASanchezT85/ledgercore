@@ -90,6 +90,10 @@ type Store interface {
 	// now or asOf, with the fund_class and liquidity in force then: the input
 	// of the exposure views (ADR-020).
 	ProviderExposureData(ctx context.Context, tenantID, ledgerID uuid.UUID, asOf *time.Time) (domain.Ledger, []domain.ExposureAccount, error)
+	// ProviderTrace reads what the by_provider fold walks: the ledger's
+	// accounts and the postings of its posted (or later reversed)
+	// transactions in commit order, up to asOf on effective_at.
+	ProviderTrace(ctx context.Context, tenantID, ledgerID uuid.UUID, asOf *time.Time) (map[uuid.UUID]domain.TraceAccount, []domain.TracePosting, error)
 
 	// CreateAccount inserts an account and returns it with its derived fields
 	// (Postable) filled in.

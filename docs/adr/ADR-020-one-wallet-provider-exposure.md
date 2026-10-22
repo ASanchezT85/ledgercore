@@ -107,13 +107,30 @@ ledger's loss-allocation rule (§6), never kept as balances:
   ponytail: the fold runs from the start of the ledger on every read. Make it
   start from 6.33's monthly snapshot when it gets slow.
 
+  *Shipped (6.3, `domain.TraceExposure`).* The fold walks every posting of the
+  ledger's posted or reversed transactions in `journal_number` order, not only
+  tagged ones. Customer liabilities are the buckets (one per holder, one per
+  movement for a transit account, one for unnamed ones); customer-class assets
+  that name a provider are where money is. The provider of a write comes from
+  its movement's net flow on providers (or its own, untagged), so a `complete`
+  that only debits transit is still P's. A debit takes from the outflow
+  provider first, then pro rata; credits take first what the debited buckets
+  gave up, then the inflow providers, else `unplaced`. A transaction whose
+  movement touches no bucket is treasury: what leaves P moves every bucket's
+  portion at P to the providers money entered, pro rata, capped by what the
+  buckets hold at P; money in beyond that places `unplaced` portions; money
+  out with nothing in moves nothing (the fee of E1). Transit buckets and
+  unnamed liabilities report in the `holder: ""` row.
+
 With no rule set, the owner matrix is refused with
 `409 loss_allocation_not_configured`. The provider level always works.
 
 **The check that 6.3 asked for** opens a reconciliation exception, through an
 event, as ADR-011 does for custody breaks:
 
-- under `by_provider`: holders' portion at P greater than `custody(P)`;
+- under `by_provider`: holders' portion at P greater than `custody(P)`
+  (*shipped:* break kind `provider_shortfall`, against P's customer assets,
+  `custody` plus `claims`, on top of the pool checks below);
 - under `pro_rata_pool`: the ledger-level shortfall of `/coverage`, plus any
   negative customer custody. Per-provider backing has no owner meaning in a
   pool.

@@ -3050,6 +3050,56 @@ func (s *Store) ProviderExposureData(ctx context.Context, tenantID, ledgerID uui
 	return led, accs, err
 }
 
+// ProviderTrace reads what the by_provider fold walks (domain.TraceExposure):
+// every account of the ledger, and the postings of its posted or later
+// reversed transactions in commit order (journal_number), with effective_at <=
+// asOf when set. Account attributes are today's.
+func (s *Store) ProviderTrace(ctx context.Context, tenantID, ledgerID uuid.UUID, asOf *time.Time) (map[uuid.UUID]domain.TraceAccount, []domain.TracePosting, error) {
+	accts := map[uuid.UUID]domain.TraceAccount{}
+	var postings []domain.TracePosting
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id, path, metadata, type, fund_class, transit FROM accounts WHERE ledger_id = $1`, ledgerID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id uuid.UUID
+			var a domain.TraceAccount
+			var typ, fc string
+			if err := rows.Scan(&id, &a.Path, &a.Metadata, &typ, &fc, &a.Transit); err != nil {
+				rows.Close()
+				return err
+			}
+			a.Type, a.FundClass = domain.AccountType(typ), domain.FundClass(fc)
+			accts[id] = a
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows, err = tx.Query(ctx, `
+			SELECT t.id, COALESCE(t.movement_id, '00000000-0000-0000-0000-000000000000'::uuid),
+			       p.account_id, p.asset, p.direction = 'DEBIT', p.amount
+			FROM transactions t JOIN postings p ON p.transaction_id = t.id
+			WHERE t.ledger_id = $1 AND t.status IN ('posted', 'reversed')
+			  AND ($2::timestamptz IS NULL OR t.effective_at <= $2)
+			ORDER BY t.journal_number, p.id`, ledgerID, asOf)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var p domain.TracePosting
+			if err := rows.Scan(&p.Tx, &p.Movement, &p.Account, &p.Asset, &p.Debit, &p.Amount); err != nil {
+				return err
+			}
+			postings = append(postings, p)
+		}
+		return rows.Err()
+	})
+	return accts, postings, err
+}
+
 // Coverage reports the ledger's coverage now (from account_balances) or, with
 // asOf, as it stood at that instant (see coverageAsOf).
 func (s *Store) Coverage(ctx context.Context, tenantID, ledgerID uuid.UUID, asOf *time.Time) ([]domain.CoverageRow, error) {

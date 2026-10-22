@@ -91,8 +91,6 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, "a resource with those unique attributes already exists")
 	case errors.Is(err, domain.ErrLossAllocationNotConfigured):
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeLossAllocationNotSet, err.Error())
-	case errors.Is(err, domain.ErrNotAvailableYet):
-		httpx.WriteError(w, r, http.StatusNotImplemented, httpx.CodeNotAvailableYet, trimSentinel(err.Error()))
 	case errors.Is(err, domain.ErrHoldExpired):
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeHoldExpired, err.Error())
 	case errors.Is(err, domain.ErrMovementStageInvalid):

@@ -37,9 +37,6 @@ var (
 	// ErrLossAllocationNotConfigured: the owner matrix needs the ledger's
 	// loss_allocation and none was ever set. Maps to 409.
 	ErrLossAllocationNotConfigured = errors.New("domain: loss_allocation is not configured for this ledger")
-	// ErrNotAvailableYet: the rule is accepted but the data it needs (the traced
-	// movements of ADR-019, step 2) is not there yet. Maps to 501.
-	ErrNotAvailableYet = errors.New("domain: not available yet")
 )
 
 // HolderOf extracts the holder of a customer liability: metadata.holder wins,

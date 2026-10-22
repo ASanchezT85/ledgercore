@@ -156,6 +156,9 @@ func (fakeStore) SetLossAllocation(context.Context, uuid.UUID, uuid.UUID, domain
 func (fakeStore) ProviderExposureData(context.Context, uuid.UUID, uuid.UUID, *time.Time) (domain.Ledger, []domain.ExposureAccount, error) {
 	return domain.Ledger{}, nil, nil
 }
+func (fakeStore) ProviderTrace(context.Context, uuid.UUID, uuid.UUID, *time.Time) (map[uuid.UUID]domain.TraceAccount, []domain.TracePosting, error) {
+	return nil, nil, nil
+}
 func (fakeStore) Coverage(context.Context, uuid.UUID, uuid.UUID, *time.Time) ([]domain.CoverageRow, error) {
 	return nil, nil
 }
