@@ -81,7 +81,7 @@ type Store interface {
 	// DiscardTransaction moves a draft to discarded, releasing its pending
 	// balance, with an audit row and a ledger.transaction.discarded event.
 	DiscardTransaction(ctx context.Context, tenantID, id uuid.UUID, now time.Time) (domain.Transaction, error)
-	ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, idempotencyKey, reason, frozenOverride string, now time.Time) (domain.Transaction, bool, error)
+	ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, idempotencyKey, reason, frozenOverride string, metadata map[string]string, now time.Time) (domain.Transaction, bool, error)
 
 	// CreateHold reserves funds. The bool result is true on idempotent replay.
 	CreateHold(ctx context.Context, h domain.Hold) (domain.Hold, bool, error)

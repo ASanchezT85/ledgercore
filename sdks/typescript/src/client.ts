@@ -24,6 +24,7 @@ import type {
   LedgerCreateParams,
   LedgerTransfer,
   LedgerTransferCreateParams,
+  MetadataInput,
   MetadataPolicy,
   Page,
   Period,
@@ -355,7 +356,12 @@ export class LedgerCore {
       this.request(`/v1/transactions/${encodeURIComponent(id)}/discard`, { method: "POST" }),
     reverse: (
       id: string,
-      params: { idempotencyKey?: string; reason?: string; frozenOverride?: { reason: string } } = {},
+      params: {
+        idempotencyKey?: string;
+        reason?: string;
+        frozenOverride?: { reason: string };
+        metadata?: MetadataInput;
+      } = {},
     ): Promise<Transaction> =>
       this.request(`/v1/transactions/${encodeURIComponent(id)}/reverse`, {
         method: "POST",
@@ -363,6 +369,7 @@ export class LedgerCore {
           idempotency_key: params.idempotencyKey ?? uuid(),
           reason: params.reason,
           frozen_override: params.frozenOverride,
+          metadata: params.metadata,
         },
       }),
   };

@@ -1416,15 +1416,19 @@ func negate(deltas []domain.BalanceDelta) []domain.BalanceDelta {
 // which transaction is being reversed and with what reason. Reusing a reversal
 // idempotency key with a different target or reason is a conflict (409), while
 // a genuine retry of the same reversal replays the stored result.
-func reverseFingerprint(originalID uuid.UUID, reason, frozenOverride string) []byte {
+func reverseFingerprint(originalID uuid.UUID, reason, frozenOverride string, metadata map[string]string) []byte {
 	canon := struct {
 		ReversesID     string `json:"reverses_id"`
 		Reason         string `json:"reason"`
 		FrozenOverride string `json:"frozen_override,omitempty"`
+		// omitempty keeps the fingerprint of reversals without metadata what it
+		// was before the field existed, so stored replays still match.
+		Metadata map[string]string `json:"metadata,omitempty"`
 	}{
 		ReversesID:     originalID.String(),
 		Reason:         reason,
 		FrozenOverride: frozenOverride,
+		Metadata:       metadata,
 	}
 	body, _ := json.Marshal(canon)
 	sum := sha256.Sum256(body)
@@ -1437,13 +1441,13 @@ func reverseFingerprint(originalID uuid.UUID, reason, frozenOverride string) []b
 // the same (target, reason) replays the stored reversal; a reused key with a
 // different target/reason is an idempotency conflict. The bool result reports a
 // replay.
-func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, idempotencyKey, reason, frozenOverride string, now time.Time) (domain.Transaction, bool, error) {
+func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, idempotencyKey, reason, frozenOverride string, metadata map[string]string, now time.Time) (domain.Transaction, bool, error) {
 	// The effective key matches domain.Reverse's default when none is supplied.
 	effectiveKey := idempotencyKey
 	if effectiveKey == "" {
 		effectiveKey = domain.ReversalReferencePrefix + id.String()
 	}
-	fingerprint := reverseFingerprint(id, reason, frozenOverride)
+	fingerprint := reverseFingerprint(id, reason, frozenOverride, metadata)
 
 	var out domain.Transaction
 	replayed := false
@@ -1488,6 +1492,16 @@ func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, 
 			rev.Description += ": " + reason
 		}
 		rev.FrozenOverrideReason = frozenOverride
+		rev.Metadata = metadata
+		// The allowlist is judged before the row is written, as for any
+		// transaction (see createTransactionTx).
+		policy, err := lockLedgerPolicy(ctx, tx, original.LedgerID, "KEY SHARE")
+		if err != nil {
+			return err
+		}
+		if err := domain.CheckAllowedKeys(rev.Metadata, policy.TransactionKeys); err != nil {
+			return err
+		}
 		accounts, err := lockPostingAccountsOverride(ctx, tx, original.LedgerID, rev.Postings, frozenOverride != "")
 		if err != nil {
 			return err
@@ -1519,6 +1533,7 @@ func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, 
 			ReversalTransactionID: rev.ID,
 			LedgerID:              original.LedgerID,
 			Reason:                reason,
+			Metadata:              metadata,
 			ReversedAt:            now,
 		}
 		if err := insertOutbox(ctx, tx, events.TopicTransactionReversed, rev.TenantID, payload); err != nil {

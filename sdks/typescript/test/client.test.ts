@@ -336,6 +336,23 @@ describe("transactions", () => {
     expect(calls[1]!.method).toBe("POST");
     expect(calls[1]!.url).toBe("http://api.test/v1/transactions/t1/discard");
   });
+
+  it("reverse sends metadata with the reversal and omits it when not given", async () => {
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(201, { id: "r1", status: "posted" }),
+      () => json(201, { id: "r2", status: "posted" }),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    await lc.transactions.reverse("t1", {
+      idempotencyKey: "cb-1",
+      reason: "chargeback",
+      metadata: { settlement_id: "stl_42" },
+    });
+    expect(calls[1]!.body).toMatchObject({ idempotency_key: "cb-1", metadata: { settlement_id: "stl_42" } });
+    await lc.transactions.reverse("t1", { idempotencyKey: "cb-2" });
+    expect(calls[2]!.body).not.toHaveProperty("metadata");
+  });
 });
 
 describe("webhooks", () => {

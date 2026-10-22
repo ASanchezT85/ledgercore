@@ -70,6 +70,16 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Metadata on reversals** (ledger-core, roadmap 6.14). `POST
+  /v1/transactions/{id}/reverse` accepts `metadata`, checked like a transaction's
+  (scalars, no personal data, the ledger's `transaction_keys` allowlist). It is
+  stored on the reversal, emitted in `ledger.transaction.reversed` (new optional
+  `metadata` field), and part of the idempotency fingerprint through an
+  `omitempty` field: a retry with other metadata under the same key is a 409, and
+  reversals without `metadata` keep their fingerprint. A chargeback can now carry
+  the `settlement_id` of the batch it was deducted in, so reconciliation finds it.
+  The TypeScript and PHP SDKs expose the field on `transactions.reverse`.
+
 - **Console users** (identity, roadmap 7.2). `users` per tenant (email unique
   across the platform, Argon2id hash — 19 MiB, t=2, p=1 — and status `invited` /
   `active` / `disabled`) with five roles mapped to the existing scopes: `owner`

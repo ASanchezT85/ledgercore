@@ -18,6 +18,11 @@
     },
     "ledger_id": { "type": "string", "format": "uuid" },
     "reason": { "type": "string", "maxLength": 1024 },
+    "metadata": {
+      "type": "object",
+      "description": "Scalar metadata the reversal was posted with (e.g. the settlement_id of the batch the chargeback was deducted in).",
+      "additionalProperties": { "type": "string" }
+    },
     "reversed_at": { "type": "string", "format": "date-time" }
   },
   "additionalProperties": false,
