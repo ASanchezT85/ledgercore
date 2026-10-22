@@ -43,7 +43,7 @@ al cliente sólo le llega `internal`.
 | `legacy_credential_retired` | 401 | Las API keys antiguas `lk_…` (intercambio por token) llegaron a su fecha de retiro (2027-02-01) o el operador las apagó con `LEDGERCORE_LEGACY_API_KEYS=deny`. Crea una credencial llave + secreto y firma cada petición. |
 | `not_found` | 404 | El recurso no existe dentro del tenant. |
 | `conflict` | 409 | Conflicto de unicidad (slug/nombre duplicado) o de estado del ciclo de vida (postear una transacción revertida, reintentar una entrega no reintentable, cambiar una cuenta cerrada, cerrar una cuenta con saldo, holds o drafts pendientes). |
-| `idempotency_conflict` | 409 | Reservado: misma idempotency key con un payload distinto. Hoy la reutilización de una key devuelve la respuesta original con la cabecera `X-Idempotent-Replay: true`. |
+| `idempotency_conflict` | 409 | La misma idempotency key llegó con un payload distinto al de la primera vez. Con el mismo payload la respuesta original vuelve con `X-Idempotent-Replay: true`. |
 | `unbalanced_transaction` | 422 | Los apuntes no cuadran por activo (débitos ≠ créditos) o hay overflow monetario. |
 | `insufficient_funds` | 422 | El saldo disponible no cubre la operación: un hold, o un asiento (al postearse, incluida una reversa) que dejaría en negativo una cuenta con `allow_negative: false`. |
 | `account_inactive` | 422 | La transacción o el hold toca una cuenta `closed`, o una `frozen` cuyo modo de congelamiento (`all`, `debits`, `credits`) rechaza el sentido de ese posting. Una transacción o reversa con `frozen_override` (scope `ledger:frozen_override`) pasa por las `frozen`, nunca por las `closed`. |
