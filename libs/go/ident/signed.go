@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -52,6 +53,7 @@ var relayedCodes = map[string]bool{
 	httpx.CodeCredentialRevoked:   true,
 	httpx.CodeEnvironmentMismatch: true,
 	httpx.CodeForbidden:           true, // an inactive tenant
+	httpx.CodeIPNotAllowed:        true,
 }
 
 // signatureVerifier asks identity to verify each signed request.
@@ -61,6 +63,7 @@ type signatureVerifier struct {
 	environment   string
 	maxBody       int64
 	client        *http.Client
+	trustedProxy  []netip.Prefix // proxies whose X-Forwarded-For is believed (7.7)
 }
 
 func newSignatureVerifier(cfg AuthConfig) *signatureVerifier {
@@ -73,6 +76,7 @@ func newSignatureVerifier(cfg AuthConfig) *signatureVerifier {
 		environment:   cfg.Environment,
 		maxBody:       cfg.MaxSignedBodyBytes,
 		client:        cfg.HTTPClient,
+		trustedProxy:  trustedProxiesFromConfig(cfg.TrustedProxies),
 	}
 	if v.internalToken == "" {
 		v.internalToken = os.Getenv(EnvInternalToken)
@@ -176,6 +180,7 @@ func (v *signatureVerifier) authenticate(w http.ResponseWriter, r *http.Request)
 		},
 		Signature:   sig,
 		Environment: v.environment,
+		ClientIP:    ClientIP(r, v.trustedProxy),
 	}
 	res, status, code, msg, err := v.call(r.Context(), req)
 	switch {

@@ -867,6 +867,17 @@ describe("signing mode (apiKey + apiSecret)", () => {
     expect(err).toMatchObject({ status: 403, code: "environment_mismatch" });
   });
 
+  it("ip_not_allowed is a 403 LedgerCoreError", async () => {
+    const { fetchMock } = rawFetch(() =>
+      json(403, { error: { code: "ip_not_allowed", message: "this credential may not be used from 198.51.100.9", request_id: "r10" } }),
+    );
+    const lc = new LedgerCore({ apiKey: AK, apiSecret: SECRET, baseUrl: "http://api.test", fetch: fetchMock });
+    const err = await lc.ledgers.list().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LedgerCoreError);
+    expect(err).not.toBeInstanceOf(AuthenticationError);
+    expect(err).toMatchObject({ status: 403, code: "ip_not_allowed", requestId: "r10" });
+  });
+
   it("never exposes the secret in errors, strings or serialization", async () => {
     const { fetchMock } = rawFetch(() =>
       json(401, { error: { code: "signature_invalid", message: "bad signature", request_id: "r7" } }),

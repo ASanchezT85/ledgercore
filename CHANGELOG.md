@@ -144,6 +144,27 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **IP allow-list per API credential** (identity + the shared auth middleware,
+  roadmap 7.7). A credential carries `allowed_cidrs` (IPv4 and IPv6, up to 50, a
+  bare address is a /32 or /128) and an `ip_mode`: `observe` lets a request from
+  outside the list through and counts the address; `enforce` answers
+  `403 ip_not_allowed`. An empty list still means any address. A `live`
+  credential created with a list is born in `enforce`, any other in `observe`
+  (`allowed_cidrs` and `ip_mode` are accepted by `POST /v1/api-credentials` and
+  the admin create; rotation copies them). `PUT /v1/api-credentials/{id}/ip-allowlist`
+  edits list and mode, `GET /v1/api-credentials/{id}/ip-events` lists the last
+  50 addresses seen outside the list with a hit counter. The check is in
+  identity's verification (after the HMAC, before the nonce is consumed), so it
+  covers ledger-core, reconciliation and webhooks. The client address is the TCP
+  peer; `X-Forwarded-For` is read only when the peer is in the new
+  `LEDGERCORE_TRUSTED_PROXIES` (IPs/CIDRs), walking it from the right to the
+  first untrusted hop, so a forged header never counts. Audited:
+  `api_credential.ip_allowlist.update` and, per refusal,
+  `api_credential.ip_rejected` with `ip_not_allowed`. Migration `0008`
+  (`ip_mode`, `api_credential_ip_events`, RLS). The Developers page edits the
+  list, switches the mode and shows the last addresses; both SDKs know the new
+  code. The sandbox overlay trusts the compose network's private ranges as
+  proxies.
 - **Liquidity of customer assets** (ledger-core, roadmap 6.27). An asset account
   can be `liquidity: claim` (`POST /v1/accounts`, `PATCH /v1/accounts/{id}`; the
   event `ledger.account.updated` gains `liquidity` and `previous_liquidity`). A

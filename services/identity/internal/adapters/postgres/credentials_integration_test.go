@@ -184,6 +184,85 @@ func TestCredentialsEndToEnd(t *testing.T) {
 		}
 	})
 
+	t.Run("IP allow-list: enforce refuses and audits, observe counts, events are tenant-isolated", func(t *testing.T) {
+		ipCred, ipSecret, err := svc.Create(ctx, tenantA.ID, "admin", app.CredentialInput{
+			Environment: "sandbox", Name: "ip", Scopes: []string{"ledger:read"},
+			AllowedCIDRs: []string{"203.0.113.0/24", "2001:db8::/32"}, IPMode: "enforce",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		from := func(ip string) reqsig.VerifyRequest {
+			r := sign(ipCred, ipSecret, nonce(), "/v1/x")
+			r.ClientIP = ip
+			return r
+		}
+		for _, ip := range []string{"203.0.113.9", "2001:db8:1::5"} {
+			if _, err := svc.Verify(ctx, from(ip)); err != nil {
+				t.Fatalf("%s inside the list: %v", ip, err)
+			}
+		}
+		for i := 0; i < 2; i++ {
+			if _, err := svc.Verify(ctx, from("198.51.100.9")); err == nil || !strings.Contains(err.Error(), "ip_not_allowed") {
+				t.Fatalf("outside the list: %v", err)
+			}
+		}
+		count := func(q string, args ...any) int {
+			var n int
+			if err := pool.QueryRow(ctx, q, args...).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		events, err := svc.ListIPEvents(ctx, tenantA.ID, ipCred.ID)
+		if err != nil || len(events) != 1 || events[0].IP != "198.51.100.9" || events[0].Outcome != "rejected" || events[0].Hits != 2 {
+			t.Fatalf("events after two rejections: %+v, %v", events, err)
+		}
+		if n := count(`SELECT count(*) FROM audit_log WHERE tenant_id = $1 AND action = 'api_credential.ip_rejected' AND resource_id = $2 AND after->>'code' = 'ip_not_allowed'`,
+			tenantA.ID, ipCred.ID.String()); n != 2 {
+			t.Fatalf("ip_rejected audit rows = %d, want 2", n)
+		}
+
+		// Switch to observe: the same address passes and is counted apart.
+		updated, err := svc.UpdateIPAllowlist(ctx, tenantA.ID, ipCred.ID, nil, "observe")
+		if err != nil || updated.IPMode != "observe" || len(updated.AllowedCIDRs) != 2 {
+			t.Fatalf("update: %+v, %v", updated, err)
+		}
+		if _, err := svc.Verify(ctx, from("198.51.100.9")); err != nil {
+			t.Fatalf("observe must let it pass: %v", err)
+		}
+		if events, _ = svc.ListIPEvents(ctx, tenantA.ID, ipCred.ID); len(events) != 2 {
+			t.Fatalf("events after observe: %+v", events)
+		}
+		if n := count(`SELECT count(*) FROM audit_log WHERE tenant_id = $1 AND action = 'api_credential.ip_allowlist.update' AND before->>'ip_mode' = 'enforce' AND after->>'ip_mode' = 'observe'`,
+			tenantA.ID); n != 1 {
+			t.Fatalf("allow-list update audit rows = %d, want 1", n)
+		}
+
+		// RLS: another tenant's context sees no events and cannot write for tenant A.
+		if other, err := store.ListIPEvents(ctx, tenantB.ID, ipCred.ID, 10); err != nil || len(other) != 0 {
+			t.Fatalf("tenant B read %d of tenant A's events (%v)", len(other), err)
+		}
+		var seen int
+		if err := pgxutil.WithTenantTx(ctx, pool, tenantB.ID, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM api_credential_ip_events`).Scan(&seen)
+		}); err != nil || seen != 0 {
+			t.Fatalf("tenant B context saw %d events (%v)", seen, err)
+		}
+		err = pgxutil.WithTenantTx(ctx, pool, tenantB.ID, func(tx pgx.Tx) error {
+			_, e := tx.Exec(ctx,
+				`INSERT INTO api_credential_ip_events (credential_id, tenant_id, ip, outcome) VALUES ($1, $2, '6.6.6.6', 'observed')`,
+				ipCred.ID, tenantA.ID)
+			return e
+		})
+		if err == nil {
+			t.Fatal("tenant B wrote an event for tenant A: WITH CHECK is not enforced")
+		}
+		if _, err := svc.UpdateIPAllowlist(ctx, tenantB.ID, ipCred.ID, nil, "enforce"); err == nil {
+			t.Fatal("tenant B edited tenant A's allow-list")
+		}
+	})
+
 	t.Run("nonces are swept after their retention", func(t *testing.T) {
 		if _, err := pool.Exec(ctx, `UPDATE signature_nonces SET expires_at = now() - interval '1 second' WHERE credential_id = $1`, cred.ID); err != nil {
 			t.Fatal(err)

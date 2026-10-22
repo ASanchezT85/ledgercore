@@ -46,6 +46,7 @@ final class ErrorCode
     public const CREDENTIAL_EXPIRED = 'credential_expired';
     public const CREDENTIAL_REVOKED = 'credential_revoked';
     public const ENVIRONMENT_MISMATCH = 'environment_mismatch';
+    public const IP_NOT_ALLOWED = 'ip_not_allowed';
     public const LEGACY_CREDENTIAL_RETIRED = 'legacy_credential_retired';
     public const SERVICE_UNAVAILABLE = 'service_unavailable';
     public const INTERNAL = 'internal';
@@ -84,6 +85,7 @@ final class ErrorCode
         self::CREDENTIAL_EXPIRED,
         self::CREDENTIAL_REVOKED,
         self::ENVIRONMENT_MISMATCH,
+        self::IP_NOT_ALLOWED,
         self::LEGACY_CREDENTIAL_RETIRED,
         self::SERVICE_UNAVAILABLE,
         self::INTERNAL,
