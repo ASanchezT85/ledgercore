@@ -102,7 +102,7 @@ func TestMandatoryTotpEnrolmentAndLoginOverHTTP(t *testing.T) {
 		}
 	}
 	st := e.do("GET", "/v1/auth/2fa", nil, withCookie(cookie)).json(t)
-	if st["state"] != "password_verified" || st["enabled"] != false {
+	if st["state"] != "password_verified" || st["enabled"] != false || st["csrf_token"] != csrf {
 		t.Errorf("status before confirming: %v", st)
 	}
 
