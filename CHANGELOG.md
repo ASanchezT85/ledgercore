@@ -221,7 +221,7 @@ breaking change; each one is listed here explicitly.
   is now refused without a movement. New error codes: `movement_stage_invalid`,
   `movement_closed`, `movement_required`, `movement_transit_overdrawn`. Not yet:
   the close, `stage: correct` and the invariant "terminal => transit = 0"
-  (step 3). Migration `0029`. OpenAPI (both copies), the TypeScript and PHP SDKs,
+  (step 3). Migration `0030`. OpenAPI (both copies), the TypeScript and PHP SDKs,
   the error guides and the invariants (I-1e) cover it. Go API note:
   `ReverseTransaction`, `CaptureHold` and `ReleaseHold` of the store port take the
   movement as a new argument.

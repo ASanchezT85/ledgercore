@@ -145,7 +145,7 @@ same transfer id, which is what correlates them.
 ## Canonical form, version 6 (entries written under a movement)
 
 An entry written under a staged movement (a transaction with `movement_id` and
-`movement_stage`, migration `0029_tagged_writes.sql`,
+`movement_stage`, migration `0030_tagged_writes.sql`,
 [ADR-019](adr/ADR-019-staged-movements.md)) serializes as v6: the v5 rules (the
 `adjusts_period=`, `posting_group=`, `posting_rule=` and `transfer=` lines only
 when the entry has them) with `ledgercore.entry.v6` as the version line and two

@@ -183,7 +183,7 @@ Writes under a movement are in the hash chain (`movement=` and
 `movement_stage=`, canonical form v6; I-2a). "A terminal movement leaves no
 transit" (I-14) arrives with the close, ADR-019 step 3.
 
-**Enforced by:** DB + App. Migration `0029`: `BEFORE INSERT` trigger on
+**Enforced by:** DB + App. Migration `0030`: `BEFORE INSERT` trigger on
 `postings` (attribution, constraint `movement_required`), composite foreign keys
 that keep a write in its movement's ledger, `CHECK`s that movement and stage go
 together and that a draft names none, `transactions_guard()` and

@@ -303,7 +303,7 @@ Two variants of (c) were rejected:
    transactions, reverse, posting events and posting groups; status rules;
    movement row lock; attribution and no-overdraw rules; hash chain v6; rule
    versions pinned at open. Needs 6.1 (`hold_id` on posting events) merged.
-   **Done** (migration `0029`). As built, where it differs from or refines the
+   **Done** (migration `0030`). As built, where it differs from or refines the
    text above:
    - **Stages** accepted are `authorize`, `capture`, `dispatch`, `complete` and
      `fail`. `correct` (§4) and `movement.close` arrive with step 3, so today a

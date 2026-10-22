@@ -228,7 +228,7 @@ COMMENT ON FUNCTION entry_canonical(uuid, bigint, bytea) IS
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM transactions WHERE movement_id IS NOT NULL) THEN
-        RAISE EXCEPTION 'cannot roll back 0029: entries written under a movement exist and their entry_hash covers movement_id';
+        RAISE EXCEPTION 'cannot roll back 0030: entries written under a movement exist and their entry_hash covers movement_id';
     END IF;
 END;
 $$;

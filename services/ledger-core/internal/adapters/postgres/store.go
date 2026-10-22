@@ -67,7 +67,7 @@ func mapErr(err error) error {
 
 // checkSentinels maps the check_violation constraints raised by the period
 // guards (migration 0016), the maker-checker guards (0018) and the transit
-// attribution guard (0029) onto the domain
+// attribution guard (0030) onto the domain
 // errors the application raises for the same rules, so a writer that slips
 // past the domain check gets the same typed answer.
 var checkSentinels = map[string]error{
