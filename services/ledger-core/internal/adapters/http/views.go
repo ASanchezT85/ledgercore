@@ -220,6 +220,7 @@ type accountView struct {
 	FundClass     string            `json:"fund_class"`
 	Liquidity     string            `json:"liquidity"`
 	Transit       bool              `json:"transit"`
+	Suspense      bool              `json:"suspense"`
 	Postable      bool              `json:"postable"`
 	Metadata      map[string]string `json:"metadata"`
 	CreatedAt     time.Time         `json:"created_at"`
@@ -244,6 +245,7 @@ func newAccountView(a domain.Account) accountView {
 		FundClass:     string(a.FundClass),
 		Liquidity:     string(a.Liquidity),
 		Transit:       a.Transit,
+		Suspense:      a.Suspense,
 		Postable:      a.Postable,
 		Metadata:      orEmpty(a.Metadata),
 		CreatedAt:     a.CreatedAt,
@@ -619,6 +621,76 @@ type periodView struct {
 	Status    string    `json:"status"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Checklist answers a transition that leaves the period closed (6.19).
+	Checklist *checklistView `json:"checklist,omitempty"`
+}
+
+// closeItemsView is one checklist line; the age is of the oldest item, in
+// whole seconds at generated_at.
+type closeItemsView struct {
+	Count            int64       `json:"count"`
+	OldestAt         *time.Time  `json:"oldest_at"`
+	OldestAgeSeconds *int64      `json:"oldest_age_seconds"`
+	IDs              []uuid.UUID `json:"ids"`
+}
+
+type suspenseBalanceView struct {
+	AccountID        uuid.UUID  `json:"account_id"`
+	Path             string     `json:"path"`
+	Asset            string     `json:"asset"`
+	Balance          string     `json:"balance"`
+	OldestAt         *time.Time `json:"oldest_at"`
+	OldestAgeSeconds *int64     `json:"oldest_age_seconds"`
+}
+
+type checklistView struct {
+	PeriodID              uuid.UUID             `json:"period_id"`
+	AsOf                  time.Time             `json:"as_of"`
+	GeneratedAt           time.Time             `json:"generated_at"`
+	Clear                 bool                  `json:"clear"`
+	BlocksHardClose       bool                  `json:"blocks_hard_close"`
+	OpenMovements         closeItemsView        `json:"open_movements"`
+	OpenMovementsByStatus map[string]int64      `json:"open_movements_by_status"`
+	TransitResiduals      closeItemsView        `json:"transit_residuals"`
+	ActiveHolds           closeItemsView        `json:"active_holds"`
+	PendingAdjustments    closeItemsView        `json:"pending_adjustments"`
+	Suspense              []suspenseBalanceView `json:"suspense"`
+	Uncovered             []coverageRowView     `json:"uncovered"`
+}
+
+func ageSeconds(at *time.Time, now time.Time) *int64 {
+	if at == nil {
+		return nil
+	}
+	s := int64(now.Sub(*at) / time.Second)
+	return &s
+}
+
+func newCloseItemsView(c domain.CloseItems, now time.Time) closeItemsView {
+	ids := c.IDs
+	if ids == nil {
+		ids = []uuid.UUID{}
+	}
+	return closeItemsView{Count: c.Count, OldestAt: c.OldestAt, OldestAgeSeconds: ageSeconds(c.OldestAt, now), IDs: ids}
+}
+
+func newChecklistView(c domain.PeriodChecklist) checklistView {
+	v := checklistView{
+		PeriodID: c.PeriodID, AsOf: c.AsOf, GeneratedAt: c.GeneratedAt, Clear: c.Clear(),
+		BlocksHardClose:       c.CheckClose(domain.PeriodTransition{To: domain.PeriodHardClosed}) != nil,
+		OpenMovements:         newCloseItemsView(c.OpenMovements, c.GeneratedAt),
+		OpenMovementsByStatus: c.OpenMovementsByStatus,
+		TransitResiduals:      newCloseItemsView(c.TransitResiduals, c.GeneratedAt),
+		ActiveHolds:           newCloseItemsView(c.ActiveHolds, c.GeneratedAt),
+		PendingAdjustments:    newCloseItemsView(c.PendingAdjustments, c.GeneratedAt),
+		Suspense:              make([]suspenseBalanceView, len(c.Suspense)),
+		Uncovered:             newCoverageView(uuid.Nil, c.Uncovered).Data,
+	}
+	for i, s := range c.Suspense {
+		v.Suspense[i] = suspenseBalanceView{AccountID: s.AccountID, Path: s.Path, Asset: s.Asset,
+			Balance: strconv.FormatInt(s.Balance, 10), OldestAt: s.OldestAt, OldestAgeSeconds: ageSeconds(s.OldestAt, c.GeneratedAt)}
+	}
+	return v
 }
 
 func newPeriodView(p domain.AccountingPeriod) periodView {

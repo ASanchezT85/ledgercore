@@ -141,8 +141,11 @@ func (fakeStore) CreatePeriod(_ context.Context, p domain.AccountingPeriod) (dom
 func (fakeStore) ListPeriods(context.Context, uuid.UUID, uuid.UUID, app.Page) ([]domain.AccountingPeriod, error) {
 	return nil, nil
 }
-func (fakeStore) TransitionPeriod(context.Context, uuid.UUID, uuid.UUID, domain.PeriodStatus, time.Time) (domain.AccountingPeriod, error) {
-	return domain.AccountingPeriod{}, nil
+func (fakeStore) TransitionPeriod(context.Context, uuid.UUID, uuid.UUID, domain.PeriodTransition, time.Time) (domain.AccountingPeriod, *domain.PeriodChecklist, error) {
+	return domain.AccountingPeriod{}, nil, nil
+}
+func (fakeStore) PeriodChecklist(context.Context, uuid.UUID, uuid.UUID, time.Time) (domain.PeriodChecklist, error) {
+	return domain.PeriodChecklist{}, nil
 }
 func (fakeStore) SetMetadataPolicy(context.Context, uuid.UUID, uuid.UUID, domain.MetadataPolicy) (domain.Ledger, error) {
 	return domain.Ledger{}, nil

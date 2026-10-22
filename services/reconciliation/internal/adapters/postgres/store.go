@@ -1011,6 +1011,31 @@ func (t *txStore) RecordAudit(ctx context.Context, e audit.Event) error {
 	return audit.Record(ctx, t.tx, e)
 }
 
+func (t *txStore) CloseItems(ctx context.Context, asOf time.Time) ([]domain.SourceCloseItems, error) {
+	rows, err := t.tx.Query(ctx, `
+		SELECT s.id, s.name, COALESCE(u.n, 0), u.oldest, COALESCE(b.n, 0), b.oldest
+		FROM sources s
+		LEFT JOIN (SELECT source_id, count(*) AS n, min(occurred_at) AS oldest FROM external_transactions
+		           WHERE match_status = 'unmatched' AND occurred_at < $1 GROUP BY source_id) u ON u.source_id = s.id
+		LEFT JOIN (SELECT source_id, count(*) AS n, min(created_at) AS oldest FROM settlement_batches
+		           WHERE status = 'open' AND created_at < $1 GROUP BY source_id) b ON b.source_id = s.id
+		WHERE u.n IS NOT NULL OR b.n IS NOT NULL
+		ORDER BY s.name`, asOf)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: close items: %w", err)
+	}
+	defer rows.Close()
+	out := []domain.SourceCloseItems{}
+	for rows.Next() {
+		var c domain.SourceCloseItems
+		if err := rows.Scan(&c.SourceID, &c.SourceName, &c.UnmatchedRows, &c.OldestUnmatchedAt, &c.OpenBatches, &c.OldestOpenBatchAt); err != nil {
+			return nil, fmt.Errorf("postgres: close items: %w", err)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 func (t *txStore) SourceSummaries(ctx context.Context) ([]domain.SourceSummary, error) {
 	rows, err := t.tx.Query(ctx, `
 		SELECT

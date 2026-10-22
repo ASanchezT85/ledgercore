@@ -56,6 +56,9 @@ var (
 	ErrPeriodBackward      = errors.New("domain: an accounting period only moves forward")
 	ErrPeriodNotContiguous = errors.New("domain: accounting periods of a ledger must be contiguous")
 	ErrInvalidAdjustment   = errors.New("domain: invalid adjustment reference")
+	// ErrPeriodPendingAdjustments refuses a hard close that would strand
+	// adjustment requests dated in the period (6.19).
+	ErrPeriodPendingAdjustments = errors.New("domain: accounting period has pending adjustment requests")
 )
 
 // CheckNextPeriod validates a new period against the ledger's last one (nil
@@ -123,4 +126,78 @@ func CheckPeriod(period, adjusts *AccountingPeriod, effectiveAt time.Time) error
 			ErrPeriodClosed, period.ID, period.Name)
 	}
 	return fmt.Errorf("%w: period %s (%s) is hard_closed", ErrPeriodClosed, period.ID, period.Name)
+}
+
+// PeriodTransition is a requested status change. Force with a Reason lets a
+// hard close strand the period's pending adjustment requests; the override is
+// audited (6.19, ADR-029).
+type PeriodTransition struct {
+	To     PeriodStatus
+	Force  bool
+	Reason string
+}
+
+// CloseItemsSample bounds the ids a checklist line lists, oldest first.
+const CloseItemsSample = 20
+
+// CloseItems is one line of the close checklist: how many objects are still
+// open, when the oldest one started and the ids of the oldest few.
+type CloseItems struct {
+	Count    int64
+	OldestAt *time.Time
+	IDs      []uuid.UUID
+}
+
+// SuspenseBalance is the balance a suspense account still holds at the end of
+// a period, on its normal side, and since when: OldestAt is the effective date
+// of the oldest entry the balance still contains, taking what leaves the
+// account from the oldest entries first (FIFO). Nil when the balance sits on
+// the wrong side.
+type SuspenseBalance struct {
+	AccountID uuid.UUID
+	Path      string
+	Asset     string
+	Balance   int64
+	OldestAt  *time.Time
+}
+
+// PeriodChecklist is what is still open when a period closes (6.19). Every
+// line is informational except PendingAdjustments, which blocks a hard close
+// (CheckClose). AsOf is the period end; GeneratedAt is when it was read.
+type PeriodChecklist struct {
+	PeriodID    uuid.UUID
+	AsOf        time.Time
+	GeneratedAt time.Time
+	// OpenMovements are non-terminal movements opened before AsOf (transit
+	// and in flight); ByStatus splits them.
+	OpenMovements         CloseItems
+	OpenMovementsByStatus map[string]int64
+	// TransitResiduals are movements opened before AsOf that closed holding
+	// transit and still do (ADR-019 §4). Their age runs from the close.
+	TransitResiduals CloseItems
+	// ActiveHolds were created before AsOf and are still active.
+	ActiveHolds CloseItems
+	// PendingAdjustments are pending or approved adjustment requests dated in
+	// the period: a hard close leaves them unexecutable.
+	PendingAdjustments CloseItems
+	Suspense           []SuspenseBalance
+	// Uncovered lists the assets whose customer funds were not covered at
+	// AsOf (or now, while the period has not ended), as /coverage reports.
+	Uncovered []CoverageRow
+}
+
+// Clear reports whether nothing is open.
+func (c PeriodChecklist) Clear() bool {
+	return c.OpenMovements.Count == 0 && c.TransitResiduals.Count == 0 && c.ActiveHolds.Count == 0 &&
+		c.PendingAdjustments.Count == 0 && len(c.Suspense) == 0 && len(c.Uncovered) == 0
+}
+
+// CheckClose refuses a hard close that would strand pending adjustment
+// requests dated in the period, unless it is forced. Nothing else blocks.
+func (c PeriodChecklist) CheckClose(t PeriodTransition) error {
+	if t.To == PeriodHardClosed && c.PendingAdjustments.Count > 0 && !t.Force {
+		return fmt.Errorf("%w: %d request(s) dated in period %s would never execute; execute, reject or cancel them, or force the close with a reason",
+			ErrPeriodPendingAdjustments, c.PendingAdjustments.Count, c.PeriodID)
+	}
+	return nil
 }
