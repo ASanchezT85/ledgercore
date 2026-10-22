@@ -129,6 +129,10 @@ stage. Choosing P (preferred provider, cheapest, largest balance) stays in the
 tenant's router. The per-customer split policies 6.4 proposed (largest
 balance, pro rata) are dropped, and with them the read→write race of 6.4.
 
+*Shipped (6.4):* `POST /v1/ledgers/{id}/providers/{provider}/holds` resolves
+`custody(P)` (the provider's one leaf, customer-class, liquid asset account) and
+creates the hold on it; see [invariants.md](../invariants.md).
+
 A settlement or rebalance is one treasury movement: `custody(Q)` (+ fee) /
 `custody(P)` or `receivable(P)`. Its fee is the operator's cost, not
 prorated across holders.

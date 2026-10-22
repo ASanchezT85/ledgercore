@@ -818,6 +818,25 @@ func (s *Service) CreateHold(ctx context.Context, tenantID uuid.UUID, in CreateH
 	return s.store.CreateHold(ctx, h)
 }
 
+// CreateProviderHold is the dispatch-time liquidity check of ADR-020 §3 (6.4):
+// a hold on custody(P), the provider's custody account in the ledger. The
+// movement names P; which P is the tenant router's choice. The hold fails with
+// ErrInsufficientFunds when P's available custody is below the amount, and with
+// the account's own refusal when P is frozen, so a dispatch never reserves what
+// a provider cannot pay or a frozen provider holds. in.AccountID is ignored.
+func (s *Service) CreateProviderHold(ctx context.Context, tenantID, ledgerID uuid.UUID, provider string, in CreateHoldInput) (domain.Hold, bool, error) {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if provider == "" {
+		return domain.Hold{}, false, fmt.Errorf("%w: provider is required", ErrValidation)
+	}
+	custody, err := s.store.ProviderCustody(ctx, tenantID, ledgerID, provider)
+	if err != nil {
+		return domain.Hold{}, false, err
+	}
+	in.AccountID, in.LedgerID = custody.ID, ledgerID
+	return s.CreateHold(ctx, tenantID, in)
+}
+
 // CaptureHoldInput carries the optional capture fields.
 type CaptureHoldInput struct {
 	Amount        *money.Amount // defaults to the full hold amount

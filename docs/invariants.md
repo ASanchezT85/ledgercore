@@ -582,6 +582,22 @@ moves to a frozen `holder.provider_claim:<P>` in the same transaction (ADR-020
 §4, the next step of 6.26, which needs the movement walk of ADR-019 and the
 `loss_allocation` setting of 6.3).
 
+**Reserving a provider's liquidity (6.4).** A dispatch names the provider that
+pays, and the ledger checks that provider can: `POST
+/v1/ledgers/{id}/providers/{provider}/holds` is `POST /v1/holds` on
+`custody(P)`, the one leaf `asset` account of the ledger that identifies `P`
+(`domain.ProviderOf`) with `fund_class: customer` and `liquidity: liquid`, the
+accounts the exposure view counts as custody (ADR-020 §3). It adds no rule of
+its own: the hold's availability check (posted net minus active holds, under the
+balance row `FOR UPDATE`, whatever `allow_negative`) is what stops two
+concurrent dispatches from reserving the same liquidity, and the account checks
+of a hold refuse a frozen or closed custody, so a frozen provider (6.26)
+reserves nothing. No custody is 404, several are 409 (name the account with
+`POST /v1/holds`). Choosing `P` stays in the tenant's router; there is no
+per-holder split to decide. Tests: `TestProviderHoldReservesCustodyLiquidity`,
+`TestProviderHoldResolution`, `TestProviderHoldConcurrentDispatchesNeverOverReserve`,
+`TestProviderHoldRequestValidation`.
+
 **Frozen override.** Some facts must be recorded on a frozen account whatever
 the customer does: a payout the bank already paid, a chargeback the PSP already
 deducted, a seizure order. `POST /v1/transactions` and

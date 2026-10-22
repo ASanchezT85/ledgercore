@@ -103,3 +103,38 @@ func TestFreezeProviderRequestValidation(t *testing.T) {
 		})
 	}
 }
+
+// The provider hold (6.4) needs the write scope and takes no account: the route
+// picks custody(P), so account_id and ledger_id in the body are refused.
+func TestProviderHoldRequestValidation(t *testing.T) {
+	handler, mint := newAuthzHarness(t)
+	aud := ident.DefaultAudiences()
+	readOnly := mint([]string{ident.ScopeLedgerRead}, aud)
+	write := mint([]string{ident.ScopeLedgerRead, ident.ScopeLedgerWrite}, aud)
+	post := func(token, body string) int {
+		req := httptest.NewRequest(http.MethodPost, "/v1/ledgers/"+uuid.NewString()+"/providers/psp_z/holds", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	ok := `"idempotency_key":"d-1","amount":{"asset":"USD","amount":"100"}`
+	cases := []struct {
+		name, token, body string
+		want              int
+	}{
+		{"read-only token", readOnly, `{` + ok + `}`, http.StatusForbidden},
+		{"account_id is the route's job", write, `{"account_id":"` + uuid.NewString() + `",` + ok + `}`, http.StatusBadRequest},
+		{"ledger_id is the route's job", write, `{"ledger_id":"` + uuid.NewString() + `",` + ok + `}`, http.StatusBadRequest},
+		{"unknown field", write, `{"provider":"x",` + ok + `}`, http.StatusBadRequest},
+		{"bad amount", write, `{"idempotency_key":"d-1","amount":{"asset":"USD","amount":"1.5"}}`, http.StatusBadRequest},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := post(c.token, c.body); got != c.want {
+				t.Errorf("status = %d, want %d", got, c.want)
+			}
+		})
+	}
+}

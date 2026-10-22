@@ -670,6 +670,49 @@ func (s *Store) FreezeProvider(ctx context.Context, tenantID, ledgerID uuid.UUID
 	return out, mapErr(err)
 }
 
+// ProviderCustody returns the one account that is P's custody in the ledger: a
+// leaf asset account that identifies P (domain.ProviderOf), is customer-class
+// and liquid, the same accounts ProviderExposures counts as custody (6.4). It is
+// ErrNotFound with none and ErrInvalidState with several. Status is not
+// filtered: a frozen custody is refused later, by the hold itself.
+func (s *Store) ProviderCustody(ctx context.Context, tenantID, ledgerID uuid.UUID, provider string) (domain.Account, error) {
+	var found []domain.Account
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT `+accountColumns+` FROM accounts
+			WHERE ledger_id = $1 AND type = 'asset'`, ledgerID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var cands []domain.Account
+		for rows.Next() {
+			a, err := scanAccount(rows)
+			if err != nil {
+				return err
+			}
+			if p, ok := domain.ProviderOf(a.Path, a.Metadata); ok && p == provider &&
+				a.FundClass == domain.FundCustomer && a.Liquidity == domain.LiquidityLiquid {
+				cands = append(cands, a)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		found = domain.Leaves(cands)
+		return nil
+	})
+	if err != nil {
+		return domain.Account{}, mapErr(err)
+	}
+	switch len(found) {
+	case 0:
+		return domain.Account{}, fmt.Errorf("provider %q has no custody account in ledger %s: %w", provider, ledgerID, app.ErrNotFound)
+	case 1:
+		return found[0], nil
+	}
+	return domain.Account{}, fmt.Errorf("provider %q has %d custody accounts in ledger %s; name the account with POST /v1/holds: %w", provider, len(found), ledgerID, app.ErrInvalidState)
+}
+
 // lockAccountsInOrder reads the accounts FOR UPDATE in id order, the lock
 // order every movement uses.
 func lockAccountsInOrder(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) ([]domain.Account, error) {

@@ -178,6 +178,18 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Liquidity hold on a provider's custody at dispatch** (ledger-core, roadmap
+  6.4, [ADR-020](docs/adr/ADR-020-one-wallet-provider-exposure.md) section 3).
+  `POST /v1/ledgers/{id}/providers/{provider}/holds` creates a hold on
+  `custody(P)`, the ledger's one leaf, customer-class, liquid `asset` account of
+  that provider, so a payout reserves the provider's liquidity atomically: 422
+  `insufficient_funds` when `P`'s available custody is short, 422
+  `account_inactive` while `P` is frozen (6.26), 404 for an unknown provider and
+  409 when it has several custody accounts (use `POST /v1/holds`). Same body as
+  `POST /v1/holds` without `account_id` and `ledger_id`, same idempotency,
+  expiry, events and `movement` tag. There is no per-holder split: choosing the
+  provider stays in the tenant's router (ADR-020 narrowed 6.4 to this).
+
 - **Provider backing check opens a reconciliation exception** (ledger-core +
   reconciliation, roadmap 6.3 step 2, [ADR-020](docs/adr/ADR-020-one-wallet-provider-exposure.md)).
   ledger-core checks every ledger that has provider accounts every

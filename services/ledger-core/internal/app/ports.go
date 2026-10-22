@@ -102,6 +102,10 @@ type Store interface {
 	// locks and with the same audit and events as FreezeSubtree (6.26). A
 	// provider with no accounts is ErrNotFound.
 	FreezeProvider(ctx context.Context, tenantID, ledgerID uuid.UUID, provider string, c domain.FreezeChange, now time.Time) ([]domain.Account, error)
+	// ProviderCustody returns the one leaf, customer-class, liquid asset account
+	// that identifies the provider (6.4): ErrNotFound with none, ErrInvalidState
+	// with more than one.
+	ProviderCustody(ctx context.Context, tenantID, ledgerID uuid.UUID, provider string) (domain.Account, error)
 	GetBalances(ctx context.Context, tenantID, accountID uuid.UUID) (domain.Account, []domain.Balance, error)
 	ListEntries(ctx context.Context, tenantID, accountID uuid.UUID, asset string, page Page) ([]domain.Entry, error)
 
