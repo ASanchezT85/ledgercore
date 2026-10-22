@@ -410,6 +410,10 @@ type StatementEntry struct {
 	Direction     Direction
 	Amount        money.Amount
 	EffectiveAt   time.Time
+	// AccountID and AccountPath name the leaf the posting hit: on a parent
+	// account's statement they tell the entries of its subtree apart.
+	AccountID   uuid.UUID
+	AccountPath string
 	// Running is the balance after this entry, signed by the account's
 	// normal balance side.
 	Running int64

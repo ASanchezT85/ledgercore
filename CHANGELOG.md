@@ -9,6 +9,17 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Per-holder history and metadata queries** (ledger-core, roadmap 6.7).
+  `GET /v1/statements` and `GET /v1/accounts/{id}/entries` accept a parent
+  account and cover its whole subtree; statement entries now carry
+  `account_id` and `account_path`. `GET /v1/transactions` takes `account_id`
+  (the account or its subtree) and, together with statements and entries,
+  `metadata_key` + `metadata_value`: an exact match on transaction metadata
+  (on a statement it limits opening, entries and closing, i.e. the balance of
+  one order or category inside a shared account). The pair goes through the
+  write-side metadata rules, so PII is refused with `metadata_pii_detected`.
+  Migration `0036` adds a GIN index on `transactions.metadata`.
+
 - **Partial linked reversals** (ledger-core, roadmap 6.12).
   `POST /v1/transactions/{id}/reverse` takes `amount` to reverse part of a
   single-asset transaction (postings scaled pro rata, largest remainder) and

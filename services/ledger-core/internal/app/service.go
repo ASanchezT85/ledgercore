@@ -376,13 +376,13 @@ func (s *Service) GetBalances(ctx context.Context, tenantID, accountID uuid.UUID
 }
 
 // ListEntries pages through the postings that hit an account, newest first.
-func (s *Service) ListEntries(ctx context.Context, tenantID, accountID uuid.UUID, asset string, page Page) ([]domain.Entry, error) {
+func (s *Service) ListEntries(ctx context.Context, tenantID, accountID uuid.UUID, asset string, meta *MetadataMatch, page Page) ([]domain.Entry, error) {
 	if asset != "" {
 		if err := money.ValidateAssetCode(asset); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrValidation, err)
 		}
 	}
-	return s.store.ListEntries(ctx, tenantID, accountID, asset, page)
+	return s.store.ListEntries(ctx, tenantID, accountID, asset, meta, page)
 }
 
 // ---- Transactions ----------------------------------------------------------------
@@ -1062,7 +1062,7 @@ const StatementDefaultPeriod = 30 * 24 * time.Hour
 // Statement builds an account statement: opening balance before from, paged
 // entries within [from, to] with per-asset running balances, and the closing
 // balance at to. Zero from/to default to the last 30 days.
-func (s *Service) Statement(ctx context.Context, tenantID, accountID uuid.UUID, from, to time.Time, page Page) (domain.Statement, error) {
+func (s *Service) Statement(ctx context.Context, tenantID, accountID uuid.UUID, from, to time.Time, meta *MetadataMatch, page Page) (domain.Statement, error) {
 	if accountID == uuid.Nil {
 		return domain.Statement{}, fmt.Errorf("%w: account_id is required", ErrValidation)
 	}
@@ -1076,7 +1076,7 @@ func (s *Service) Statement(ctx context.Context, tenantID, accountID uuid.UUID, 
 	if from.After(to) {
 		return domain.Statement{}, fmt.Errorf("%w: from must not be after to", ErrValidation)
 	}
-	return s.store.Statement(ctx, tenantID, accountID, from, to, page)
+	return s.store.Statement(ctx, tenantID, accountID, from, to, meta, page)
 }
 
 // ProviderPositions aggregates the net position against every counterparty

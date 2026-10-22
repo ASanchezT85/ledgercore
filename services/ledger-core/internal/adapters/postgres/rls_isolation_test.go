@@ -83,7 +83,7 @@ func TestRLSCrossTenantIsolation(t *testing.T) {
 		}
 		// ListEntries is account-scoped: for a foreign account it fails
 		// closed with not-found (also acceptable: zero rows).
-		if got, err := store.ListEntries(ctx, intruder, fx.wallet.ID, "USD", page); !(errors.Is(err, app.ErrNotFound) || (err == nil && len(got) == 0)) {
+		if got, err := store.ListEntries(ctx, intruder, fx.wallet.ID, "USD", nil, page); !(errors.Is(err, app.ErrNotFound) || (err == nil && len(got) == 0)) {
 			t.Errorf("ListEntries: want ErrNotFound or 0 rows, got %d rows err=%v", len(got), err)
 		}
 	})

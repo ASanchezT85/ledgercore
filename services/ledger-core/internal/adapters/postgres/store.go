@@ -913,7 +913,7 @@ func (s *Store) GetBalances(ctx context.Context, tenantID, accountID uuid.UUID) 
 }
 
 // ListEntries pages through the postings that hit an account, newest first.
-func (s *Store) ListEntries(ctx context.Context, tenantID, accountID uuid.UUID, asset string, page app.Page) ([]domain.Entry, error) {
+func (s *Store) ListEntries(ctx context.Context, tenantID, accountID uuid.UUID, asset string, meta *app.MetadataMatch, page app.Page) ([]domain.Entry, error) {
 	cAt, cID := cursorArgs(page.Cursor)
 	var assetArg any
 	if asset != "" {
@@ -921,17 +921,25 @@ func (s *Store) ListEntries(ctx context.Context, tenantID, accountID uuid.UUID, 
 	}
 	var out []domain.Entry
 	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
-		if _, err := getAccountTx(ctx, tx, accountID); err != nil {
+		acc, err := getAccountTx(ctx, tx, accountID)
+		if err != nil {
 			return err
+		}
+		// A parent account lists the entries of its whole subtree.
+		args := []any{assetArg, cAt, cID, normalizeLimit(page.Limit), acc.LedgerID, acc.ID, acc.Path}
+		extra := ""
+		if meta != nil {
+			args = append(args, metaContains(meta))
+			extra = fmt.Sprintf(` AND transaction_id IN (SELECT id FROM transactions WHERE metadata @> $%d::jsonb)`, len(args))
 		}
 		rows, err := tx.Query(ctx, `
 			SELECT id, transaction_id, account_id, direction, asset, amount, created_at
 			FROM postings
-			WHERE account_id = $1
-			  AND ($2::varchar IS NULL OR asset = $2)
-			  AND ($3::timestamptz IS NULL OR (created_at, id) < ($3, $4::uuid))
+			WHERE account_id IN (`+subtreeIDs(5)+`)
+			  AND ($1::varchar IS NULL OR asset = $1)
+			  AND ($2::timestamptz IS NULL OR (created_at, id) < ($2, $3::uuid))`+extra+`
 			ORDER BY created_at DESC, id DESC
-			LIMIT $5`, accountID, assetArg, cAt, cID, normalizeLimit(page.Limit))
+			LIMIT $4`, args...)
 		if err != nil {
 			return err
 		}
@@ -1662,6 +1670,22 @@ func (s *Store) GetTransaction(ctx context.Context, tenantID, id uuid.UUID) (dom
 	return out, err
 }
 
+// subtreeIDs is a SQL subquery of the ids of an account and of every account
+// under its path, taking three parameters starting at $n: the ledger, the
+// account id and its path. A leaf has no descendants, so for it the range is
+// empty and only the account itself matches.
+func subtreeIDs(n int) string {
+	return fmt.Sprintf(`SELECT c.id FROM accounts c WHERE c.ledger_id = $%[1]d
+		AND (c.id = $%[2]d OR (c.path COLLATE "C" >= $%[3]d::text || ':' AND c.path COLLATE "C" < $%[3]d::text || ';'))`, n, n+1, n+2)
+}
+
+// metaContains is the containment object a MetadataMatch searches for; the
+// GIN index on transactions.metadata (migration 0036) serves `@>`.
+func metaContains(m *app.MetadataMatch) string {
+	b, _ := json.Marshal(map[string]string{m.Key: m.Value})
+	return string(b)
+}
+
 // ListTransactions pages through transactions with their postings, newest first.
 func (s *Store) ListTransactions(ctx context.Context, tenantID uuid.UUID, filter app.TransactionFilter, page app.Page) ([]domain.Transaction, error) {
 	cAt, cID := cursorArgs(page.Cursor)
@@ -1675,14 +1699,30 @@ func (s *Store) ListTransactions(ctx context.Context, tenantID uuid.UUID, filter
 	}
 	var out []domain.Transaction
 	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		// The optional clauses are appended, not written as `$n IS NULL OR`,
+		// so a generic plan can still use the metadata and posting indexes.
+		args := []any{ledgerID, status, cAt, cID, normalizeLimit(page.Limit)}
+		extra := ""
+		if filter.AccountID != nil {
+			acc, err := getAccountTx(ctx, tx, *filter.AccountID)
+			if err != nil {
+				return err
+			}
+			args = append(args, acc.LedgerID, acc.ID, acc.Path)
+			extra += ` AND id IN (SELECT p.transaction_id FROM postings p WHERE p.account_id IN (` + subtreeIDs(6) + `))`
+		}
+		if filter.Metadata != nil {
+			args = append(args, metaContains(filter.Metadata))
+			extra += fmt.Sprintf(` AND metadata @> $%d::jsonb`, len(args))
+		}
 		rows, err := tx.Query(ctx, `
 			SELECT `+transactionColumns+`
 			FROM transactions
 			WHERE ($1::uuid IS NULL OR ledger_id = $1)
 			  AND ($2::text IS NULL OR status = $2)
-			  AND ($3::timestamptz IS NULL OR (created_at, id) < ($3, $4::uuid))
+			  AND ($3::timestamptz IS NULL OR (created_at, id) < ($3, $4::uuid))`+extra+`
 			ORDER BY created_at DESC, id DESC
-			LIMIT $5`, ledgerID, status, cAt, cID, normalizeLimit(page.Limit))
+			LIMIT $5`, args...)
 		if err != nil {
 			return err
 		}
@@ -2633,16 +2673,23 @@ func (s *Store) TrialBalance(ctx context.Context, tenantID, ledgerID uuid.UUID, 
 
 // statementRawSums aggregates the raw (debits - credits) sum per asset over
 // the postings of an account within a time filter. SQL does all summing.
-func statementRawSums(ctx context.Context, tx pgx.Tx, accountID uuid.UUID, cond string, args ...any) (map[string]int64, error) {
+func statementRawSums(ctx context.Context, tx pgx.Tx, acc domain.Account, meta *app.MetadataMatch, cond string, args ...any) (map[string]int64, error) {
+	// $1-$3 are the account scope; cond uses $4.. for its own arguments.
+	args = append([]any{acc.LedgerID, acc.ID, acc.Path}, args...)
+	metaCond := ""
+	if meta != nil {
+		args = append(args, metaContains(meta))
+		metaCond = fmt.Sprintf(` AND t.metadata @> $%d::jsonb`, len(args))
+	}
 	rows, err := tx.Query(ctx, `
 		SELECT p.asset,
 		       COALESCE(SUM(CASE WHEN p.direction = 'DEBIT' THEN p.amount ELSE -p.amount END), 0)
 		FROM postings p
 		JOIN transactions t ON t.id = p.transaction_id
-		WHERE p.account_id = $1
+		WHERE p.account_id IN (`+subtreeIDs(1)+`)
 		  AND t.status IN ('posted', 'reversed')
-		  AND `+cond+`
-		GROUP BY p.asset`, append([]any{accountID}, args...)...)
+		  AND `+cond+metaCond+`
+		GROUP BY p.asset`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -2664,7 +2711,7 @@ func statementRawSums(ctx context.Context, tx pgx.Tx, accountID uuid.UUID, cond 
 // running balance computed with a SQL window function over the whole period
 // (so pagination never breaks the accumulation), and the closing balance is
 // opening + the period totals. All sums happen in SQL.
-func (s *Store) Statement(ctx context.Context, tenantID, accountID uuid.UUID, from, to time.Time, page app.Page) (domain.Statement, error) {
+func (s *Store) Statement(ctx context.Context, tenantID, accountID uuid.UUID, from, to time.Time, meta *app.MetadataMatch, page app.Page) (domain.Statement, error) {
 	cAt, cID := cursorArgs(page.Cursor)
 	var out domain.Statement
 	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
@@ -2676,13 +2723,13 @@ func (s *Store) Statement(ctx context.Context, tenantID, accountID uuid.UUID, fr
 		nb := account.NormalBalance
 
 		// Opening: everything strictly before the period.
-		openingRaw, err := statementRawSums(ctx, tx, accountID, `t.effective_at < $2`, from)
+		openingRaw, err := statementRawSums(ctx, tx, account, meta, `t.effective_at < $4`, from)
 		if err != nil {
 			return err
 		}
 		// Period totals: closing = opening + period, per asset.
-		periodRaw, err := statementRawSums(ctx, tx, accountID,
-			`t.effective_at >= $2 AND t.effective_at <= $3`, from, to)
+		periodRaw, err := statementRawSums(ctx, tx, account, meta,
+			`t.effective_at >= $4 AND t.effective_at <= $5`, from, to)
 		if err != nil {
 			return err
 		}
@@ -2709,23 +2756,34 @@ func (s *Store) Statement(ctx context.Context, tenantID, accountID uuid.UUID, fr
 		// Entries: the window runs over the WHOLE period partitioned by
 		// asset; the keyset cursor and LIMIT are applied outside, so every
 		// page sees the correct cumulative value.
+		// A parent account's statement covers its whole subtree; each entry
+		// says which account it hit.
+		entryArgs := []any{account.LedgerID, account.ID, account.Path, from, to, cAt, cID, normalizeLimit(page.Limit)}
+		metaCond := ""
+		if meta != nil {
+			entryArgs = append(entryArgs, metaContains(meta))
+			metaCond = ` AND t.metadata @> $9::jsonb`
+		}
 		rows, err := tx.Query(ctx, `
 			WITH period AS (
 				SELECT p.id, p.transaction_id, t.reference, p.direction, p.asset, p.amount,
+				       p.account_id, a.path AS account_path,
 				       t.effective_at,
 				       SUM(CASE WHEN p.direction = 'DEBIT' THEN p.amount ELSE -p.amount END)
 				           OVER (PARTITION BY p.asset ORDER BY t.effective_at, p.id) AS running_raw
 				FROM postings p
 				JOIN transactions t ON t.id = p.transaction_id
-				WHERE p.account_id = $1
+				JOIN accounts a ON a.id = p.account_id
+				WHERE p.account_id IN (`+subtreeIDs(1)+`)
 				  AND t.status IN ('posted', 'reversed')
-				  AND t.effective_at >= $2 AND t.effective_at <= $3
+				  AND t.effective_at >= $4 AND t.effective_at <= $5`+metaCond+`
 			)
-			SELECT id, transaction_id, reference, direction, asset, amount, effective_at, running_raw
+			SELECT id, transaction_id, reference, direction, asset, amount, effective_at, running_raw,
+			       account_id, account_path
 			FROM period
-			WHERE ($4::timestamptz IS NULL OR (effective_at, id) > ($4, $5::uuid))
+			WHERE ($6::timestamptz IS NULL OR (effective_at, id) > ($6, $7::uuid))
 			ORDER BY effective_at, id
-			LIMIT $6`, accountID, from, to, cAt, cID, normalizeLimit(page.Limit))
+			LIMIT $8`, entryArgs...)
 		if err != nil {
 			return err
 		}
@@ -2735,7 +2793,7 @@ func (s *Store) Statement(ctx context.Context, tenantID, accountID uuid.UUID, fr
 			var dir, asset string
 			var units, runningRaw int64
 			if err := rows.Scan(&e.PostingID, &e.TransactionID, &e.Reference, &dir, &asset,
-				&units, &e.EffectiveAt, &runningRaw); err != nil {
+				&units, &e.EffectiveAt, &runningRaw, &e.AccountID, &e.AccountPath); err != nil {
 				return err
 			}
 			e.Direction = domain.Direction(dir)
