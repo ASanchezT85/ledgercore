@@ -173,13 +173,54 @@ func (s *Store) CreateLedger(ctx context.Context, l domain.Ledger) error {
 }
 
 const ledgerColumns = `id, tenant_id, name, description, environment, metadata, created_at,
-	metadata_transaction_keys, metadata_account_keys, require_fx_quote`
+	metadata_transaction_keys, metadata_account_keys, require_fx_quote, loss_allocation`
 
 func scanLedger(row pgx.Row) (domain.Ledger, error) {
 	var l domain.Ledger
+	var loss *string
 	err := row.Scan(&l.ID, &l.TenantID, &l.Name, &l.Description, &l.Environment, &l.Metadata, &l.CreatedAt,
-		&l.MetadataPolicy.TransactionKeys, &l.MetadataPolicy.AccountKeys, &l.RequireFXQuote)
+		&l.MetadataPolicy.TransactionKeys, &l.MetadataPolicy.AccountKeys, &l.RequireFXQuote, &loss)
+	if loss != nil {
+		l.LossAllocation = domain.LossAllocation(*loss)
+	}
 	return l, err
+}
+
+// SetLossAllocation sets the ledger's loss_allocation (ADR-020 §6), audited
+// as ledger.custody_policy.update. Like SetFXPolicy it locks the ledger FOR
+// UPDATE; setting the rule the ledger already has is a no-op.
+func (s *Store) SetLossAllocation(ctx context.Context, tenantID, ledgerID uuid.UUID, rule domain.LossAllocation) (domain.Ledger, error) {
+	var out domain.Ledger
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		before, err := scanLedger(tx.QueryRow(ctx,
+			`SELECT `+ledgerColumns+` FROM ledgers WHERE id = $1 FOR UPDATE`, ledgerID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("ledger %s: %w", ledgerID, app.ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		out = before
+		if before.LossAllocation == rule {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE ledgers SET loss_allocation = $2 WHERE id = $1`, ledgerID, string(rule)); err != nil {
+			return err
+		}
+		out.LossAllocation = rule
+		// before is null the first time: the rule was never configured.
+		var prev *string
+		if before.LossAllocation != "" {
+			p := string(before.LossAllocation)
+			prev = &p
+		}
+		return audit.Record(ctx, tx, audit.Event{
+			TenantID: tenantID, Action: "ledger.custody_policy.update", ResourceType: "ledger", ResourceID: ledgerID.String(),
+			Before: map[string]*string{"loss_allocation": prev},
+			After:  map[string]string{"loss_allocation": string(rule)},
+		})
+	})
+	return out, mapErr(err)
 }
 
 // SetFXPolicy turns the ledger's require_fx_quote on or off (ADR-018). Like
@@ -2708,9 +2749,11 @@ const coverageSums = `
 	ORDER BY b.asset`
 
 // coverageNow reads the running account_balances and today's fund_class.
-const coverageNow = `
-	WITH accts AS (SELECT id, type, fund_class, liquidity FROM accounts WHERE ledger_id = $1),
-	     bal AS (SELECT account_id, asset, posted_debits, posted_credits FROM account_balances)` + coverageSums
+const coverageNowCTE = `
+	WITH accts AS (SELECT id, type, fund_class, liquidity, path, metadata FROM accounts WHERE ledger_id = $1),
+	     bal AS (SELECT account_id, asset, posted_debits, posted_credits FROM account_balances)`
+
+const coverageNow = coverageNowCTE + coverageSums
 
 // coverageAsOf rebuilds the report at $2 the way TrialBalance does (postings of
 // posted or later reversed transactions with effective_at <= $2) and with the
@@ -2719,9 +2762,9 @@ const coverageNow = `
 // so the class at T is the `before` of the first change after T, or the
 // current one if there is none. Rows from before 0017 carry no fund_class and
 // are skipped.
-const coverageAsOf = `
+const coverageAsOfCTE = `
 	WITH accts AS (
-	         SELECT a.id, a.type, COALESCE((
+	         SELECT a.id, a.type, a.path, a.metadata, COALESCE((
 	                    SELECT l.before->>'fund_class' FROM audit_log l
 	                    WHERE l.tenant_id = a.tenant_id AND l.resource_type = 'account'
 	                      AND l.resource_id = a.id::text AND l.action = 'account.update'
@@ -2741,7 +2784,61 @@ const coverageAsOf = `
 	         FROM postings p
 	         JOIN transactions t ON t.id = p.transaction_id
 	         WHERE t.ledger_id = $1 AND t.status IN ('posted', 'reversed') AND t.effective_at <= $2
-	         GROUP BY p.account_id, p.asset)` + coverageSums
+	         GROUP BY p.account_id, p.asset)`
+
+const coverageAsOf = coverageAsOfCTE + coverageSums
+
+// exposureAccounts selects, per account and asset, what coverageSums sums over
+// (the bal/accts CTEs, now or as of), with the path and metadata that name the
+// provider or the holder. It sees the same fund_class and liquidity /coverage
+// does, so the exposure views never disagree with it.
+const exposureAccounts = `
+	SELECT a.path, a.metadata, a.type, a.fund_class, a.liquidity, b.asset, b.posted_debits, b.posted_credits
+	FROM bal b JOIN accts a ON a.id = b.account_id
+	WHERE a.type IN ('asset', 'liability')
+	ORDER BY a.path, b.asset`
+
+// ProviderExposureData reads what the exposure views of a ledger are computed
+// from: the ledger (its loss_allocation) and its per-account sums, now or asOf.
+// The coverage is folded from those same sums (domain.CoverageOf), so the
+// shortfall it reports is the one /coverage reports for the same instant.
+func (s *Store) ProviderExposureData(ctx context.Context, tenantID, ledgerID uuid.UUID, asOf *time.Time) (domain.Ledger, []domain.ExposureAccount, error) {
+	var (
+		led  domain.Ledger
+		accs []domain.ExposureAccount
+	)
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		var err error
+		led, err = scanLedger(tx.QueryRow(ctx, `SELECT `+ledgerColumns+` FROM ledgers WHERE id = $1`, ledgerID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("ledger %s: %w", ledgerID, app.ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		var rows pgx.Rows
+		if asOf == nil {
+			rows, err = tx.Query(ctx, coverageNowCTE+exposureAccounts, ledgerID)
+		} else {
+			rows, err = tx.Query(ctx, coverageAsOfCTE+exposureAccounts, ledgerID, *asOf)
+		}
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var a domain.ExposureAccount
+			var typ, fc, liq string
+			if err := rows.Scan(&a.Path, &a.Metadata, &typ, &fc, &liq, &a.Asset, &a.PostedDebits, &a.PostedCredits); err != nil {
+				return err
+			}
+			a.Type, a.FundClass, a.Liquidity = domain.AccountType(typ), domain.FundClass(fc), domain.Liquidity(liq)
+			accs = append(accs, a)
+		}
+		return rows.Err()
+	})
+	return led, accs, err
+}
 
 // Coverage reports the ledger's coverage now (from account_balances) or, with
 // asOf, as it stood at that instant (see coverageAsOf).

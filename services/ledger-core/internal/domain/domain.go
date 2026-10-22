@@ -209,8 +209,12 @@ type Ledger struct {
 	// RequireFXQuote refuses a transaction in more than one asset, and a
 	// transfer between ledgers that moves more than one, unless an FX quote
 	// prices it (ADR-018).
-	RequireFXQuote bool      `json:"require_fx_quote"`
-	CreatedAt      time.Time `json:"created_at"`
+	RequireFXQuote bool `json:"require_fx_quote"`
+	// LossAllocation is the tenant's rule for sharing a provider's loss
+	// (ADR-020 §6). Empty means never configured: there is no default, and the
+	// owner matrix is refused until it is set.
+	LossAllocation LossAllocation `json:"loss_allocation,omitempty"`
+	CreatedAt      time.Time      `json:"created_at"`
 }
 
 // Account holds balances per asset and receives postings.
