@@ -126,6 +126,7 @@ type coverageRowView struct {
 	Liabilities string `json:"customer_liabilities"`
 	Receivables string `json:"customer_receivables"`
 	Negative    int64  `json:"negative_accounts"`
+	Claims      string `json:"customer_claims"`
 	Covered     bool   `json:"covered"`
 	Shortfall   string `json:"shortfall"`
 }
@@ -147,6 +148,7 @@ func newCoverageView(ledgerID uuid.UUID, rows []domain.CoverageRow) coverageView
 			Liabilities: strconv.FormatInt(r.Liabilities, 10),
 			Receivables: strconv.FormatInt(r.Receivables, 10),
 			Negative:    r.NegativeAccounts,
+			Claims:      strconv.FormatInt(r.Claims, 10),
 			Covered:     r.Covered(),
 			Shortfall:   strconv.FormatInt(r.Shortfall(), 10),
 		}
@@ -188,6 +190,7 @@ type accountView struct {
 	Status        string            `json:"status"`
 	AllowNegative bool              `json:"allow_negative"`
 	FundClass     string            `json:"fund_class"`
+	Liquidity     string            `json:"liquidity"`
 	Postable      bool              `json:"postable"`
 	Metadata      map[string]string `json:"metadata"`
 	CreatedAt     time.Time         `json:"created_at"`
@@ -203,6 +206,7 @@ func newAccountView(a domain.Account) accountView {
 		Status:        a.Status,
 		AllowNegative: a.AllowNegative,
 		FundClass:     string(a.FundClass),
+		Liquidity:     string(a.Liquidity),
 		Postable:      a.Postable,
 		Metadata:      orEmpty(a.Metadata),
 		CreatedAt:     a.CreatedAt,

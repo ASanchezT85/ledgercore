@@ -312,6 +312,10 @@ func lockLedgerPolicy(ctx context.Context, tx pgx.Tx, ledgerID uuid.UUID, mode s
 // it could then never move them again.
 func (s *Store) CreateAccount(ctx context.Context, a domain.Account) (domain.Account, error) {
 	var out domain.Account
+	liquidity := a.Liquidity
+	if liquidity == "" {
+		liquidity = domain.LiquidityLiquid
+	}
 	fundClass := a.FundClass
 	if fundClass == "" {
 		fundClass = domain.DefaultFundClass(a.Type)
@@ -346,10 +350,10 @@ func (s *Store) CreateAccount(ctx context.Context, a domain.Account) (domain.Acc
 			}
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO accounts (id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, fund_class, metadata, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+			INSERT INTO accounts (id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, fund_class, liquidity, metadata, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
 			a.ID, a.TenantID, a.LedgerID, a.Name, a.Path, string(a.Type), string(a.NormalBalance),
-			a.Status, a.AllowNegative, string(fundClass), meta(a.Metadata), a.CreatedAt); err != nil {
+			a.Status, a.AllowNegative, string(fundClass), string(liquidity), meta(a.Metadata), a.CreatedAt); err != nil {
 			return err
 		}
 		created, err := getAccountTx(ctx, tx, a.ID)
@@ -364,17 +368,18 @@ func (s *Store) CreateAccount(ctx context.Context, a domain.Account) (domain.Acc
 // this path. Descendants of P are the paths in [P || ':', P || ';') under the
 // "C" collation (';' is the byte after ':'), served by
 // accounts_ledger_path_c_idx.
-const accountColumns = `id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, fund_class, metadata, created_at,
+const accountColumns = `id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, fund_class, liquidity, metadata, created_at,
 	NOT EXISTS (SELECT 1 FROM accounts c WHERE c.ledger_id = accounts.ledger_id
 		AND c.path COLLATE "C" >= accounts.path || ':' AND c.path COLLATE "C" < accounts.path || ';') AS postable`
 
 func scanAccount(row pgx.Row) (domain.Account, error) {
 	var a domain.Account
-	var typ, nb, fc string
-	err := row.Scan(&a.ID, &a.TenantID, &a.LedgerID, &a.Name, &a.Path, &typ, &nb, &a.Status, &a.AllowNegative, &fc, &a.Metadata, &a.CreatedAt, &a.Postable)
+	var typ, nb, fc, lq string
+	err := row.Scan(&a.ID, &a.TenantID, &a.LedgerID, &a.Name, &a.Path, &typ, &nb, &a.Status, &a.AllowNegative, &fc, &lq, &a.Metadata, &a.CreatedAt, &a.Postable)
 	a.Type = domain.AccountType(typ)
 	a.NormalBalance = domain.NormalBalance(nb)
 	a.FundClass = domain.FundClass(fc)
+	a.Liquidity = domain.Liquidity(lq)
 	return a, err
 }
 
@@ -485,8 +490,8 @@ func (s *Store) UpdateAccount(ctx context.Context, tenantID, id uuid.UUID, u dom
 			return nil
 		}
 		if _, err := tx.Exec(ctx,
-			`UPDATE accounts SET status = $2, allow_negative = $3, fund_class = $4 WHERE id = $1`,
-			id, after.Status, after.AllowNegative, string(after.FundClass)); err != nil {
+			`UPDATE accounts SET status = $2, allow_negative = $3, fund_class = $4, liquidity = $5 WHERE id = $1`,
+			id, after.Status, after.AllowNegative, string(after.FundClass), string(after.Liquidity)); err != nil {
 			return err
 		}
 		if err := audit.Record(ctx, tx, audit.Event{
@@ -503,7 +508,7 @@ func (s *Store) UpdateAccount(ctx context.Context, tenantID, id uuid.UUID, u dom
 
 // accountControls is the audited state of an account: the fields PATCH changes.
 func accountControls(a domain.Account) map[string]any {
-	return map[string]any{"status": a.Status, "allow_negative": a.AllowNegative, "fund_class": a.FundClass}
+	return map[string]any{"status": a.Status, "allow_negative": a.AllowNegative, "fund_class": a.FundClass, "liquidity": a.Liquidity}
 }
 
 // loadOwnBalancesTx returns one Balance row per asset the account itself has
@@ -2428,12 +2433,13 @@ func (s *Store) ProviderAccountBalances(ctx context.Context, tenantID uuid.UUID)
 // instead of a wrong number.
 const coverageSums = `
 	SELECT b.asset,
-	       COALESCE(SUM(b.posted_debits - b.posted_credits) FILTER (WHERE a.type = 'asset'), 0)::bigint,
+	       COALESCE(SUM(b.posted_debits - b.posted_credits) FILTER (WHERE a.type = 'asset' AND a.liquidity = 'liquid'), 0)::bigint,
 	       COALESCE(SUM(b.posted_credits - b.posted_debits) FILTER (WHERE a.type = 'liability'
 	                AND b.posted_credits > b.posted_debits), 0)::bigint,
 	       COALESCE(SUM(b.posted_debits - b.posted_credits) FILTER (WHERE a.type = 'liability'
 	                AND b.posted_debits > b.posted_credits), 0)::bigint,
-	       COUNT(*) FILTER (WHERE a.type = 'liability' AND b.posted_debits > b.posted_credits)
+	       COUNT(*) FILTER (WHERE a.type = 'liability' AND b.posted_debits > b.posted_credits),
+	       COALESCE(SUM(b.posted_debits - b.posted_credits) FILTER (WHERE a.type = 'asset' AND a.liquidity = 'claim'), 0)::bigint
 	FROM bal b
 	JOIN accts a ON a.id = b.account_id
 	WHERE a.fund_class = 'customer' AND a.type IN ('asset', 'liability')
@@ -2442,7 +2448,7 @@ const coverageSums = `
 
 // coverageNow reads the running account_balances and today's fund_class.
 const coverageNow = `
-	WITH accts AS (SELECT id, type, fund_class FROM accounts WHERE ledger_id = $1),
+	WITH accts AS (SELECT id, type, fund_class, liquidity FROM accounts WHERE ledger_id = $1),
 	     bal AS (SELECT account_id, asset, posted_debits, posted_credits FROM account_balances)` + coverageSums
 
 // coverageAsOf rebuilds the report at $2 the way TrialBalance does (postings of
@@ -2459,7 +2465,13 @@ const coverageAsOf = `
 	                    WHERE l.tenant_id = a.tenant_id AND l.resource_type = 'account'
 	                      AND l.resource_id = a.id::text AND l.action = 'account.update'
 	                      AND l.before->>'fund_class' IS NOT NULL AND l.occurred_at > $2
-	                    ORDER BY l.occurred_at, l.id LIMIT 1), a.fund_class) AS fund_class
+	                    ORDER BY l.occurred_at, l.id LIMIT 1), a.fund_class) AS fund_class,
+	                COALESCE((
+	                    SELECT l.before->>'liquidity' FROM audit_log l
+	                    WHERE l.tenant_id = a.tenant_id AND l.resource_type = 'account'
+	                      AND l.resource_id = a.id::text AND l.action = 'account.update'
+	                      AND l.before->>'liquidity' IS NOT NULL AND l.occurred_at > $2
+	                    ORDER BY l.occurred_at, l.id LIMIT 1), a.liquidity) AS liquidity
 	         FROM accounts a WHERE a.ledger_id = $1),
 	     bal AS (
 	         SELECT p.account_id, p.asset,
@@ -2504,7 +2516,7 @@ func coverageTx(ctx context.Context, tx pgx.Tx, ledgerID uuid.UUID, asOf *time.T
 	var out []domain.CoverageRow
 	for rows.Next() {
 		var r domain.CoverageRow
-		if err := rows.Scan(&r.Asset, &r.Assets, &r.Liabilities, &r.Receivables, &r.NegativeAccounts); err != nil {
+		if err := rows.Scan(&r.Asset, &r.Assets, &r.Liabilities, &r.Receivables, &r.NegativeAccounts, &r.Claims); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

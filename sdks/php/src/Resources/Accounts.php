@@ -16,7 +16,7 @@ final class Accounts
     }
 
     /**
-     * @param array{ledger_id: string, name: string, type: string, normal_balance: string, allow_negative?: bool, fund_class?: 'customer'|'own', metadata?: array<string, string|int|float|bool>} $params
+     * @param array{ledger_id: string, name: string, type: string, normal_balance: string, allow_negative?: bool, fund_class?: 'customer'|'own', liquidity?: 'liquid'|'claim', metadata?: array<string, string|int|float|bool>} $params
      *
      * @return array<string, mixed> The created account.
      */
@@ -65,7 +65,7 @@ final class Accounts
      * account (no balance, holds or pending drafts). Repeating a request that
      * is already applied is a no-op.
      *
-     * @param array{status?: 'active'|'frozen'|'closed', allow_negative?: bool, fund_class?: 'customer'|'own'} $params
+     * @param array{status?: 'active'|'frozen'|'closed', allow_negative?: bool, fund_class?: 'customer'|'own', liquidity?: 'liquid'|'claim'} $params
      *
      * @return array<string, mixed> The account after the change.
      */

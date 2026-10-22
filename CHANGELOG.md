@@ -92,6 +92,19 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Liquidity of customer assets** (ledger-core, roadmap 6.27). An asset account
+  can be `liquidity: claim` (`POST /v1/accounts`, `PATCH /v1/accounts/{id}`; the
+  event `ledger.account.updated` gains `liquidity` and `previous_liquidity`). A
+  claim is money that may take years to collect. `GET /v1/ledgers/{id}/coverage`
+  no longer counts it as backing and reports it apart as `customer_claims`, per
+  asset. Every account is `liquid` by default and before this change, so a ledger
+  without claims reports the same numbers. Only assets may be claims (400
+  otherwise). The `as_of` report uses the liquidity in force at that date, read
+  from the same audit rows as `fund_class`. New coverage snapshots are
+  `ledgercore.coverage.v2` (they carry `customer_claims`); stored `v1` snapshots
+  keep their bytes and their hash and read back with no claims. Migration `0027`.
+  See [metadata-y-cobertura.md](docs/metadata-y-cobertura.md).
+
 - **`hold_id` on `POST /v1/posting-events`** (roadmap 6.1). An event can settle
   an active hold, as `hold_id` does on `POST /v1/transactions`: the rule's
   transaction captures and links the hold in the same database transaction, so

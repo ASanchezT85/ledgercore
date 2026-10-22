@@ -110,6 +110,34 @@ conservador: toda obligación cuenta como deuda con clientes y ningún activo la
 respalda hasta que un operador marque la cuenta de banco o de salvaguarda como
 `customer`. La cobertura solo puede quedar subestimada, nunca inflada.
 
+### `liquidity`
+
+Una cuenta `asset` marcada como `customer` puede ser dinero que se paga hoy o
+un reclamo que puede tardar años en cobrarse (un crédito contra un proveedor
+en quiebra, por ejemplo). Eso dice `liquidity`:
+
+- `liquid` (por defecto): efectivo que respalda lo que se debe a los clientes
+  ahora.
+- `claim`: reclamo. La cobertura lo reporta aparte (`customer_claims`) y **no
+  cuenta como respaldo**.
+
+Se elige al crear (`liquidity` en `POST /v1/accounts`), se cambia con
+`PATCH /v1/accounts/{id}` (solo cuentas hoja que no estén cerradas, igual que
+`fund_class`) y viaja en las respuestas de cuenta y en `ledger.account.updated`
+(`liquidity`, `previous_liquidity`). Cada cambio deja una fila `account.update`
+en `audit_log` con la liquidez anterior y la nueva. Las cuentas que existían
+antes de la 0027 son `liquid`: nada que respaldaba clientes deja de hacerlo
+hasta que un operador marque una cuenta como `claim`.
+
+Solo `asset` puede ser `claim`: marcar un pasivo, un ingreso o un gasto da 400
+(`validation_failed`). El `as_of` del reporte usa la liquidez en vigor en esa
+fecha, igual que `fund_class`.
+
+Caso real: en la simulación de la quiebra de un proveedor, un reclamo al
+síndico marcado solo `customer` bajaba el faltante de 430 a 172, porque un
+crédito que puede tardar años contaba como dinero en el banco. Marcado `claim`,
+el faltante vuelve a 430: ese es el faltante real hasta que el reclamo se cobre.
+
 ### `GET /v1/ledgers/{id}/coverage`
 
 Por libro y activo (scope `ledger:read`):
@@ -120,8 +148,9 @@ Por libro y activo (scope `ledger:read`):
   "covered": false,
   "data": [
     { "asset": "USD", "exponent": 2, "customer_assets": "5000",
-      "customer_liabilities": "9700", "customer_receivables": "500",
-      "negative_accounts": 1, "covered": false, "shortfall": "4700" }
+      "customer_claims": "4000", "customer_liabilities": "9700",
+      "customer_receivables": "500", "negative_accounts": 1,
+      "covered": false, "shortfall": "4700" }
   ]
 }
 ```
@@ -129,7 +158,10 @@ Por libro y activo (scope `ledger:read`):
 **Qué cuenta como respaldo:**
 
 - `customer_assets`: saldo posteado (débitos − créditos) de las cuentas
-  `asset` con `fund_class: customer`.
+  `asset` con `fund_class: customer` y `liquidity: liquid`.
+- `customer_claims`: saldo posteado de las cuentas `asset` con
+  `fund_class: customer` y `liquidity: claim`. Se reporta aparte y nunca
+  respalda: un reclamo no es dinero en el banco.
 - `customer_liabilities`: saldo posteado (créditos − débitos) de las cuentas
   `liability` con `fund_class: customer`, **sumando solo las que tienen saldo
   positivo**.

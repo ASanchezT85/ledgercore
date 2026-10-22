@@ -144,7 +144,7 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		errors.Is(err, domain.ErrInvalidGroup), errors.Is(err, domain.ErrMixedAssetEntry),
 		errors.Is(err, domain.ErrInvalidRule), errors.Is(err, domain.ErrInvalidEvent),
 		errors.Is(err, domain.ErrInvalidTransfer),
-		errors.Is(err, app.ErrValidation):
+		errors.Is(err, app.ErrValidation), errors.Is(err, domain.ErrLiquidityNotAsset):
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, trimSentinel(err.Error()))
 	default:
 		slog.Error("unhandled request error",
@@ -418,6 +418,15 @@ func writeCoverageSnapshot(w http.ResponseWriter, r *http.Request, status int, s
 
 // ---- accounts -----------------------------------------------------------------
 
+// liquidityIn lower-cases an optional liquidity; the service validates it.
+func liquidityIn(s *string) *domain.Liquidity {
+	if s == nil {
+		return nil
+	}
+	l := domain.Liquidity(strings.ToLower(*s))
+	return &l
+}
+
 // fundClassIn lower-cases an optional fund_class; the service validates it.
 func fundClassIn(s *string) *domain.FundClass {
 	if s == nil {
@@ -434,6 +443,7 @@ type createAccountRequest struct {
 	NormalBalance string       `json:"normal_balance"`
 	AllowNegative *bool        `json:"allow_negative"`
 	FundClass     *string      `json:"fund_class"`
+	Liquidity     *string      `json:"liquidity"`
 	Metadata      metadataBody `json:"metadata"`
 }
 
@@ -464,6 +474,7 @@ func (h *handler) createAccount(w http.ResponseWriter, r *http.Request) {
 		NormalBalance: nb,
 		AllowNegative: req.AllowNegative,
 		FundClass:     fundClassIn(req.FundClass),
+		Liquidity:     liquidityIn(req.Liquidity),
 		Metadata:      md,
 	})
 	if err != nil {
@@ -532,6 +543,7 @@ type updateAccountRequest struct {
 	Status        *string `json:"status"`
 	AllowNegative *bool   `json:"allow_negative"`
 	FundClass     *string `json:"fund_class"`
+	Liquidity     *string `json:"liquidity"`
 }
 
 func (h *handler) updateAccount(w http.ResponseWriter, r *http.Request) {
@@ -556,6 +568,7 @@ func (h *handler) updateAccount(w http.ResponseWriter, r *http.Request) {
 		Status:        req.Status,
 		AllowNegative: req.AllowNegative,
 		FundClass:     fundClassIn(req.FundClass),
+		Liquidity:     liquidityIn(req.Liquidity),
 	})
 	if err != nil {
 		writeErr(w, r, err)
