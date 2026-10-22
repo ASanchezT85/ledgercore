@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1644,8 +1645,19 @@ func (s *Store) GetTransaction(ctx context.Context, tenantID, id uuid.UUID) (dom
 	var out domain.Transaction
 	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
 		t, err := loadTransactionTx(ctx, tx, id, false)
+		if err != nil {
+			return err
+		}
+		if t.Status == domain.TransactionPosted || t.Status == domain.TransactionReversed {
+			reversed, err := effectiveReversedTx(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			st := domain.NewReversalState(t, reversed)
+			t.Reversal = &st
+		}
 		out = t
-		return err
+		return nil
 	})
 	return out, err
 }
@@ -1812,7 +1824,7 @@ func negate(deltas []domain.BalanceDelta) []domain.BalanceDelta {
 // which transaction is being reversed and with what reason. Reusing a reversal
 // idempotency key with a different target or reason is a conflict (409), while
 // a genuine retry of the same reversal replays the stored result.
-func reverseFingerprint(originalID uuid.UUID, reason, frozenOverride string, metadata map[string]string, movement *domain.MovementRef) []byte {
+func reverseFingerprint(originalID uuid.UUID, reason, frozenOverride string, metadata map[string]string, movement *domain.MovementRef, scope domain.ReversalScope) []byte {
 	canon := struct {
 		ReversesID     string `json:"reverses_id"`
 		Reason         string `json:"reason"`
@@ -1822,16 +1834,43 @@ func reverseFingerprint(originalID uuid.UUID, reason, frozenOverride string, met
 		Metadata map[string]string `json:"metadata,omitempty"`
 		// Same for the movement the reversal is written under (ADR-019).
 		Movement *domain.MovementRef `json:"movement,omitempty"`
+		// And for a partial or redirected reversal (6.12).
+		Amount           *money.Amount           `json:"amount,omitempty"`
+		AccountOverrides map[uuid.UUID]uuid.UUID `json:"account_overrides,omitempty"`
 	}{
-		ReversesID:     originalID.String(),
-		Reason:         reason,
-		FrozenOverride: frozenOverride,
-		Metadata:       metadata,
-		Movement:       movement,
+		ReversesID:       originalID.String(),
+		Reason:           reason,
+		FrozenOverride:   frozenOverride,
+		Metadata:         metadata,
+		Movement:         movement,
+		Amount:           scope.Amount,
+		AccountOverrides: scope.AccountOverrides,
 	}
 	body, _ := json.Marshal(canon)
 	sum := sha256.Sum256(body)
 	return sum[:]
+}
+
+// effectiveReversedTx is how much of a transaction its reversals still undo
+// (6.12): the debit total of each reversal in force. A reversal is in force
+// when its chain of reversed_by links has even length (0: never reversed; 1: a
+// dispute won reversed it; 2: that was reversed again). Reversals of reversals
+// are always full, so each link undoes the whole previous one.
+func effectiveReversedTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (int64, error) {
+	var units int64
+	err := tx.QueryRow(ctx, `
+		WITH RECURSIVE chain (root, id, depth) AS (
+			SELECT id, id, 0 FROM transactions WHERE reverses_id = $1
+			UNION ALL
+			SELECT c.root, t.reversed_by_id, c.depth + 1
+			FROM chain c JOIN transactions t ON t.id = c.id
+			WHERE t.reversed_by_id IS NOT NULL
+		)
+		SELECT COALESCE(SUM(p.amount), 0)::bigint
+		FROM (SELECT root, max(depth) AS depth FROM chain GROUP BY root) r
+		JOIN postings p ON p.transaction_id = r.root AND p.direction = 'DEBIT'
+		WHERE r.depth % 2 = 0`, id).Scan(&units)
+	return units, err
 }
 
 // ReverseTransaction creates and posts the mirror transaction, marks the
@@ -1840,13 +1879,13 @@ func reverseFingerprint(originalID uuid.UUID, reason, frozenOverride string, met
 // the same (target, reason) replays the stored reversal; a reused key with a
 // different target/reason is an idempotency conflict. The bool result reports a
 // replay.
-func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, idempotencyKey, reason, frozenOverride string, metadata map[string]string, movement *domain.MovementRef, now time.Time) (domain.Transaction, bool, error) {
+func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, idempotencyKey, reason, frozenOverride string, metadata map[string]string, movement *domain.MovementRef, scope domain.ReversalScope, now time.Time) (domain.Transaction, bool, error) {
 	// The effective key matches domain.Reverse's default when none is supplied.
 	effectiveKey := idempotencyKey
 	if effectiveKey == "" {
 		effectiveKey = domain.ReversalReferencePrefix + id.String()
 	}
-	fingerprint := reverseFingerprint(id, reason, frozenOverride, metadata, movement)
+	fingerprint := reverseFingerprint(id, reason, frozenOverride, metadata, movement, scope)
 
 	var out domain.Transaction
 	replayed := false
@@ -1883,8 +1922,26 @@ func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, 
 			}
 			return err
 		}
+		// A partial reversal leaves the original posted until the reversals in
+		// force cover all of it (6.12); the original's row lock serializes them.
+		reversed, err := effectiveReversedTx(ctx, tx, original.ID)
+		if err != nil {
+			return err
+		}
+		full, err := domain.ApplyReversalScope(&rev, original, scope, reversed)
+		if err != nil {
+			if errors.Is(err, domain.ErrReversalExceedsRemain) {
+				return fmt.Errorf("%w: %v", app.ErrInvalidState, err)
+			}
+			return fmt.Errorf("%w: %v", app.ErrValidation, err)
+		}
+		partial := !full || reversed > 0
 		if idempotencyKey != "" {
 			rev.IdempotencyKey = idempotencyKey
+		} else if partial {
+			// The default key names only the original; a second partial
+			// reversal would collide with the first.
+			return fmt.Errorf("%w: a partial reversal needs an idempotency_key", app.ErrValidation)
 		}
 		rev.Description = "Reversal of " + original.IdempotencyKey
 		if reason != "" {
@@ -1921,9 +1978,11 @@ func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, 
 		if err := postBalances(ctx, tx, rev.TenantID, accounts, rev.Postings, nil); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE transactions SET status = 'reversed', reversed_by_id = $2 WHERE id = $1`, id, rev.ID); err != nil {
-			return err
+		if full {
+			if _, err := tx.Exec(ctx, `
+				UPDATE transactions SET status = 'reversed', reversed_by_id = $2 WHERE id = $1`, id, rev.ID); err != nil {
+				return err
+			}
 		}
 		if movement != nil {
 			if err := finishMovementTx(ctx, tx, movement, rev.ID, now); err != nil {
@@ -1946,6 +2005,10 @@ func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, 
 			Reason:                reason,
 			Metadata:              metadata,
 			ReversedAt:            now,
+		}
+		if partial {
+			asset, units, _ := domain.PostingTotal(rev)
+			payload.Partial, payload.Asset, payload.Amount = true, asset, strconv.FormatInt(units, 10)
 		}
 		if err := insertOutbox(ctx, tx, events.TopicTransactionReversed, rev.TenantID, payload); err != nil {
 			return err

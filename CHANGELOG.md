@@ -28,6 +28,17 @@ breaking change; each one is listed here explicitly.
   A fee a provider kept out of customer money (roadmap E1) now shows at the
   provider that received less. No migration.
 
+- **Partial linked reversals** (ledger-core, roadmap 6.12).
+  `POST /v1/transactions/{id}/reverse` takes `amount` to reverse part of a
+  single-asset transaction (postings scaled pro rata, largest remainder) and
+  `account_overrides` to move a leg onto another account of the same ledger;
+  the reversal keeps `reverses`. The original stays `posted` until the
+  reversals in force cover all of it. `ledger.transaction.reversed` gains
+  `partial`, `asset` and `amount`. `GET /v1/transactions/{id}` returns
+  `reversal: {effective_status, reversed_amount}`, which also shows an
+  original whose reversal was reversed (a dispute won) as effectively
+  `posted`. No migration.
+
 - **Staged movements, step 5: stale open movements** (ledger-core and
   reconciliation, roadmap 6.36, [ADR-019](docs/adr/ADR-019-staged-movements.md)
   §8). `PUT /v1/ledgers/{id}/movement-policy` sets the ledger's

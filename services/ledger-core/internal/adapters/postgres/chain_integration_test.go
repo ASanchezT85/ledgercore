@@ -163,7 +163,7 @@ func TestJournalSequenceIsGapFreeUnderConcurrentPostings(t *testing.T) {
 	}()
 	go func() {
 		defer wg.Done()
-		_, _, err := s.ReverseTransaction(ctx, f.tenantID, seed.ID, "", "chain test", "", nil, nil, time.Now().UTC())
+		_, _, err := s.ReverseTransaction(ctx, f.tenantID, seed.ID, "", "chain test", "", nil, nil, domain.ReversalScope{}, time.Now().UTC())
 		errs <- err
 	}()
 	wg.Wait()
