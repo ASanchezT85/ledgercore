@@ -101,6 +101,8 @@ type User struct {
 	CreatedAt    time.Time
 	ActivatedAt  *time.Time
 	LastLoginAt  *time.Time
+	// TwoFactorEnabled: the user has a confirmed authenticator (roadmap 7.3).
+	TwoFactorEnabled bool
 }
 
 // MaxEmailLength is the RFC 5321 address limit.

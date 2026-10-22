@@ -9,6 +9,28 @@ breaking change; each one is listed here explicitly.
 
 ### Changed — BREAKING
 
+- **Two-factor authentication (TOTP) is mandatory for every console user** (7.3,
+  identity). A correct password now only opens a `password_verified` session;
+  it becomes `active` after a TOTP code (Google Authenticator and compatible
+  apps) or one of ten single-use recovery codes. A user without an authenticator
+  can do only one thing after the password: set it up
+  (`POST /v1/auth/2fa/enrollment`, **idempotent** - a pending enrolment keeps
+  its secret, so a QR already scanned stays valid - then
+  `POST /v1/auth/2fa/enrollment/confirm`, which returns the recovery codes once).
+  Codes are RFC 6238 (SHA-1, 6 digits, 30 s, +-1 step) and a time step is never
+  accepted twice. The secret is stored encrypted with `LEDGERCORE_MASTER_KEY`
+  (the stable key that already seals the signing keys: it must not rotate per
+  deploy). Wrong codes use the existing progressive lockout, and a correct
+  password no longer clears the account counter (the second factor does), so
+  knowing the password does not give unlimited code guesses. An owner (anyone)
+  or admin (operators, viewers, auditors) resets another user's 2FA
+  (`DELETE /v1/users/{id}/2fa`); nobody resets themselves. New audit actions:
+  `2fa.enrollment_started`, `2fa.enrolled`, `2fa.verified`, `2fa.failed`,
+  `2fa.recovery_used`, `2fa.recovery_regenerated`, `2fa.reset`. `User` gets
+  `two_factor_enabled`; login answers `second_factor: verify | enroll`.
+  Migration `0006` deletes every open session. **Breaking**: everyone enrols at
+  their next login; API-key integrations are unaffected (`POST /v1/auth/token`).
+  See [ADR-022](docs/adr/ADR-022-mandatory-totp-second-factor.md).
 - **The console signs in with email + password, not with an API key** (7.2).
   The login page used to take an API key and keep it in `sessionStorage` /
   `localStorage` ("remember on this device"); that is gone. People now sign in
