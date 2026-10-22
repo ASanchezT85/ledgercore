@@ -9,6 +9,27 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **API portal hardening and guides** (console, roadmap 7.12, part 1). The
+  API reference loads Scalar at an exact version (`1.75.0`, no range) with a
+  Subresource Integrity hash that the prebuild verifies against the package,
+  and with telemetry off. New guides: statuses (the lifecycle of transactions,
+  accounts, holds, movements, periods, adjustments and deliveries) and the
+  sandbox. The idempotency guide and the error catalog now say that reusing a
+  key with another payload is `409 idempotency_conflict`, and drop the
+  retired `not_available_yet`. New gates in `make verify`: a leak guard over
+  the contracts, the guides and the downloads (no secrets, private keys,
+  internal hosts or personal emails), and a CHANGELOG entry whenever
+  `contracts/` changes. Downloads in `/docs`: a Postman collection with every
+  signed operation (its pre-request script signs each request with the
+  ADR-023 scheme and is replayed in the gate against the same
+  `contracts/test-vectors/request-signatures.json` the Go, TypeScript and PHP
+  suites pass), the sandbox environment and the signing vectors; a gate fails
+  when they are stale.
+
+- **Console: auto-resolved discrepancies** (console, roadmap 7.11, 6.24).
+  The reconciliation discrepancy list marks the ones the service closed by
+  itself (`details.auto_resolved`); what resolved each one is in its details.
+
 - **Console: reconciliation on the real service** (console, roadmap 7.11,
   slice 7). With a session, `/reconciliation` shows the per-source report
   and launches runs, triages discrepancies (status, severity, owner, note,
