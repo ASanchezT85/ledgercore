@@ -1954,9 +1954,8 @@ components:
           type: string
           enum: [info, warning, high]
         credential_id:
-          type: string
+          type: [string, 'null']
           format: uuid
-          nullable: true
         client_ip:
           type: string
           description: Empty when the address could not be told.
