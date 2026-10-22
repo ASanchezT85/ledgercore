@@ -1024,7 +1024,7 @@ queue, which closes by itself when the break is gone (roadmap 6.22).
 **Enforced by:** DB. The deferred constraint triggers `ledger_transfers_check`,
 `transactions_transfer_check` and `transactions_transfer_reversal_check` call
 `check_ledger_transfer()`, which uses `transfer_elimination_nets()` (migration
-`0040`); the application answers first with `transfer_unbalanced`. Detection:
+`0041`); the application answers first with `transfer_unbalanced`. Detection:
 App (`SweepIntercompany`) and reconciliation (`RecordIntercompanyChecked`).
 
 **Tests:** `TestLedgerTransferReversesAsAPair`,

@@ -54,7 +54,7 @@ breaking change; each one is listed here explicitly.
   `<key>/target`, so a retry replays. **Behaviour change:** reversing one side
   of a transfer with `POST /v1/transactions/{id}/reverse` used to be accepted
   and left due-to / due-from apart for good; it is now refused with 422
-  `transfer_unbalanced` (migration `0040`: the deferred check of ADR-015 also
+  `transfer_unbalanced` (migration `0041`: the deferred check of ADR-015 also
   runs on reversals and counts the whole family of the transfer). Transfers
   already broken before the migration are not rewritten; reversing their
   remaining leg is allowed because it restores elimination. New periodic
