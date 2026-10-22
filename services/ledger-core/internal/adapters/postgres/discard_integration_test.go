@@ -119,7 +119,7 @@ func TestDiscardRefusesFacts(t *testing.T) {
 	if _, err := s.DiscardTransaction(ctx, f.tenantID, posted.ID, time.Now().UTC()); !errors.Is(err, app.ErrInvalidState) {
 		t.Fatalf("discard posted: err = %v, want ErrInvalidState", err)
 	}
-	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, posted.ID, "", "", "", nil, nil, time.Now().UTC()); err != nil {
+	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, posted.ID, "", "", "", nil, nil, domain.ReversalScope{}, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.DiscardTransaction(ctx, f.tenantID, posted.ID, time.Now().UTC()); !errors.Is(err, app.ErrInvalidState) {

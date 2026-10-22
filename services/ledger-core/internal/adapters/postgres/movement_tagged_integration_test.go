@@ -286,10 +286,10 @@ func TestTransitPostingsNeedAMovement(t *testing.T) {
 	// A reversal is a transaction of its own and does not inherit the
 	// movement: it must name one, and the database says so even if a writer
 	// skips the service.
-	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, captured.ID, "", "undo", "", nil, nil, time.Now().UTC()); !errors.Is(err, domain.ErrMovementRequired) {
+	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, captured.ID, "", "undo", "", nil, nil, domain.ReversalScope{}, time.Now().UTC()); !errors.Is(err, domain.ErrMovementRequired) {
 		t.Fatalf("reversal of a transit posting without a movement: %v, want ErrMovementRequired", err)
 	}
-	rev, _, err := s.ReverseTransaction(ctx, f.tenantID, captured.ID, "", "undo", "", nil, ref(m, domain.StageFail), time.Now().UTC())
+	rev, _, err := s.ReverseTransaction(ctx, f.tenantID, captured.ID, "", "undo", "", nil, ref(m, domain.StageFail), domain.ReversalScope{}, time.Now().UTC())
 	if err != nil || rev.Movement == nil || rev.Movement.Stage != domain.StageFail || rev.ReversesID == nil || *rev.ReversesID != captured.ID {
 		t.Fatalf("reversal under the movement = (%+v, %v)", rev, err)
 	}
@@ -349,7 +349,7 @@ func TestTransitCannotBeOverdrawn(t *testing.T) {
 	mustWrite(t, s, complete(f, tr, "p3-"+uuid.NewString(), ref(m, domain.StageComplete), 40))
 
 	// Reversing the capture now would take it negative: the money already left.
-	_, _, err = s.ReverseTransaction(ctx, f.tenantID, captured.ID, "", "", "", nil, ref(m, domain.StageFail), time.Now().UTC())
+	_, _, err = s.ReverseTransaction(ctx, f.tenantID, captured.ID, "", "", "", nil, ref(m, domain.StageFail), domain.ReversalScope{}, time.Now().UTC())
 	if !errors.Is(err, domain.ErrMovementTransitOverdrawn) {
 		t.Fatalf("reversing a capture that was already paid out: %v, want ErrMovementTransitOverdrawn", err)
 	}
@@ -877,7 +877,7 @@ func TestTaggedWritesAreIsolatedByTenant(t *testing.T) {
 		t.Errorf("hold naming a foreign movement: %v, want ErrNotFound", err)
 	}
 	own := mustWrite(t, s, capture(g, gt, "own-"+uuid.NewString(), ref(mine, domain.StageCapture), 10))
-	if _, _, err := s.ReverseTransaction(ctx, g.tenantID, own.ID, "", "", "", nil, foreign, time.Now().UTC()); !errors.Is(err, app.ErrNotFound) {
+	if _, _, err := s.ReverseTransaction(ctx, g.tenantID, own.ID, "", "", "", nil, foreign, domain.ReversalScope{}, time.Now().UTC()); !errors.Is(err, app.ErrNotFound) {
 		t.Errorf("reversal naming a foreign movement: %v, want ErrNotFound", err)
 	}
 	if _, err := svc.CaptureHold(ctx, g.tenantID, hold.ID, app.CaptureHoldInput{Movement: foreign}); !errors.Is(err, app.ErrNotFound) {

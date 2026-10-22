@@ -26,3 +26,21 @@ bug, precisely because they do not depend on application code being correct.
   postings over their transaction's `effective_at`.
 - (+) For audit and dispute purposes the evidence is never destroyed.
 - (−) "Fixing a value" always costs an extra transaction. That is the feature.
+
+## Amendment — partial reversals and the effective state (6.12, 2026-10-22)
+- A partial reversal (`amount`) is a compensating transaction with each side
+  of the original scaled pro rata (largest remainder), linked by `reverses`.
+  Only single-asset transactions are reversed in part, and a reversal is only
+  reversed in full.
+- **Invariant:** the reversals of a transaction that are in force never undo
+  more than its debit total. A reversal is in force when its chain of
+  `reversed_by` links has even length. The original's row lock serializes
+  the check.
+- The original stays `posted` until the reversals in force cover all of it;
+  the one that does sets `reversed_by` and `status = reversed`, as before.
+  Stored status is history and never goes back (the trigger only allows
+  `posted→reversed`): after a dispute won the original stays `reversed`, and
+  the effective state is computed on read (`reversal.effective_status`).
+- A reversal may move a leg onto another account (`account_overrides`). The
+  ledger has no holder (ADR-020), so "another account of the same holder" is
+  the caller's claim, checked only like any posting.

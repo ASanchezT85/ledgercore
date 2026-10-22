@@ -572,6 +572,8 @@ type ReverseTransactionInput struct {
 	// (ADR-019); a reversal does not inherit the original's. It is required when
 	// the reversal touches a transit account.
 	Movement *domain.MovementRef
+	// Scope reverses only part of the original, or onto other accounts (6.12).
+	Scope domain.ReversalScope
 }
 
 // ReverseTransaction creates and posts the mirror transaction, marks the
@@ -595,7 +597,7 @@ func (s *Service) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID
 	if err := validMovementRef(in.Movement); err != nil {
 		return domain.Transaction{}, false, err
 	}
-	return s.store.ReverseTransaction(ctx, tenantID, id, in.IdempotencyKey, in.Reason, override, in.Metadata, in.Movement, s.now())
+	return s.store.ReverseTransaction(ctx, tenantID, id, in.IdempotencyKey, in.Reason, override, in.Metadata, in.Movement, in.Scope, s.now())
 }
 
 // ---- Accounting periods -----------------------------------------------------------

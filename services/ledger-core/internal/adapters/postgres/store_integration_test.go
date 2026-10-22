@@ -256,7 +256,7 @@ func TestReverseTransaction(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 
-	rev, replayed, err := s.ReverseTransaction(ctx, f.tenantID, tx.ID, "", "chargeback", "", nil, nil, time.Now().UTC())
+	rev, replayed, err := s.ReverseTransaction(ctx, f.tenantID, tx.ID, "", "chargeback", "", nil, nil, domain.ReversalScope{}, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("reverse: %v", err)
 	}
@@ -300,13 +300,13 @@ func TestReverseTransaction(t *testing.T) {
 
 	// Retrying the SAME reversal (same default key + same reason) replays the
 	// stored reversal rather than erroring (R-008 reverse idempotency).
-	if again, replayed, err := s.ReverseTransaction(ctx, f.tenantID, tx.ID, "", "chargeback", "", nil, nil, time.Now().UTC()); err != nil || !replayed || again.ID != rev.ID {
+	if again, replayed, err := s.ReverseTransaction(ctx, f.tenantID, tx.ID, "", "chargeback", "", nil, nil, domain.ReversalScope{}, time.Now().UTC()); err != nil || !replayed || again.ID != rev.ID {
 		t.Errorf("same-reversal retry = (%v, replayed=%v, %v), want original id and replayed=true", again.ID, replayed, err)
 	}
 
 	// A reversal under a DIFFERENT key bypasses idempotency and hits the
 	// already-reversed guard: invalid state.
-	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, tx.ID, "second-reverse-"+uuid.NewString(), "", "", nil, nil, time.Now().UTC()); !errors.Is(err, app.ErrInvalidState) {
+	if _, _, err := s.ReverseTransaction(ctx, f.tenantID, tx.ID, "second-reverse-"+uuid.NewString(), "", "", nil, nil, domain.ReversalScope{}, time.Now().UTC()); !errors.Is(err, app.ErrInvalidState) {
 		t.Errorf("second reverse under a new key = %v, want ErrInvalidState", err)
 	}
 
