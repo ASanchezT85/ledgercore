@@ -9,6 +9,14 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Console: integration credentials** (console, roadmap 7.11 slice 3 and 7.9).
+  The back office has an Integrations tab for platform operators: SMTP, SMS
+  and IP-info keys per environment with their readiness, source (database or
+  server environment) and who rotated them and when. A key is stored or
+  replaced from a password field that is cleared after sending, and removed
+  from the database after a confirmation; no secret value is ever shown, in
+  the page or in any API answer. No backend change.
+
 - **Console: partial reversal, transaction and statement filters, provider
   positions** (console, roadmap 7.11, slice 2). The transaction drawer can
   reverse a posted transaction in full or in part (6.12) with a confirmation
