@@ -164,6 +164,22 @@ func TestRequireAuthValidatesEdDSAAgainstJWKS(t *testing.T) {
 		}
 	})
 
+	t.Run("step_up_at becomes StepUpAt", func(t *testing.T) {
+		at := time.Now().Add(-time.Minute).Truncate(time.Second)
+		var got Claims
+		handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got, _ = ClaimsFromContext(r.Context())
+		}))
+		req := httptest.NewRequest(http.MethodPost, "/v1/transactions", nil)
+		req.Header.Set("Authorization", "Bearer "+makeToken(func(c jwt.MapClaims) {
+			c["sub"], c["step_up_at"] = "user:"+uuid.NewString(), at.Unix()
+		}))
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+		if !got.StepUpAt.Equal(at) || got.NeedsStepUp(time.Now()) {
+			t.Fatalf("StepUpAt = %v, needs = %v", got.StepUpAt, got.NeedsStepUp(time.Now()))
+		}
+	})
+
 	t.Run("expired token rejected", func(t *testing.T) {
 		handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			t.Fatal("handler should not run")
@@ -317,4 +333,27 @@ func TestRequireScope(t *testing.T) {
 			t.Fatalf("status = %d, want 401", rec.Code)
 		}
 	})
+}
+
+func TestNeedsStepUp(t *testing.T) {
+	now := time.Now()
+	cases := []struct {
+		name string
+		c    Claims
+		want bool
+	}{
+		{"user without elevation", Claims{Subject: "user:1"}, true},
+		{"user elevated a minute ago", Claims{Subject: "user:1", StepUpAt: now.Add(-time.Minute)}, false},
+		{"user elevation past the TTL", Claims{Subject: "user:1", StepUpAt: now.Add(-StepUpTTL - time.Second)}, true},
+		{"elevation from the future", Claims{Subject: "user:1", StepUpAt: now.Add(time.Hour)}, true},
+		{"unknown subject fails closed", Claims{Subject: "robot:1"}, true},
+		{"api credential", Claims{Subject: "api_credential:1"}, false},
+		{"old api key", Claims{Subject: "api_key:1"}, false},
+		{"dev", Claims{Subject: "dev"}, false},
+	}
+	for _, tc := range cases {
+		if got := tc.c.NeedsStepUp(now); got != tc.want {
+			t.Errorf("%s: NeedsStepUp = %v, want %v", tc.name, got, tc.want)
+		}
+	}
 }

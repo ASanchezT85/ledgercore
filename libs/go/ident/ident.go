@@ -90,6 +90,32 @@ type Claims struct {
 	TenantID    uuid.UUID
 	Environment string // "sandbox" | "live"
 	Scopes      []string
+	// StepUpAt is when the console user proved a fresh TOTP code for this
+	// token (ADR-030); zero on every other token.
+	StepUpAt time.Time
+}
+
+// StepUpTTL is how long a step-up elevation lasts (ADR-030). The services
+// check it against StepUpAt themselves, so a token that outlives it (or one
+// minted with a longer exp by mistake) is not elevated any more.
+const StepUpTTL = 5 * time.Minute
+
+// NeedsStepUp reports whether a write over a ledger's step-up threshold must
+// be refused for this principal (ADR-030). Machine principals (API
+// credentials, old API keys, the dev identity) are exempt: their control is
+// the request signature, the scopes and the IP allow-list. Every other
+// subject — today "user:<id>" — is a person and must hold an elevation no
+// older than StepUpTTL; an unknown kind of subject is treated as a person, so
+// the check fails closed.
+func (c Claims) NeedsStepUp(now time.Time) bool {
+	if c.Subject == "dev" || strings.HasPrefix(c.Subject, "api_credential:") || strings.HasPrefix(c.Subject, "api_key:") {
+		return false
+	}
+	if c.StepUpAt.IsZero() {
+		return true
+	}
+	age := now.Sub(c.StepUpAt)
+	return age < -DefaultClockSkew || age > StepUpTTL
 }
 
 // HasScope reports whether the token carries the given scope. The wildcard
@@ -131,6 +157,8 @@ type tokenClaims struct {
 	TenantID    string   `json:"tenant_id"`
 	Environment string   `json:"env"`
 	Scopes      []string `json:"scopes"`
+	// StepUpAt is set only on a token minted by POST /v1/auth/2fa/step-up.
+	StepUpAt int64 `json:"step_up_at,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -434,6 +462,9 @@ func RequireAuthConfig(cfg AuthConfig) func(http.Handler) http.Handler {
 				TenantID:    tenantID,
 				Environment: tc.Environment,
 				Scopes:      tc.Scopes,
+			}
+			if tc.StepUpAt > 0 {
+				claims.StepUpAt = time.Unix(tc.StepUpAt, 0)
 			}
 			next.ServeHTTP(w, r.WithContext(ContextWithClaims(r.Context(), claims)))
 		})

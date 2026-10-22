@@ -21,7 +21,7 @@ breaking change; each one is listed here explicitly.
   statement line and ledger. Everything else still takes two checkers, and a
   hard-closed period takes nothing. Requests and ledgers gain `origin`,
   `auto_approved` and `auto_approve_reconciliation` (ledger-core migration
-  `0041`).
+  `0042`).
 
 - **Period close checklist** (ledger-core + reconciliation, roadmap 6.19,
   ADR-029). `GET /v1/periods/{id}/close-checklist` lists what is still open
@@ -57,6 +57,23 @@ breaking change; each one is listed here explicitly.
 - **Console: auto-resolved discrepancies** (console, roadmap 7.11, 6.24).
   The reconciliation discrepancy list marks the ones the service closed by
   itself (`details.auto_resolved`); what resolved each one is in its details.
+
+- **Step-up by amount, enforced by the server** (identity, ledger-core,
+  console, roadmap 7.14, ADR-030). New `POST /v1/auth/2fa/step-up {code}`
+  on identity: from an active session, a fresh TOTP code (same lockout and
+  single-use steps as the login factor; no recovery codes) returns a
+  5-minute token carrying `step_up_at`, audited `2fa.step_up`. New
+  `PUT /v1/ledgers/{id}/step-up-policy {"thresholds": {"USD": 1000000}}`
+  sets, per asset, the gross amount at or above which a console user must
+  hold that elevation to post (posted transactions, posting a draft,
+  reversals, posting events and groups, ledger transfers, executing an
+  adjustment); otherwise the write answers `403 step_up_required` and writes
+  nothing. The check runs inside the write transaction, so calling the API
+  with the console JWT does not skip it. `{}` (the default) is off; changing
+  an active policy also needs the elevation and is audited
+  `ledger.step_up_policy.update`. Signed requests with API credentials are
+  never asked. The ledger view gains `step_up_thresholds`. The console asks
+  for the code when a write is refused and retries it.
 
 - **Console: reconciliation on the real service** (console, roadmap 7.11,
   slice 7). With a session, `/reconciliation` shows the per-source report

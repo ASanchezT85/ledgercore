@@ -132,7 +132,7 @@ $$;
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM adjustment_approvals WHERE approver = 'system:reconciliation_rule') THEN
-        RAISE EXCEPTION 'cannot roll back 0041: requests were approved by the reconciliation rule';
+        RAISE EXCEPTION 'cannot roll back 0042: requests were approved by the reconciliation rule';
     END IF;
 END;
 $$;

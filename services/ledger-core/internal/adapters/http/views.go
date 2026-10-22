@@ -110,8 +110,10 @@ type ledgerView struct {
 	// LossAllocation is null until the tenant configures it: there is no default.
 	LossAllocation *domain.LossAllocation `json:"loss_allocation"`
 	// StaleMovementAfter is null while the stale check is off (ADR-019 §8).
-	StaleMovementAfter *string   `json:"stale_movement_after"`
-	CreatedAt          time.Time `json:"created_at"`
+	StaleMovementAfter *string `json:"stale_movement_after"`
+	// StepUpThresholds is {} while step-up is off (ADR-030).
+	StepUpThresholds domain.StepUpThresholds `json:"step_up_thresholds"`
+	CreatedAt        time.Time               `json:"created_at"`
 }
 
 // durationText renders d without trailing zero units: 720h, 1h30m, 90s -> 1m30s.
@@ -131,6 +133,10 @@ func newLedgerView(l domain.Ledger) ledgerView {
 	if l.LossAllocation != "" {
 		loss = &l.LossAllocation
 	}
+	stepUp := l.StepUpThresholds
+	if stepUp == nil {
+		stepUp = domain.StepUpThresholds{}
+	}
 	var stale *string
 	if l.StaleMovementAfter > 0 {
 		s := durationText(l.StaleMovementAfter)
@@ -146,8 +152,9 @@ func newLedgerView(l domain.Ledger) ledgerView {
 		Metadata:                  orEmpty(l.Metadata),
 		MetadataPolicy:            l.MetadataPolicy,
 		RequireFXQuote:            l.RequireFXQuote,
-		AutoApproveReconciliation: l.AutoApproveReconciliation,
+		StepUpThresholds:          stepUp,
 		CreatedAt:                 l.CreatedAt,
+		AutoApproveReconciliation: l.AutoApproveReconciliation,
 	}
 }
 

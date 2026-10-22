@@ -112,6 +112,9 @@ func (poisonStore) DueStaleMovements(context.Context, time.Time, int) (r0 []app.
 func (poisonStore) MarkMovementStale(context.Context, uuid.UUID, uuid.UUID, time.Time) (r0 bool, err error) {
 	return r0, errPoison
 }
+func (poisonStore) SetStepUpPolicy(context.Context, uuid.UUID, uuid.UUID, domain.StepUpThresholds) (r0 domain.Ledger, err error) {
+	return r0, errPoison
+}
 func (poisonStore) SetMovementPolicy(context.Context, uuid.UUID, uuid.UUID, time.Duration) (r0 domain.Ledger, err error) {
 	return r0, errPoison
 }

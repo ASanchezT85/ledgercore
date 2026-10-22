@@ -27,7 +27,8 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	h := &handler{svc: svc}
 
 	read := ident.RequireScope(ident.ScopeLedgerRead)
-	write := ident.RequireScope(ident.ScopeLedgerWrite)
+	writeScope := ident.RequireScope(ident.ScopeLedgerWrite)
+	write := func(next http.Handler) http.Handler { return writeScope(stepUpGate(next)) }
 
 	api := http.NewServeMux()
 
@@ -40,6 +41,7 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("PUT /v1/ledgers/{id}/adjustment-policy", write(http.HandlerFunc(h.setAdjustmentPolicy)))
 	api.Handle("PUT /v1/ledgers/{id}/custody-policy", write(http.HandlerFunc(h.setCustodyPolicy)))
 	api.Handle("PUT /v1/ledgers/{id}/movement-policy", write(http.HandlerFunc(h.setMovementPolicy)))
+	api.Handle("PUT /v1/ledgers/{id}/step-up-policy", write(http.HandlerFunc(h.setStepUpPolicy)))
 	api.Handle("GET /v1/ledgers/{id}/provider-exposure", read(http.HandlerFunc(h.providerExposure)))
 	api.Handle("GET /v1/ledgers/{id}/exposure-matrix", read(http.HandlerFunc(h.exposureMatrix)))
 	api.Handle("GET /v1/ledgers/{id}/coverage", read(http.HandlerFunc(h.coverage)))

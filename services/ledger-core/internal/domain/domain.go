@@ -223,8 +223,11 @@ type Ledger struct {
 	StaleMovementAfter time.Duration `json:"stale_movement_after,omitempty"`
 	// AutoApproveReconciliation lets the reconciliation rule approve the
 	// adjustment requests it covers (AutoApproves, 6.20).
-	AutoApproveReconciliation bool      `json:"auto_approve_reconciliation"`
-	CreatedAt                 time.Time `json:"created_at"`
+	AutoApproveReconciliation bool `json:"auto_approve_reconciliation"`
+	// StepUpThresholds asks a person for a fresh TOTP elevation before posting
+	// at or above these amounts (ADR-030). Empty is off.
+	StepUpThresholds StepUpThresholds `json:"step_up_thresholds,omitempty"`
+	CreatedAt        time.Time        `json:"created_at"`
 }
 
 // Account holds balances per asset and receives postings.
