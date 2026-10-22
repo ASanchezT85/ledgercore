@@ -9,6 +9,20 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Value-dated reconciliation items in a soft-closed period** (ledger-core +
+  identity, roadmap 6.20, ADR-029 addendum). A ledger may opt in with
+  `PUT /v1/ledgers/{id}/adjustment-policy` `{auto_approve_reconciliation}`.
+  Then an adjustment request that names its reconciliation `origin`
+  (`{source_id, external_ref}`) and is dated in the soft-closed period it
+  adjusts is approved by the rule (`system:reconciliation_rule`, audited as
+  `adjustment_request.auto_approve`) and executed in the same call, keeping
+  the statement's value date as `effective_at`. Only a key with the new scope
+  `ledger:reconciliation_source` may send `origin`; one live request per
+  statement line and ledger. Everything else still takes two checkers, and a
+  hard-closed period takes nothing. Requests and ledgers gain `origin`,
+  `auto_approved` and `auto_approve_reconciliation` (ledger-core migration
+  `0043`).
+
 - **Country by IP, offline** (identity, roadmap 7.8). `internal/geoip` reads an
   IPinfo Lite MMDB from `LEDGERCORE_GEOIP_DB` (no call per request, cached,
   "unknown" for private, unlisted or malformed addresses and when the file is

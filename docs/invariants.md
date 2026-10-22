@@ -786,7 +786,18 @@ execution lock the request `FOR UPDATE`, so they are judged one at a time.
 The database cannot authenticate actors: identities come from the API
 (`audit.ActorFromContext`).
 
-**Tests:** `TestApproveNeedsTwoDistinctCheckersOnTheSameHash`,
+**One exception, by rule (6.20, ADR-029 addendum).** When a ledger opts in
+(`auto_approve_reconciliation`), a request that names its reconciliation
+`origin` (only a key with `ledger:reconciliation_source` may) and is dated in
+the soft-closed period it adjusts is approved by the rule: one approval by
+`system:reconciliation_rule` stands in for the two checkers, audited as
+`adjustment_request.auto_approve`, and the request is executed at once. The
+database accepts that approval row only under those same conditions
+(`adjustment_approvals_guard`, migration `0043`), and no actor approves under
+that name. A hard-closed period takes nothing.
+
+**Tests:** `TestReconciliationAutoApproval`, `TestAutoApproves`,
+`TestApproveNeedsTwoDistinctCheckersOnTheSameHash`,
 `TestCloseAndExecuteOnlyMoveForward`, `TestAdjustmentRequestMakerChecker`,
 `TestAdjustmentRequestConcurrentExecutionWritesOnce`,
 `TestAdjustmentRequestLifecycleAndDatabaseGuards`,

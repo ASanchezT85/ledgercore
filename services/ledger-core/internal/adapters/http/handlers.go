@@ -289,6 +289,36 @@ type setFXPolicyRequest struct {
 }
 
 // setFXPolicy turns the ledger's require_fx_quote on or off (ADR-018).
+type setAdjustmentPolicyRequest struct {
+	AutoApproveReconciliation *bool `json:"auto_approve_reconciliation"`
+}
+
+func (h *handler) setAdjustmentPolicy(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req setAdjustmentPolicyRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	if req.AutoApproveReconciliation == nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "auto_approve_reconciliation is required")
+		return
+	}
+	l, err := h.svc.SetAdjustmentPolicy(r.Context(), tenantID, id, *req.AutoApproveReconciliation)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newLedgerView(l))
+}
+
 func (h *handler) setFXPolicy(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := h.tenant(w, r)
 	if !ok {
@@ -1470,6 +1500,14 @@ type createAdjustmentRequestRequest struct {
 	AdjustsPeriodID *uuid.UUID       `json:"adjusts_period_id"`
 	Metadata        metadataBody     `json:"metadata"`
 	Postings        []postingRequest `json:"postings"`
+	// Origin is the reconciliation source line the request books (6.20);
+	// only a key with ledger:reconciliation_source may send it.
+	Origin *originBody `json:"origin"`
+}
+
+type originBody struct {
+	SourceID    uuid.UUID `json:"source_id"`
+	ExternalRef string    `json:"external_ref"`
 }
 
 func (h *handler) createAdjustmentRequest(w http.ResponseWriter, r *http.Request) {
@@ -1485,12 +1523,21 @@ func (h *handler) createAdjustmentRequest(w http.ResponseWriter, r *http.Request
 	if req.IdempotencyKey == "" {
 		req.IdempotencyKey = r.Header.Get("Idempotency-Key")
 	}
+	var origin *domain.AdjustmentOrigin
+	if req.Origin != nil {
+		if claims, ok := ident.ClaimsFromContext(r.Context()); !ok || !claims.HasScope(ident.ScopeLedgerReconSource) {
+			httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeForbidden, "token is missing the required scope "+ident.ScopeLedgerReconSource)
+			return
+		}
+		origin = &domain.AdjustmentOrigin{SourceID: req.Origin.SourceID, ExternalRef: req.Origin.ExternalRef}
+	}
 	md, err := req.Metadata.toMap()
 	if err != nil {
 		writeErr(w, r, err)
 		return
 	}
 	in := app.CreateAdjustmentRequestInput{
+		Origin:          origin,
 		LedgerID:        req.LedgerID,
 		IdempotencyKey:  req.IdempotencyKey,
 		Reference:       req.Reference,
