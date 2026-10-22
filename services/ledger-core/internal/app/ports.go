@@ -232,4 +232,9 @@ type Store interface {
 	GetMovement(ctx context.Context, tenantID, id uuid.UUID) (domain.Movement, error)
 	// ListMovements pages through the tenant's movements, newest first.
 	ListMovements(ctx context.Context, tenantID uuid.UUID, filter MovementFilter, page Page) ([]domain.Movement, error)
+	// CloseMovement makes the movement terminal with outcome, under its row
+	// lock: releases its active holds, sets transit_residual when transit is
+	// not zero and emits ledger.movement.closed (ADR-019 §2, §4). The same
+	// outcome again returns the movement unchanged.
+	CloseMovement(ctx context.Context, tenantID, id uuid.UUID, outcome domain.MovementStatus, now time.Time) (domain.Movement, error)
 }

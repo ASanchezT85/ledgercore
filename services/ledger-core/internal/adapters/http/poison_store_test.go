@@ -210,6 +210,9 @@ func (poisonStore) GetMovement(context.Context, uuid.UUID, uuid.UUID) (r0 domain
 func (poisonStore) ListMovements(context.Context, uuid.UUID, app.MovementFilter, app.Page) (r0 []domain.Movement, err error) {
 	return r0, errPoison
 }
+func (poisonStore) CloseMovement(context.Context, uuid.UUID, uuid.UUID, domain.MovementStatus, time.Time) (r0 domain.Movement, err error) {
+	return r0, errPoison
+}
 
 // TestNoInternalDetailsInErrors drives every read route over a store that
 // fails with a driver-looking error and checks that the response is the

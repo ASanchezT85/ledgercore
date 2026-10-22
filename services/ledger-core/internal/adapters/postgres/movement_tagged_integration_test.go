@@ -96,8 +96,8 @@ func movementStatus(t *testing.T, s *Store, f fixture, m domain.Movement) domain
 	return out
 }
 
-// endMovement makes a movement terminal the way the close of step 3 will: a
-// plain UPDATE of its status and closed_at.
+// endMovement makes a movement terminal with a plain UPDATE of its status and
+// closed_at, without the close's hold release and residual (CloseMovement).
 func endMovement(t *testing.T, pool *pgxpool.Pool, f fixture, m domain.Movement, status domain.MovementStatus) {
 	t.Helper()
 	if err := tryTenant(pool, f.tenantID,

@@ -784,7 +784,7 @@ func (s *Service) CreateHold(ctx context.Context, tenantID uuid.UUID, in CreateH
 	if err := domain.ValidateMetadata(in.Metadata); err != nil {
 		return domain.Hold{}, false, err
 	}
-	if err := validMovementRef(in.Movement); err != nil {
+	if err := validHoldMovementRef(in.Movement); err != nil {
 		return domain.Hold{}, false, err
 	}
 	now := s.now()
@@ -869,7 +869,7 @@ func (s *Service) CaptureHold(ctx context.Context, tenantID, id uuid.UUID, in Ca
 			return domain.Hold{}, fmt.Errorf("%w: capture amount must be greater than zero", ErrValidation)
 		}
 	}
-	if err := validMovementRef(in.Movement); err != nil {
+	if err := validHoldMovementRef(in.Movement); err != nil {
 		return domain.Hold{}, err
 	}
 	return s.store.CaptureHold(ctx, tenantID, id, in.Amount, in.TransactionID, in.Movement, s.now())
@@ -878,7 +878,7 @@ func (s *Service) CaptureHold(ctx context.Context, tenantID, id uuid.UUID, in Ca
 // ReleaseHold frees the reserved funds without moving money. With movement it
 // is a write of that movement (ADR-019), and the hold must belong to it.
 func (s *Service) ReleaseHold(ctx context.Context, tenantID, id uuid.UUID, movement *domain.MovementRef) (domain.Hold, error) {
-	if err := validMovementRef(movement); err != nil {
+	if err := validHoldMovementRef(movement); err != nil {
 		return domain.Hold{}, err
 	}
 	return s.store.ReleaseHold(ctx, tenantID, id, movement, s.now())

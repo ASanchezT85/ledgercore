@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://contracts.ledgercore.dev/events/ledger.hold.released.schema.json",
   "title": "LedgerHoldReleased",
-  "description": "Payload of ledger.hold.released: reserved funds were freed without moving money by an explicit release. Expiry emits ledger.hold.expired instead (ADR-016), so reason is always released; expired stays in the enum for compatibility.",
+  "description": "Payload of ledger.hold.released: reserved funds were freed without moving money, by an explicit release (reason released) or by the close of the staged movement the hold belonged to (reason movement_closed, ADR-019). Expiry emits ledger.hold.expired instead (ADR-016); expired stays in the enum for compatibility.",
   "type": "object",
   "required": ["hold_id", "ledger_id", "account_id", "amount", "reason", "released_at"],
   "properties": {
@@ -12,8 +12,8 @@
     "amount": { "$ref": "envelope.schema.json#money" },
     "reason": {
       "type": "string",
-      "enum": ["released", "expired"],
-      "description": "Whether the release was explicit or due to expiry."
+      "enum": ["released", "movement_closed", "expired"],
+      "description": "released: an explicit release. movement_closed: the hold's movement closed while the hold was still active."
     },
     "released_at": { "type": "string", "format": "date-time" }
   },

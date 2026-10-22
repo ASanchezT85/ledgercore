@@ -18,24 +18,31 @@ import (
 // ---- staged movements (ADR-019) ---------------------------------------------------
 
 type movementView struct {
-	ID          uuid.UUID         `json:"id"`
-	LedgerID    uuid.UUID         `json:"ledger_id"`
-	Type        string            `json:"type"`
-	Reference   string            `json:"reference,omitempty"`
-	Status      string            `json:"status"`
-	FXQuoteID   *uuid.UUID        `json:"fx_quote_id"`
-	OpenedAt    time.Time         `json:"opened_at"`
-	LastStageAt time.Time         `json:"last_stage_at"`
-	ClosedAt    *time.Time        `json:"closed_at"`
-	Metadata    map[string]string `json:"metadata"`
+	ID          uuid.UUID  `json:"id"`
+	LedgerID    uuid.UUID  `json:"ledger_id"`
+	Type        string     `json:"type"`
+	Reference   string     `json:"reference,omitempty"`
+	Status      string     `json:"status"`
+	FXQuoteID   *uuid.UUID `json:"fx_quote_id"`
+	OpenedAt    time.Time  `json:"opened_at"`
+	LastStageAt time.Time  `json:"last_stage_at"`
+	ClosedAt    *time.Time `json:"closed_at"`
+	// TransitResidual is null unless the movement closed holding transit and
+	// no correction has brought it back to zero yet (I-14).
+	TransitResidual []moneyView       `json:"transit_residual"`
+	Metadata        map[string]string `json:"metadata"`
 }
 
 func newMovementView(m domain.Movement) movementView {
-	return movementView{
+	v := movementView{
 		ID: m.ID, LedgerID: m.LedgerID, Type: m.Type, Reference: m.Reference, Status: string(m.Status),
 		FXQuoteID: m.FXQuoteID, OpenedAt: m.OpenedAt, LastStageAt: m.LastStageAt, ClosedAt: m.ClosedAt,
 		Metadata: orEmpty(m.Metadata),
 	}
+	for _, a := range m.TransitResidual {
+		v.TransitResidual = append(v.TransitResidual, newMoneyView(a))
+	}
+	return v
 }
 
 type openMovementRequest struct {
@@ -91,6 +98,34 @@ func (h *handler) getMovement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m, err := h.svc.GetMovement(r.Context(), tenantID, id)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newMovementView(m))
+}
+
+type closeMovementRequest struct {
+	Outcome domain.MovementStatus `json:"outcome"`
+}
+
+// closeMovement ends a movement (ADR-019 §2): idempotent by outcome, so it
+// takes no idempotency key.
+func (h *handler) closeMovement(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req closeMovementRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
+		return
+	}
+	m, err := h.svc.CloseMovement(r.Context(), tenantID, id, req.Outcome)
 	if err != nil {
 		writeErr(w, r, err)
 		return

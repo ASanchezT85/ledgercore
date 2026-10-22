@@ -1,6 +1,6 @@
 # ADR-019 — Staged movements: one operation, its stages and its own transit
 
-**Status:** accepted (steps 1 and 2 of 6 implemented; plan below) · **Date:** 2026-10-21 · **Scope:** `services/ledger-core`, one consumer in `services/reconciliation`
+**Status:** accepted (steps 1 to 3 of 6 implemented; plan below) · **Date:** 2026-10-21 · **Scope:** `services/ledger-core`, one consumer in `services/reconciliation`
 
 ## Context
 
@@ -368,6 +368,41 @@ Two variants of (c) were rejected:
    reason and audit; `invariants.md` I-14; golden scenario with the remittance
    of the general flow (100 USD, fee 3, spread 1.20, cost 1.50: transit 0,
    margin 2.70).
+   **Done** (migration `0033`). As built, where it differs from or refines the
+   text above:
+   - **`movement.close` and `movement.reason`** sit on the `movement` object of
+     the write, next to `id` and `stage`. They are instructions of the request
+     (in its idempotency fingerprint), not stored on the transaction, so a `GET`
+     returns only `id` and `stage`. `close` is accepted on transactions,
+     reversals, posting events and posting groups (once, after the last
+     member), never with stage `correct`.
+   - **Hold writes** (create, capture, release) take neither `close` nor stage
+     `correct` (`400`): a close releases the movement's holds, so a closed
+     movement has none to settle.
+   - **`correct`** is `409 movement_stage_invalid` on a movement that has not
+     ended (it books with `complete` or `fail`) and `409 movement_closed` on a
+     closed one with no residual (nothing to correct). Each correction rewrites
+     `transit_residual` to the transit it leaves, the no-overdraw rule still
+     applies, and only the one that reaches zero emits
+     `ledger.movement.transit_cleared` (with the transaction that cleared it).
+     The audit row is `movement.correct`, with the residual before and after,
+     the transaction and the reason; the close writes `movement.close`.
+   - **The residual** is stored and returned as a list of `{asset, amount}`
+     (amounts as strings in minor units); "no residual" is always `NULL`, never
+     `[]` (a check in `0033`). `GET /v1/movements/{id}` and the list return it as
+     `transit_residual`. `ledger.movement.closed` always carries the list, empty
+     when there is none.
+   - **Hold release at close** emits `ledger.hold.released` with the new reason
+     `movement_closed` and the usual `hold.release` audit row, movement row lock
+     first, then the holds, the order every write of the movement takes.
+   - **Golden scenario** (`TestRemittanceGoldenScenario`): authorize is a hold
+     on the holder, capture a transaction with `hold_id`, dispatch a hold on the
+     provider's custody, and complete one transaction with the four legs and
+     `hold_id` of the dispatch hold, which also closes the movement. The margin
+     (2.70) is read from the revenue and cost balances; the derived figures on
+     the movement are step 6.
+   - **I-14** is in [invariants.md](../invariants.md) for the ledger's half; the
+     open exception behind a residual is step 4.
 4. **Reconciliation.** Consume `ledger.movement.closed` / `.transit_cleared`:
    open and resolve `movement_transit_residual`.
 5. **Age.** `stale_movement_after`, sweeper, `ledger.movement.stale`,

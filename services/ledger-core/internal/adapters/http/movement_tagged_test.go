@@ -157,10 +157,12 @@ func TestMovementReferenceIsValidated(t *testing.T) {
 	}
 	for name, body := range map[string]string{
 		"unknown stage":      tx(fmt.Sprintf(`"movement":{"id":%q,"stage":"settle"}`, uuid.New())),
-		"correct is later":   tx(fmt.Sprintf(`"movement":{"id":%q,"stage":"correct"}`, uuid.New())),
+		"correct, no reason": tx(fmt.Sprintf(`"movement":{"id":%q,"stage":"correct"}`, uuid.New())),
+		"reason off correct": tx(fmt.Sprintf(`"movement":{"id":%q,"stage":"complete","reason":"why"}`, uuid.New())),
 		"no stage":           tx(fmt.Sprintf(`"movement":{"id":%q}`, uuid.New())),
 		"no id":              tx(`"movement":{"stage":"capture"}`),
-		"close is later":     tx(fmt.Sprintf(`"movement":{"id":%q,"stage":"capture","close":"completed"}`, uuid.New())),
+		"close not terminal": tx(fmt.Sprintf(`"movement":{"id":%q,"stage":"capture","close":"captured"}`, uuid.New())),
+		"correct and close":  tx(fmt.Sprintf(`"movement":{"id":%q,"stage":"correct","reason":"x","close":"failed"}`, uuid.New())),
 		"a draft has none":   tx(fmt.Sprintf(`"status":"draft","movement":{"id":%q,"stage":"capture"}`, uuid.New())),
 		"movement is not id": tx(`"movement":"abc"`),
 	} {
@@ -199,5 +201,48 @@ func TestMovementErrorsHaveTheirOwnCodes(t *testing.T) {
 				t.Errorf("status = %d %q, want %d %q", status, code, c.status, c.code)
 			}
 		})
+	}
+}
+
+// closeStore answers a close with a movement closed holding a residual.
+type closeStore struct {
+	fakeStore
+	outcome domain.MovementStatus
+}
+
+func (s *closeStore) CloseMovement(_ context.Context, _, id uuid.UUID, outcome domain.MovementStatus, now time.Time) (domain.Movement, error) {
+	s.outcome = outcome
+	return domain.Movement{ID: id, Status: outcome, ClosedAt: &now,
+		TransitResidual: []money.Amount{{Asset: "USD", Units: 400}}}, nil
+}
+
+// Step 3: POST /v1/movements/{id}/close takes an outcome and returns the
+// movement with its residual; the hold writes take neither close nor correct.
+func TestCloseMovementEndpoint(t *testing.T) {
+	id := uuid.NewString()
+	store := &closeStore{}
+	status, code, out := doJSON(t, store, "POST", "/v1/movements/"+id+"/close", `{"outcome":"failed"}`)
+	if status != 200 || store.outcome != domain.MovementFailed {
+		t.Fatalf("close = %d (%s), store saw %q", status, code, store.outcome)
+	}
+	residual, _ := out["transit_residual"].([]any)
+	if out["status"] != "failed" || len(residual) != 1 || residual[0].(map[string]any)["amount"] != "400" {
+		t.Errorf("response = %v", out)
+	}
+	for _, body := range []string{`{"outcome":"captured"}`, `{}`, `{"outcome":"failed","extra":1}`} {
+		store := &closeStore{}
+		if status, code, _ := doJSON(t, store, "POST", "/v1/movements/"+id+"/close", body); status != 400 || code != httpx.CodeValidationFailed || store.outcome != "" {
+			t.Errorf("%s: %d (%s), store saw %q", body, status, code, store.outcome)
+		}
+	}
+	mv := uuid.New()
+	for name, body := range map[string]string{
+		"close":   fmt.Sprintf(`{"account_id":%q,"idempotency_key":"h","amount":{"asset":"USD","amount":"1"},"movement":{"id":%q,"stage":"authorize","close":"cancelled"}}`, uuid.New(), mv),
+		"correct": fmt.Sprintf(`{"account_id":%q,"idempotency_key":"h","amount":{"asset":"USD","amount":"1"},"movement":{"id":%q,"stage":"correct","reason":"x"}}`, uuid.New(), mv),
+	} {
+		store := &taggedStore{}
+		if status, code, _ := doJSON(t, store, "POST", "/v1/holds", body); status != 400 || code != httpx.CodeValidationFailed {
+			t.Errorf("hold with %s: %d (%s), want 400", name, status, code)
+		}
 	}
 }

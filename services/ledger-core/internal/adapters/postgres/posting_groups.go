@@ -212,9 +212,10 @@ func (s *Store) CreatePostingGroup(ctx context.Context, g domain.PostingGroup) (
 			}
 		}
 		// The members commit at the same instant, so the movement's transit is
-		// judged once, after all of them.
-		if g.Movement != nil {
-			if err := checkMovementTransitTx(ctx, tx, g.Movement.ID); err != nil {
+		// judged once, after all of them (and a correction or close, once too).
+		if g.Movement != nil && len(g.Transactions) > 0 {
+			last := g.Transactions[len(g.Transactions)-1].ID
+			if err := finishMovementTx(ctx, tx, g.Movement, last, g.CreatedAt); err != nil {
 				return err
 			}
 		}

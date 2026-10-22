@@ -210,7 +210,10 @@ export interface Posting {
  * and `fail` are accepted at any time before the movement ends and do not
  * move it.
  */
-export type MovementStage = "authorize" | "capture" | "dispatch" | "complete" | "fail";
+export type MovementStage = "authorize" | "capture" | "dispatch" | "complete" | "fail" | "correct";
+
+/** The terminal statuses a close can give a movement. */
+export type MovementOutcome = "completed" | "failed" | "cancelled";
 
 /**
  * The `movement` object of a tagged write: the movement it belongs to and the
@@ -219,6 +222,10 @@ export type MovementStage = "authorize" | "capture" | "dispatch" | "complete" | 
 export interface MovementRef {
   id: string;
   stage: MovementStage;
+  /** Close the movement with this outcome right after the write (not with stage `correct`, not on hold writes). Not returned by reads. */
+  close?: MovementOutcome;
+  /** Required with stage `correct` (1-1024 chars), refused otherwise. Not returned by reads. */
+  reason?: string;
 }
 
 export interface Transaction {
@@ -647,6 +654,8 @@ export interface Movement {
   last_stage_at: string;
   /** Set when the movement reaches a terminal status. */
   closed_at: string | null;
+  /** Transit the movement still held when it closed, per asset; `null` when none (I-14). */
+  transit_residual: MoneyValue[] | null;
   metadata: Metadata;
 }
 

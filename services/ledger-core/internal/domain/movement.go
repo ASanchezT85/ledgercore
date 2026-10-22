@@ -10,12 +10,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/ASanchezT85/ledgercore/libs/go/money"
 )
 
 // MovementStatus is where a staged movement stands (ADR-019). It starts at
 // open and only moves forward: authorized -> captured -> dispatched (stages may
 // be skipped), then one of the terminal statuses. Writes tagged with the
-// movement move it forward (Movement.Admit); the close that ends it comes later.
+// movement move it forward (Movement.Admit); a close ends it (Movement.CloseTo).
 type MovementStatus string
 
 // Movement statuses.
@@ -75,12 +77,18 @@ type Movement struct {
 	LastStageAt time.Time         `json:"last_stage_at"`
 	ClosedAt    *time.Time        `json:"closed_at,omitempty"`
 	Metadata    map[string]string `json:"metadata,omitempty"`
+	// TransitResidual is the transit the movement still held when it closed,
+	// per asset (ADR-019 §4, I-14): empty when the close left none, or once
+	// writes at stage correct have brought it back to zero.
+	TransitResidual []money.Amount `json:"transit_residual,omitempty"`
 }
 
 // MovementStage is the step of a movement a write belongs to (ADR-019 §2).
 // authorize, capture and dispatch are ordered and move the movement's status
 // forward; complete and fail tag the writes that pay out, book components or
-// undo, and are accepted at any time the movement is not terminal.
+// undo, and are accepted at any time the movement is not terminal. correct is
+// the one stage a closed movement accepts, and only while it holds a transit
+// residual: it is how that residual is brought back to zero (ADR-019 §4).
 type MovementStage string
 
 // Movement stages a write can carry.
@@ -90,9 +98,10 @@ const (
 	StageDispatch  MovementStage = "dispatch"
 	StageComplete  MovementStage = "complete"
 	StageFail      MovementStage = "fail"
+	StageCorrect   MovementStage = "correct"
 )
 
-var movementStages = []MovementStage{StageAuthorize, StageCapture, StageDispatch, StageComplete, StageFail}
+var movementStages = []MovementStage{StageAuthorize, StageCapture, StageDispatch, StageComplete, StageFail, StageCorrect}
 
 // Valid reports whether s is a stage a write can carry.
 func (s MovementStage) Valid() bool {
@@ -135,11 +144,19 @@ func (s MovementStatus) rank() int {
 
 // MovementRef names the movement a write belongs to and the stage it is
 // written in: the `movement` object of the tagged writes, stored on the
-// transaction or hold as movement_id and movement_stage.
+// transaction or hold as movement_id and movement_stage. Close and Reason are
+// instructions of the request, not stored on the write: Close ends the movement
+// with that outcome right after the write, and Reason explains a write at stage
+// correct (it goes to the audit row). Both are in the write's fingerprint.
 type MovementRef struct {
-	ID    uuid.UUID     `json:"id"`
-	Stage MovementStage `json:"stage"`
+	ID     uuid.UUID      `json:"id"`
+	Stage  MovementStage  `json:"stage"`
+	Close  MovementStatus `json:"close,omitempty"`
+	Reason string         `json:"reason,omitempty"`
 }
+
+// MaxCorrectionReason bounds the reason of a write at stage correct.
+const MaxCorrectionReason = 1024
 
 var (
 	// ErrMovementStageInvalid: the write names a stage the movement has already
@@ -163,17 +180,43 @@ func (r MovementRef) Check() error {
 		return fmt.Errorf("movement.id is required")
 	}
 	if !r.Stage.Valid() {
-		return fmt.Errorf("movement.stage must be one of authorize|capture|dispatch|complete|fail")
+		return fmt.Errorf("movement.stage must be one of authorize|capture|dispatch|complete|fail|correct")
+	}
+	if r.Stage == StageCorrect {
+		if r.Reason == "" || len(r.Reason) > MaxCorrectionReason {
+			return fmt.Errorf("movement.reason must be 1-%d characters at stage correct", MaxCorrectionReason)
+		}
+	} else if r.Reason != "" {
+		return fmt.Errorf("movement.reason is only for stage correct")
+	}
+	if r.Close != "" {
+		if !r.Close.Terminal() {
+			return fmt.Errorf("movement.close must be one of completed|failed|cancelled")
+		}
+		if r.Stage == StageCorrect {
+			return fmt.Errorf("movement.close cannot go with stage correct: the movement is already closed")
+		}
 	}
 	return nil
 }
 
 // Admit judges a write at stage against the movement's status (ADR-019 §2) and
 // returns the status the movement is left in. A terminal movement admits
-// nothing; an ordered stage is admitted while the movement has not passed it
+// nothing but stage correct, and that only while it holds a transit residual;
+// correct is refused on a movement still going (it books with complete or
+// fail). An ordered stage is admitted while the movement has not passed it
 // (skipping stages is allowed, repeating one is too), and moves the status to
 // it; complete and fail leave the status as it is.
 func (m Movement) Admit(stage MovementStage) (MovementStatus, error) {
+	if stage == StageCorrect {
+		switch {
+		case !m.Status.Terminal():
+			return m.Status, fmt.Errorf("%w: movement %s is %s; stage correct is for a closed movement with a transit residual", ErrMovementStageInvalid, m.ID, m.Status)
+		case len(m.TransitResidual) == 0:
+			return m.Status, fmt.Errorf("%w: movement %s is %s with no transit residual, there is nothing to correct", ErrMovementClosed, m.ID, m.Status)
+		}
+		return m.Status, nil
+	}
 	if m.Status.Terminal() {
 		return m.Status, fmt.Errorf("%w: movement %s is %s", ErrMovementClosed, m.ID, m.Status)
 	}
@@ -185,6 +228,23 @@ func (m Movement) Admit(stage MovementStage) (MovementStatus, error) {
 		return m.Status, fmt.Errorf("%w: movement %s is %s, a write at stage %s is too late", ErrMovementStageInvalid, m.ID, m.Status, stage)
 	}
 	return to, nil
+}
+
+// CloseTo judges a close with outcome (ADR-019 §2, §7). Closing again with the
+// outcome the movement already has is a replay (true); another outcome on a
+// terminal movement is ErrMovementClosed. completed needs the movement to have
+// reached captured. outcome must be terminal; the caller validated it.
+func (m Movement) CloseTo(outcome MovementStatus) (bool, error) {
+	if m.Status.Terminal() {
+		if m.Status == outcome {
+			return true, nil
+		}
+		return false, fmt.Errorf("%w: movement %s is already %s", ErrMovementClosed, m.ID, m.Status)
+	}
+	if outcome == MovementCompleted && m.Status.rank() < MovementCaptured.rank() {
+		return false, fmt.Errorf("%w: movement %s is %s; completed needs it captured", ErrMovementStageInvalid, m.ID, m.Status)
+	}
+	return false, nil
 }
 
 // MaxMovementReference bounds Movement.Reference, as the table does.
