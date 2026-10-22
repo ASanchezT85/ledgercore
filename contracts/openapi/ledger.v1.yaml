@@ -2666,6 +2666,10 @@ paths:
   /v1/movements:
     post:
       operationId: openMovement
+      parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
       tags: [Movements]
       summary: Open a movement
       description: |
@@ -2770,6 +2774,9 @@ paths:
         for too long: `status=open&opened_before=<now minus the age>`.
         Requires `ledger:read`.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - name: ledger_id
           in: query
           schema:
@@ -2833,6 +2840,9 @@ paths:
       summary: Get a movement
       description: Requires `ledger:read`.
       parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '200':
