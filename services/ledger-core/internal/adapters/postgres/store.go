@@ -466,10 +466,10 @@ func insertAccountTx(ctx context.Context, tx pgx.Tx, a domain.Account) (domain.A
 		}
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO accounts (id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, fund_class, liquidity, transit, metadata, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+		INSERT INTO accounts (id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, fund_class, liquidity, transit, suspense, metadata, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
 		a.ID, a.TenantID, a.LedgerID, a.Name, a.Path, string(a.Type), string(a.NormalBalance),
-		a.Status, a.AllowNegative, string(fundClass), string(liquidity), a.Transit, meta(a.Metadata), a.CreatedAt); err != nil {
+		a.Status, a.AllowNegative, string(fundClass), string(liquidity), a.Transit, a.Suspense, meta(a.Metadata), a.CreatedAt); err != nil {
 		return domain.Account{}, err
 	}
 	return getAccountTx(ctx, tx, a.ID)
@@ -480,7 +480,7 @@ func insertAccountTx(ctx context.Context, tx pgx.Tx, a domain.Account) (domain.A
 // this path. Descendants of P are the paths in [P || ':', P || ';') under the
 // "C" collation (';' is the byte after ':'), served by
 // accounts_ledger_path_c_idx.
-const accountColumns = `id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, fund_class, liquidity, transit, metadata, created_at,
+const accountColumns = `id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, fund_class, liquidity, transit, suspense, metadata, created_at,
 	COALESCE(freeze_mode, ''), COALESCE(freeze_reason, ''), COALESCE(freeze_case_ref, ''),
 	NOT EXISTS (SELECT 1 FROM accounts c WHERE c.ledger_id = accounts.ledger_id
 		AND c.path COLLATE "C" >= accounts.path || ':' AND c.path COLLATE "C" < accounts.path || ';') AS postable`
@@ -488,7 +488,7 @@ const accountColumns = `id, tenant_id, ledger_id, name, path, type, normal_balan
 func scanAccount(row pgx.Row) (domain.Account, error) {
 	var a domain.Account
 	var typ, nb, fc, lq, fm string
-	err := row.Scan(&a.ID, &a.TenantID, &a.LedgerID, &a.Name, &a.Path, &typ, &nb, &a.Status, &a.AllowNegative, &fc, &lq, &a.Transit, &a.Metadata, &a.CreatedAt, &fm, &a.FreezeReason, &a.FreezeCaseRef, &a.Postable)
+	err := row.Scan(&a.ID, &a.TenantID, &a.LedgerID, &a.Name, &a.Path, &typ, &nb, &a.Status, &a.AllowNegative, &fc, &lq, &a.Transit, &a.Suspense, &a.Metadata, &a.CreatedAt, &fm, &a.FreezeReason, &a.FreezeCaseRef, &a.Postable)
 	a.Type = domain.AccountType(typ)
 	a.NormalBalance = domain.NormalBalance(nb)
 	a.FundClass = domain.FundClass(fc)
@@ -605,9 +605,9 @@ func (s *Store) UpdateAccount(ctx context.Context, tenantID, id uuid.UUID, u dom
 		}
 		if _, err := tx.Exec(ctx,
 			`UPDATE accounts SET status = $2, allow_negative = $3, fund_class = $4, liquidity = $5,
-				freeze_mode = NULLIF($6, ''), freeze_reason = NULLIF($7, ''), freeze_case_ref = NULLIF($8, '') WHERE id = $1`,
+				freeze_mode = NULLIF($6, ''), freeze_reason = NULLIF($7, ''), freeze_case_ref = NULLIF($8, ''), suspense = $9 WHERE id = $1`,
 			id, after.Status, after.AllowNegative, string(after.FundClass), string(after.Liquidity),
-			string(after.FreezeMode), after.FreezeReason, after.FreezeCaseRef); err != nil {
+			string(after.FreezeMode), after.FreezeReason, after.FreezeCaseRef, after.Suspense); err != nil {
 			return err
 		}
 		if err := audit.Record(ctx, tx, audit.Event{
@@ -980,7 +980,7 @@ func freezeState(a domain.Account, c *domain.FreezeChange, scope map[string]any)
 
 // accountControls is the audited state of an account: the fields PATCH changes.
 func accountControls(a domain.Account) map[string]any {
-	return map[string]any{"status": a.Status, "allow_negative": a.AllowNegative, "fund_class": a.FundClass, "liquidity": a.Liquidity}
+	return map[string]any{"status": a.Status, "allow_negative": a.AllowNegative, "fund_class": a.FundClass, "liquidity": a.Liquidity, "suspense": a.Suspense}
 }
 
 // loadOwnBalancesTx returns one Balance row per asset the account itself has

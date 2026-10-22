@@ -36,7 +36,7 @@ func newPeriod(t *testing.T, s *Store, f fixture, name string, from, to time.Tim
 
 func transition(t *testing.T, s *Store, f fixture, p domain.AccountingPeriod, to domain.PeriodStatus) {
 	t.Helper()
-	if _, err := s.TransitionPeriod(context.Background(), f.tenantID, p.ID, to, time.Now().UTC()); err != nil {
+	if _, _, err := s.TransitionPeriod(context.Background(), f.tenantID, p.ID, domain.PeriodTransition{To: to}, time.Now().UTC()); err != nil {
 		t.Fatalf("transition %s -> %s: %v", p.Name, to, err)
 	}
 }
@@ -129,17 +129,17 @@ func TestPeriodTransitionsAreForwardOnlyAndAudited(t *testing.T) {
 
 	steps := []domain.PeriodStatus{domain.PeriodSoftClosed, domain.PeriodSoftClosed, domain.PeriodHardClosed}
 	for _, to := range steps {
-		got, err := s.TransitionPeriod(ctx, f.tenantID, p.ID, to, time.Now().UTC())
+		got, _, err := s.TransitionPeriod(ctx, f.tenantID, p.ID, domain.PeriodTransition{To: to}, time.Now().UTC())
 		if err != nil || got.Status != to {
 			t.Fatalf("transition to %s = (%s, %v)", to, got.Status, err)
 		}
 	}
 	for _, back := range []domain.PeriodStatus{domain.PeriodOpen, domain.PeriodSoftClosed} {
-		if _, err := s.TransitionPeriod(ctx, f.tenantID, p.ID, back, time.Now().UTC()); !errors.Is(err, domain.ErrPeriodBackward) {
+		if _, _, err := s.TransitionPeriod(ctx, f.tenantID, p.ID, domain.PeriodTransition{To: back}, time.Now().UTC()); !errors.Is(err, domain.ErrPeriodBackward) {
 			t.Errorf("hard_closed -> %s: err = %v, want ErrPeriodBackward", back, err)
 		}
 	}
-	if _, err := s.TransitionPeriod(ctx, f.tenantID, uuid.New(), domain.PeriodHardClosed, time.Now().UTC()); !errors.Is(err, app.ErrNotFound) {
+	if _, _, err := s.TransitionPeriod(ctx, f.tenantID, uuid.New(), domain.PeriodTransition{To: domain.PeriodHardClosed}, time.Now().UTC()); !errors.Is(err, app.ErrNotFound) {
 		t.Errorf("unknown period: err = %v, want ErrNotFound", err)
 	}
 

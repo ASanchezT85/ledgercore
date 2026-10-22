@@ -9,6 +9,20 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Period close checklist** (ledger-core + reconciliation, roadmap 6.19,
+  ADR-029). `GET /v1/periods/{id}/close-checklist` lists what is still open
+  for a period, each line with its count, the date and age of the oldest and
+  the oldest ids: movements in transit or in flight (by status), transit
+  residuals, active holds, adjustment requests `pending` or `approved` dated
+  in the period, suspense balances with the age of the oldest entry they
+  still hold (FIFO), and the assets `/coverage` reports uncovered at the
+  period end. `PATCH /v1/periods/{id}` returns it in `checklist` whenever the
+  period ends up closed. Reconciliation's half is
+  `GET /v1/reconciliation/close-checklist?as_of=`: unmatched statement rows
+  and open settlement batches per source. Accounts gain `suspense` (create
+  and `PATCH`, audited) to mark where unidentified money is parked
+  (ledger-core migration `0040`).
+
 - **Console: reconciliation on the real service** (console, roadmap 7.11,
   slice 7). With a session, `/reconciliation` shows the per-source report
   and launches runs, triages discrepancies (status, severity, owner, note,
@@ -282,6 +296,14 @@ breaking change; each one is listed here explicitly.
   used to be accepted but could never be delivered; it is now rejected.
 
 ### Changed — BREAKING
+
+- **A hard close no longer strands adjustment requests** (ledger-core,
+  roadmap 6.19). `PATCH /v1/periods/{id}` to `hard_closed` with requests
+  `pending` or `approved` dated in the period answers 409
+  `period_pending_adjustments`, unless the body carries `force: true` and a
+  `reason`; the `period.transition` audit row then records `forced`, the
+  reason and how many requests it stranded. Clients that hard-close
+  periods with open requests must now resolve them or force the close.
 
 - **Two-factor authentication (TOTP) is mandatory for every console user** (7.3,
   identity). A correct password now only opens a `password_verified` session;

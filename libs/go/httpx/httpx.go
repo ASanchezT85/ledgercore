@@ -172,6 +172,7 @@ const (
 	CodeIdempotencyConflict      = "idempotency_conflict"           // 409: idempotency key reused with a different payload
 	CodeRequestHashMismatch      = "request_hash_mismatch"          // 409: an approval names a hash other than the request's
 	CodeHoldExpired              = "hold_expired"                   // 409: the hold reached expires_at and can no longer be captured or released
+	CodePeriodPendingAdjust      = "period_pending_adjustments"     // 409: a hard close would strand pending adjustment requests dated in the period
 	CodeLossAllocationNotSet     = "loss_allocation_not_configured" // 409: the ledger has no loss_allocation (it has no default), so the owner matrix is refused
 	CodeUnbalancedTransaction    = "unbalanced_transaction"         // 422: postings do not balance per asset
 	CodeInsufficientFunds        = "insufficient_funds"             // 422: available balance cannot cover the operation

@@ -111,3 +111,26 @@ func TestCheckNextPeriod(t *testing.T) {
 		}
 	}
 }
+
+func TestPeriodChecklistCheckClose(t *testing.T) {
+	pending := PeriodChecklist{PendingAdjustments: CloseItems{Count: 1}}
+	cases := []struct {
+		name string
+		c    PeriodChecklist
+		t    PeriodTransition
+		want error
+	}{
+		{"soft close never blocks", pending, PeriodTransition{To: PeriodSoftClosed}, nil},
+		{"hard close strands a request", pending, PeriodTransition{To: PeriodHardClosed}, ErrPeriodPendingAdjustments},
+		{"forced hard close", pending, PeriodTransition{To: PeriodHardClosed, Force: true, Reason: "r"}, nil},
+		{"hard close with nothing pending", PeriodChecklist{ActiveHolds: CloseItems{Count: 3}}, PeriodTransition{To: PeriodHardClosed}, nil},
+	}
+	for _, tc := range cases {
+		if err := tc.c.CheckClose(tc.t); !errors.Is(err, tc.want) || (tc.want == nil && err != nil) {
+			t.Errorf("%s: err = %v, want %v", tc.name, err, tc.want)
+		}
+	}
+	if pending.Clear() || !(PeriodChecklist{}).Clear() {
+		t.Error("Clear: a pending request is not clear; an empty checklist is")
+	}
+}

@@ -126,6 +126,9 @@ func (fakeTxStore) UpdateDiscrepancy(context.Context, domain.Discrepancy) error 
 func (fakeTxStore) SourceSummaries(context.Context) ([]domain.SourceSummary, error) {
 	return nil, nil
 }
+func (fakeTxStore) CloseItems(context.Context, time.Time) ([]domain.SourceCloseItems, error) {
+	return nil, nil
+}
 func (fakeTxStore) EnsureSource(_ context.Context, s domain.Source) (domain.Source, error) {
 	return s, nil
 }

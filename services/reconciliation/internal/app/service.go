@@ -113,6 +113,10 @@ type TxStore interface {
 	UpdateDiscrepancy(ctx context.Context, d domain.Discrepancy) error
 
 	SourceSummaries(ctx context.Context) ([]domain.SourceSummary, error)
+	// CloseItems lists, per source with anything open, the unmatched
+	// statement rows dated before asOf and the open settlement batches
+	// declared before it.
+	CloseItems(ctx context.Context, asOf time.Time) ([]domain.SourceCloseItems, error)
 
 	InsertOutboxEnvelope(ctx context.Context, env events.Envelope) error
 
@@ -1050,6 +1054,22 @@ func (s *Service) Report(ctx context.Context, tenantID uuid.UUID) ([]domain.Sour
 	err := s.store.Within(ctx, tenantID, func(tx TxStore) error {
 		var err error
 		out, err = tx.SourceSummaries(ctx)
+		return err
+	})
+	return out, err
+}
+
+// CloseChecklist is reconciliation's half of the period close checklist
+// (6.19, ADR-029): what each source still has open at asOf, the end of the
+// period being closed. Reconciliation knows no ledgers, so it is per tenant.
+func (s *Service) CloseChecklist(ctx context.Context, tenantID uuid.UUID, asOf time.Time) ([]domain.SourceCloseItems, error) {
+	if asOf.IsZero() {
+		return nil, invalid("as_of is required")
+	}
+	var out []domain.SourceCloseItems
+	err := s.store.Within(ctx, tenantID, func(tx TxStore) error {
+		var err error
+		out, err = tx.CloseItems(ctx, asOf)
 		return err
 	})
 	return out, err

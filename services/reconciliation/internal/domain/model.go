@@ -346,6 +346,18 @@ type DiscrepancyFilter struct {
 }
 
 // SourceSummary is one row of the reconciliation report read model.
+// SourceCloseItems is what a source still has open at a period end (6.19):
+// statement rows not matched yet and settlement batches still waiting for
+// their payout, each with the date of the oldest one.
+type SourceCloseItems struct {
+	SourceID          uuid.UUID
+	SourceName        string
+	UnmatchedRows     int
+	OldestUnmatchedAt *time.Time
+	OpenBatches       int
+	OldestOpenBatchAt *time.Time
+}
+
 type SourceSummary struct {
 	SourceID          uuid.UUID
 	SourceName        string
