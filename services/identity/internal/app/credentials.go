@@ -75,6 +75,9 @@ type CredentialService struct {
 	// verified, live only when approved. nil leaves them ungated (tests).
 	accounts AccountReader
 	now      func() time.Time
+
+	security SecurityRepository // nil: refusals and new addresses are not recorded (7.10)
+	seen     *seenSet
 }
 
 // WithAccounts turns on the onboarding gate.
@@ -386,6 +389,11 @@ func (s *CredentialService) RunNonceSweeper(ctx context.Context, interval time.D
 			} else if n > 0 {
 				slog.Info("purged expired signature nonces", "count", n)
 			}
+			if s.security != nil {
+				if _, err := s.security.PurgeRejectionCounters(ctx, s.now().Add(-24*time.Hour)); err != nil {
+					slog.Warn("purge rejection counters failed", "error", err)
+				}
+			}
 		}
 	}
 }
@@ -399,6 +407,15 @@ const dummySecret = "as_sandbox_timing_equalizer_dummy_secret_not_a_credential"
 // secret, and the nonce is consumed last so that an unauthenticated caller can
 // never burn one.
 func (s *CredentialService) Verify(ctx context.Context, in reqsig.VerifyRequest) (reqsig.VerifyResponse, error) {
+	var cred domain.APICredential
+	res, err := s.verify(ctx, in, &cred)
+	s.observe(ctx, in, cred, err)
+	return res, err
+}
+
+// verify is Verify; cred is set as soon as the key id names a credential, so
+// the caller can attribute a refusal to it.
+func (s *CredentialService) verify(ctx context.Context, in reqsig.VerifyRequest, seen *domain.APICredential) (reqsig.VerifyResponse, error) {
 	bad := sigErr(http.StatusUnauthorized, httpx.CodeSignatureInvalid, "the request signature is invalid")
 
 	if s.cipher == nil {
@@ -418,6 +435,9 @@ func (s *CredentialService) Verify(ctx context.Context, in reqsig.VerifyRequest)
 	found := err == nil
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return reqsig.VerifyResponse{}, fmt.Errorf("app: load credential: %w", err)
+	}
+	if found {
+		*seen = cred
 	}
 	secret := dummySecret
 	if found {
