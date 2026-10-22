@@ -44,10 +44,10 @@ func (poisonStore) GetTransaction(context.Context, uuid.UUID, uuid.UUID) (r0 dom
 func (poisonStore) ListTransactions(context.Context, uuid.UUID, app.TransactionFilter, app.Page) (r0 []domain.Transaction, err error) { return r0, errPoison }
 func (poisonStore) PostTransaction(context.Context, uuid.UUID, uuid.UUID, time.Time) (r0 domain.Transaction, err error) { return r0, errPoison }
 func (poisonStore) DiscardTransaction(context.Context, uuid.UUID, uuid.UUID, time.Time) (r0 domain.Transaction, err error) { return r0, errPoison }
-func (poisonStore) ReverseTransaction(context.Context, uuid.UUID, uuid.UUID, string, string, string, map[string]string, time.Time) (r0 domain.Transaction, r1 bool, err error) { return r0, r1, errPoison }
+func (poisonStore) ReverseTransaction(context.Context, uuid.UUID, uuid.UUID, string, string, string, map[string]string, *domain.MovementRef, time.Time) (r0 domain.Transaction, r1 bool, err error) { return r0, r1, errPoison }
 func (poisonStore) CreateHold(context.Context, domain.Hold) (r0 domain.Hold, r1 bool, err error) { return r0, r1, errPoison }
-func (poisonStore) CaptureHold(context.Context, uuid.UUID, uuid.UUID, *money.Amount, *uuid.UUID, time.Time) (r0 domain.Hold, err error) { return r0, errPoison }
-func (poisonStore) ReleaseHold(context.Context, uuid.UUID, uuid.UUID, time.Time) (r0 domain.Hold, err error) { return r0, errPoison }
+func (poisonStore) CaptureHold(context.Context, uuid.UUID, uuid.UUID, *money.Amount, *uuid.UUID, *domain.MovementRef, time.Time) (r0 domain.Hold, err error) { return r0, errPoison }
+func (poisonStore) ReleaseHold(context.Context, uuid.UUID, uuid.UUID, *domain.MovementRef, time.Time) (r0 domain.Hold, err error) { return r0, errPoison }
 func (poisonStore) GetHold(context.Context, uuid.UUID, uuid.UUID) (r0 domain.Hold, err error) { return r0, errPoison }
 func (poisonStore) DueHolds(context.Context, time.Time, int) (r0 []app.HoldRef, err error) { return r0, errPoison }
 func (poisonStore) ExpireHold(context.Context, uuid.UUID, uuid.UUID, time.Time) (r0 bool, err error) { return r0, errPoison }
