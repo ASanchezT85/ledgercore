@@ -177,6 +177,26 @@ func (t *txStore) InsertSource(ctx context.Context, s domain.Source) error {
 	return nil
 }
 
+func (t *txStore) EnsureSource(ctx context.Context, s domain.Source) (domain.Source, error) {
+	if _, err := t.tx.Exec(ctx, `
+		INSERT INTO sources (id, tenant_id, name, kind, created_at)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (tenant_id, name) DO NOTHING`,
+		s.ID, s.TenantID, s.Name, string(s.Kind), s.CreatedAt); err != nil {
+		return domain.Source{}, fmt.Errorf("postgres: ensure source: %w", err)
+	}
+	var out domain.Source
+	var kind string
+	err := t.tx.QueryRow(ctx, `
+		SELECT id, tenant_id, name, kind, created_at FROM sources WHERE name = $1`, s.Name).
+		Scan(&out.ID, &out.TenantID, &out.Name, &kind, &out.CreatedAt)
+	if err != nil {
+		return domain.Source{}, notFound(err)
+	}
+	out.Kind = domain.SourceKind(kind)
+	return out, nil
+}
+
 func (t *txStore) ListSources(ctx context.Context, limit int, cursor httpx.Cursor) ([]domain.Source, error) {
 	var cAt, cID any
 	if !cursor.IsZero() {
@@ -423,6 +443,18 @@ func (t *txStore) InsertDiscrepancy(ctx context.Context, d domain.Discrepancy) e
 		return fmt.Errorf("postgres: insert discrepancy: %w", err)
 	}
 	return nil
+}
+
+func (t *txStore) HasOpenDiscrepancy(ctx context.Context, kind domain.DiscrepancyKind, key string) (bool, error) {
+	var open bool
+	err := t.tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM discrepancies
+		               WHERE kind = $1 AND status <> 'resolved' AND details->>'key' = $2)`,
+		string(kind), key).Scan(&open)
+	if err != nil {
+		return false, fmt.Errorf("postgres: open discrepancy lookup: %w", err)
+	}
+	return open, nil
 }
 
 // nullable maps "" to SQL NULL.

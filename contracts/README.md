@@ -21,6 +21,7 @@ contracts/
     ├── ledger.hold.released.schema.json
     ├── ledger.hold.expired.schema.json
     ├── ledger.account.updated.schema.json
+    ├── ledger.provider_backing.broken.schema.json
     └── recon.discrepancy.detected.schema.json
 ```
 

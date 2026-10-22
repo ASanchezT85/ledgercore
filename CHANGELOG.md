@@ -178,6 +178,19 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Provider backing check opens a reconciliation exception** (ledger-core +
+  reconciliation, roadmap 6.3 step 2, [ADR-020](docs/adr/ADR-020-one-wallet-provider-exposure.md)).
+  ledger-core checks every ledger that has provider accounts every
+  `LEDGERCORE_BACKING_CHECK_INTERVAL` (default `5m`) and publishes
+  `ledger.provider_backing.broken` (new event, one per break: `ledger_shortfall`
+  or `negative_custody`) through the outbox. The ledgers are found across tenants
+  through `provider_ledgers()`, a `SECURITY DEFINER` function owned by
+  `ledgercore_maint` (migration `0032`, same model as `due_holds()`). Reconciliation
+  consumes it (durable `recon-backing`) and opens a `critical`
+  `provider_backing_break` discrepancy, with no run, on the tenant's system source
+  `ledger:provider-backing`; the event repeats while the break lasts and only one
+  unresolved exception exists per break (migration recon `0009`). Under
+  `by_provider` the per-holder part of the check still waits for ADR-019 step 2.
 - **Exposure per provider and the provider × holder matrix** (ledger-core,
   roadmap 6.3, [ADR-020](docs/adr/ADR-020-one-wallet-provider-exposure.md)).
   `GET /v1/ledgers/{id}/provider-exposure` reports, per provider and asset, the

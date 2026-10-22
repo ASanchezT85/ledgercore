@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/events"
 	"github.com/ASanchezT85/ledgercore/libs/go/money"
 	"github.com/ASanchezT85/ledgercore/services/ledger-core/internal/app"
 	"github.com/ASanchezT85/ledgercore/services/ledger-core/internal/domain"
@@ -169,5 +170,40 @@ func TestProviderExposureFlagsUnbackedFunds(t *testing.T) {
 	cov := coverageAt(t, s, f.fixture, nil)
 	if len(cov) != 1 || cov[0].Shortfall() != 700 {
 		t.Fatalf("/coverage = %+v, want the same 700 shortfall", cov)
+	}
+}
+
+// The backing sweeper finds ledgers with provider accounts across tenants
+// (provider_ledgers()), and publishes one event per break to the outbox of
+// the ledger's own tenant. A backed ledger publishes nothing.
+func TestSweepProviderBackingPublishesBreaks(t *testing.T) {
+	s, pool := newTestStore(t)
+	backed := newExposureFixture(t, s)
+	leaky := newExposureFixture(t, s)
+	other := newFixture(t, s) // no provider account: not even listed
+
+	own := leaky.account(t, s, "assets:own:cash", domain.AccountAsset, domain.NormalDebit, domain.FundOwn)
+	leaky.post(t, s, "exp-sweep-leak", usdLeg(own, domain.DirectionDebit, 700), usdLeg(leaky.bank, domain.DirectionCredit, 700))
+
+	refs, err := s.ProviderLedgers(context.Background())
+	if err != nil {
+		t.Fatalf("provider ledgers: %v", err)
+	}
+	listed := map[uuid.UUID]bool{}
+	for _, r := range refs {
+		listed[r.ID] = true
+	}
+	if !listed[backed.ledger.ID] || !listed[leaky.ledger.ID] || listed[other.ledger.ID] {
+		t.Fatalf("listed backed=%v leaky=%v other=%v, want true true false", listed[backed.ledger.ID], listed[leaky.ledger.ID], listed[other.ledger.ID])
+	}
+
+	if _, err := leaky.svc.SweepProviderBacking(context.Background()); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if n := countOutbox(t, pool, leaky.tenantID, events.TopicProviderBackingBroken); n != 2 {
+		t.Errorf("leaky ledger published %d break events, want 2 (shortfall + negative custody)", n)
+	}
+	if n := countOutbox(t, pool, backed.tenantID, events.TopicProviderBackingBroken); n != 0 {
+		t.Errorf("backed ledger published %d break events, want 0", n)
 	}
 }

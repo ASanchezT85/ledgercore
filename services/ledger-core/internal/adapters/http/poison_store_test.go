@@ -87,6 +87,12 @@ func (poisonStore) ReleaseHold(context.Context, uuid.UUID, uuid.UUID, *domain.Mo
 func (poisonStore) GetHold(context.Context, uuid.UUID, uuid.UUID) (r0 domain.Hold, err error) {
 	return r0, errPoison
 }
+func (poisonStore) ProviderLedgers(context.Context) (r0 []app.LedgerRef, err error) {
+	return r0, errPoison
+}
+func (poisonStore) PublishBackingBreaks(context.Context, uuid.UUID, uuid.UUID, []domain.BackingBreak, time.Time) error {
+	return errPoison
+}
 func (poisonStore) DueHolds(context.Context, time.Time, int) (r0 []app.HoldRef, err error) {
 	return r0, errPoison
 }

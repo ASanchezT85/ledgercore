@@ -27,7 +27,11 @@ const (
 	TopicHoldReleased         = "ledger.hold.released"
 	TopicHoldExpired          = "ledger.hold.expired"
 	TopicAccountUpdated       = "ledger.account.updated"
-	TopicDiscrepancyDetected  = "recon.discrepancy.detected"
+	// TopicProviderBackingBroken: a provider does not back the customer funds
+	// (ADR-020 section 2). Re-sent on every check while the break lasts;
+	// reconciliation opens one exception per break.
+	TopicProviderBackingBroken = "ledger.provider_backing.broken"
+	TopicDiscrepancyDetected   = "recon.discrepancy.detected"
 	// TopicTenantExpired announces that a sandbox tenant passed its TTL.
 	// Every service owning tenant data consumes it and purges its schema.
 	TopicTenantExpired = "identity.tenant.expired"

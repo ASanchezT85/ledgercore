@@ -99,6 +99,10 @@ func (fakeStore) ReleaseHold(context.Context, uuid.UUID, uuid.UUID, *domain.Move
 func (fakeStore) GetHold(context.Context, uuid.UUID, uuid.UUID) (domain.Hold, error) {
 	return domain.Hold{}, nil
 }
+func (fakeStore) ProviderLedgers(context.Context) ([]app.LedgerRef, error) { return nil, nil }
+func (fakeStore) PublishBackingBreaks(context.Context, uuid.UUID, uuid.UUID, []domain.BackingBreak, time.Time) error {
+	return nil
+}
 func (fakeStore) DueHolds(context.Context, time.Time, int) ([]app.HoldRef, error) { return nil, nil }
 func (fakeStore) ExpireHold(context.Context, uuid.UUID, uuid.UUID, time.Time) (bool, error) {
 	return false, nil
