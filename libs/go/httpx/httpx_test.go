@@ -176,3 +176,17 @@ func TestRecoverMiddleware(t *testing.T) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 }
+
+func TestInternalErrorsNeverCarryDetail(t *testing.T) {
+	rec := httptest.NewRecorder()
+	WriteError(rec, httptest.NewRequest(http.MethodGet, "/", nil), http.StatusInternalServerError, CodeInternal, `pq: relation "accounts" does not exist`)
+	if strings.Contains(rec.Body.String(), "accounts") {
+		t.Fatalf("detail leaked: %s", rec.Body.String())
+	}
+	h := Recover(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(`SELECT secret FROM accounts`) }))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if strings.Contains(rec.Body.String(), "SELECT") {
+		t.Fatalf("panic value leaked: %s", rec.Body.String())
+	}
+}
