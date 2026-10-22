@@ -434,6 +434,7 @@ type createAccountRequest struct {
 	NormalBalance string       `json:"normal_balance"`
 	AllowNegative *bool        `json:"allow_negative"`
 	FundClass     *string      `json:"fund_class"`
+	Transit       bool         `json:"transit"`
 	Metadata      metadataBody `json:"metadata"`
 }
 
@@ -464,6 +465,7 @@ func (h *handler) createAccount(w http.ResponseWriter, r *http.Request) {
 		NormalBalance: nb,
 		AllowNegative: req.AllowNegative,
 		FundClass:     fundClassIn(req.FundClass),
+		Transit:       req.Transit,
 		Metadata:      md,
 	})
 	if err != nil {

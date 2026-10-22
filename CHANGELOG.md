@@ -144,6 +144,31 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Staged movements, step 1: the movement object** (ledger-core, roadmap 6.36,
+  [ADR-019](docs/adr/ADR-019-staged-movements.md)). A movement is one operation
+  of the tenant (a remittance, a payroll run) in one ledger, from the moment it
+  opens to the moment it ends, so that "is this operation finished, and did it
+  leave money behind?" has a place to be asked. `POST /v1/movements` opens one in
+  status `open` (`ledger_id`, `type`, `reference`, optional `fx_quote_id`,
+  `metadata` under the ledger's `transaction_keys` allowlist); `idempotency_key`
+  is required and covers all of those: the same key and request replays the
+  movement (200 + `X-Idempotent-Replay: true`), another request is 409
+  `idempotency_conflict`. `GET /v1/movements/{id}` reads it and
+  `GET /v1/movements` lists, newest first, by `ledger_id`, `status`, `type`,
+  `reference`, `opened_before` and `opened_after`; `status=open` means "not
+  terminal" (it also returns `authorized`, `captured` and `dispatched`), so
+  `status=open&opened_before=<30 days ago>` finds the operations nobody closed.
+  Accounts take `transit: true` at creation, fixed afterwards (a database
+  trigger refuses to change it): the transit of a movement will be derived from
+  the postings on those accounts. **Nothing is tagged with a movement yet**: no
+  write accepts `movement: {id, stage}`, nothing moves the status and there is
+  no close; those are steps 2 and 3 of the ADR, and until then a movement and a
+  transit account change nothing about how money is booked. Migration `0027`
+  adds `movements` (RLS forced, never deleted except by the tenant purge,
+  identity and content immutable, a terminal status final) and `accounts.transit`;
+  the table already carries `parent_movement_id` and `transit_residual` for the
+  later steps, not exposed by the API. OpenAPI (both copies), the TypeScript and
+  PHP SDKs and `services/ledger-core/README.md` cover it.
 - **API credentials: key + secret, and a signature on every request — identity
   side** (roadmap 7.6, [ADR-023](docs/adr/ADR-023-signed-requests-with-api-credentials.md)).
   An `api_key` (public, `ak_<env>_…`) and an `api_secret` (`as_<env>_…`, shown

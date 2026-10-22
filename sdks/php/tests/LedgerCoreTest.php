@@ -656,6 +656,75 @@ final class LedgerCoreTest extends TestCase
         self::assertSame(self::BASE . '/v1/ledger-transfers/x1', $this->transport->calls[1]['url']);
     }
 
+    public function testMovementOpenGeneratesIdempotencyKeyAndKeepsGivenOne(): void
+    {
+        $movement = ['id' => 'm1', 'ledger_id' => 'l1', 'type' => 'remittance', 'reference' => 'order-1', 'status' => 'open', 'fx_quote_id' => null, 'closed_at' => null, 'metadata' => []];
+        $this->transport->queueToken();
+        $this->transport->queue(201, $movement);
+        $this->transport->queue(200, $movement);
+
+        $lc = $this->client();
+        $params = ['ledger_id' => 'l1', 'type' => 'remittance', 'reference' => 'order-1', 'metadata' => ['corridor' => 'US-MX']];
+        $opened = $lc->movements->open($params);
+        $replayed = $lc->movements->open($params + ['idempotency_key' => 'order-1:open']);
+
+        self::assertSame('open', $opened['status']);
+        self::assertSame('m1', $replayed['id']);
+        self::assertSame('POST', $this->transport->calls[1]['method']);
+        self::assertSame(self::BASE . '/v1/movements', $this->transport->calls[1]['url']);
+        self::assertMatchesRegularExpression(self::UUID_V4, $this->transport->calls[1]['body']['idempotency_key']);
+        self::assertSame('remittance', $this->transport->calls[1]['body']['type']);
+        self::assertSame(['corridor' => 'US-MX'], $this->transport->calls[1]['body']['metadata']);
+        self::assertSame('order-1:open', $this->transport->calls[2]['body']['idempotency_key']);
+    }
+
+    public function testMovementGet(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(200, ['id' => 'm1']);
+
+        $this->client()->movements->get('m1');
+
+        self::assertSame('GET', $this->transport->calls[1]['method']);
+        self::assertSame(self::BASE . '/v1/movements/m1', $this->transport->calls[1]['url']);
+    }
+
+    public function testMovementListTurnsFiltersIntoQueryParametersAndListAllPages(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(200, ['data' => [['id' => 'm1']], 'next_cursor' => null]);
+        $this->transport->queue(200, ['data' => [['id' => 'm2']], 'next_cursor' => 'c1']);
+        $this->transport->queue(200, ['data' => [['id' => 'm3']], 'next_cursor' => null]);
+
+        $lc = $this->client();
+        $page = $lc->movements->list('l1', 'open', 'remittance', 'order-1', '2026-10-21T00:00:00Z', '2026-10-01T00:00:00Z', 10, 'c0');
+        $ids = [];
+        foreach ($lc->movements->listAll('l1', 'open') as $movement) {
+            $ids[] = $movement['id'];
+        }
+
+        self::assertSame('m1', $page['data'][0]['id']);
+        self::assertSame(
+            self::BASE . '/v1/movements?ledger_id=l1&status=open&type=remittance&reference=order-1'
+                . '&opened_before=2026-10-21T00%3A00%3A00Z&opened_after=2026-10-01T00%3A00%3A00Z&limit=10&cursor=c0',
+            $this->transport->calls[1]['url'],
+        );
+        self::assertSame(['m2', 'm3'], $ids);
+        self::assertSame(self::BASE . '/v1/movements?ledger_id=l1&status=open', $this->transport->calls[2]['url']);
+        self::assertSame(self::BASE . '/v1/movements?ledger_id=l1&status=open&cursor=c1', $this->transport->calls[3]['url']);
+    }
+
+    public function testAccountCreateSendsTransit(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(201, ['id' => 'a1', 'transit' => true]);
+
+        $account = $this->client()->accounts->create(['ledger_id' => 'l1', 'name' => 'transit', 'type' => 'asset', 'normal_balance' => 'DEBIT', 'transit' => true]);
+
+        self::assertTrue($account['transit']);
+        self::assertTrue($this->transport->calls[1]['body']['transit']);
+    }
+
     public function testBuildsQueryStringsFromParams(): void
     {
         $this->transport->queueToken();
