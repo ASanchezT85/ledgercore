@@ -737,10 +737,25 @@ contiguous and forward-only (migration `0016`). Closing locks the period row
 waits for the entries in flight and no entry lands after it commits. Each
 transition writes a `period.transition` audit row in the same transaction.
 
+**A hard close strands no adjustment request without an audited decision
+(6.19, [ADR-029](adr/ADR-029-period-close-checklist.md)).** Moving a period to
+`hard_closed` while adjustment requests dated in it are `pending` or
+`approved` is refused with 409 `period_pending_adjustments`: after the close
+they could never execute. `force: true` with a `reason` lets it through, and
+the `period.transition` audit row records `forced`, the reason and how many
+requests it stranded. The count is read under the period's `FOR UPDATE` lock
+and creating a request reads the period `FOR SHARE`, so no request slips in
+between. Every close answers with the period's checklist (open movements,
+transit residuals, active holds, pending requests, suspense balances, coverage
+gaps); only the pending requests block. **Enforced by:** App, under the period
+lock (a direct SQL writer can still close; such requests then fail at
+execution with `period_closed`).
+
 **Tests:** `TestCheckPeriod`, `TestPeriodTransition`, `TestCheckNextPeriod`,
 `TestPeriodsAreContiguous`, `TestPeriodTransitionsAreForwardOnlyAndAudited`,
 `TestHardClosedPeriodRejectsEntries`,
-`TestSoftClosedPeriodAcceptsOnlyItsAdjustments`.
+`TestSoftClosedPeriodAcceptsOnlyItsAdjustments`, `TestPeriodChecklistCheckClose`,
+`TestPeriodCloseChecklist`, `TestHardCloseWithNothingPendingIsNotForced`.
 
 ## I-10e · An adjustment takes a maker and two other checkers
 

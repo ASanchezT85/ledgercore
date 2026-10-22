@@ -210,8 +210,12 @@ type Store interface {
 	ListPeriods(ctx context.Context, tenantID, ledgerID uuid.UUID, page Page) ([]domain.AccountingPeriod, error)
 	// TransitionPeriod locks the period FOR UPDATE, applies
 	// domain.AccountingPeriod.Transition and, when the status changed, writes
-	// it together with a period.transition audit row.
-	TransitionPeriod(ctx context.Context, tenantID, id uuid.UUID, to domain.PeriodStatus, now time.Time) (domain.AccountingPeriod, error)
+	// it together with a period.transition audit row. A period that ends up
+	// closed comes with its checklist, read under the lock; a hard close
+	// refused by domain.PeriodChecklist.CheckClose changes nothing.
+	TransitionPeriod(ctx context.Context, tenantID, id uuid.UUID, t domain.PeriodTransition, now time.Time) (domain.AccountingPeriod, *domain.PeriodChecklist, error)
+	// PeriodChecklist reads what is still open for a period (6.19).
+	PeriodChecklist(ctx context.Context, tenantID, id uuid.UUID, now time.Time) (domain.PeriodChecklist, error)
 	// Coverage sums, per asset, the posted balances of the ledger's
 	// customer-class asset and liability accounts, read from account_balances.
 	// With asOf it rebuilds the report at that instant from postings with

@@ -55,6 +55,7 @@ func NewHandler(svc *app.Service, pool *pgxpool.Pool, jwksURL string, authDisabl
 	api.Handle("POST /v1/reconciliation/runs", write(http.HandlerFunc(s.createRun)))
 	api.Handle("GET /v1/reconciliation/runs/{id}", read(http.HandlerFunc(s.getRun)))
 	api.Handle("GET /v1/reconciliation/reports", read(http.HandlerFunc(s.getReports)))
+	api.Handle("GET /v1/reconciliation/close-checklist", read(http.HandlerFunc(s.closeChecklist)))
 	api.Handle("GET /v1/reconciliation/discrepancies", read(http.HandlerFunc(s.listDiscrepancies)))
 	api.Handle("PATCH /v1/reconciliation/discrepancies/{id}", write(http.HandlerFunc(s.patchDiscrepancy)))
 

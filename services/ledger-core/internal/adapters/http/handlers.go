@@ -109,6 +109,8 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, err.Error())
 	case errors.Is(err, app.ErrStepUpRequired):
 		httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeStepUpRequired, "this write needs a fresh second factor: step up with POST /v1/auth/2fa/step-up and retry with the token it returns")
+	case errors.Is(err, domain.ErrPeriodPendingAdjustments):
+		httpx.WriteError(w, r, http.StatusConflict, httpx.CodePeriodPendingAdjust, err.Error())
 	case errors.Is(err, domain.ErrSelfApproval):
 		httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeSelfApproval, err.Error())
 	case errors.Is(err, domain.ErrRequestHashMismatch):
@@ -458,6 +460,7 @@ type createAccountRequest struct {
 	FundClass     *string      `json:"fund_class"`
 	Liquidity     *string      `json:"liquidity"`
 	Transit       bool         `json:"transit"`
+	Suspense      bool         `json:"suspense"`
 	Metadata      metadataBody `json:"metadata"`
 }
 
@@ -490,6 +493,7 @@ func (h *handler) createAccount(w http.ResponseWriter, r *http.Request) {
 		FundClass:     fundClassIn(req.FundClass),
 		Liquidity:     liquidityIn(req.Liquidity),
 		Transit:       req.Transit,
+		Suspense:      req.Suspense,
 		Metadata:      md,
 	})
 	if err != nil {
@@ -559,6 +563,7 @@ type updateAccountRequest struct {
 	AllowNegative *bool   `json:"allow_negative"`
 	FundClass     *string `json:"fund_class"`
 	Liquidity     *string `json:"liquidity"`
+	Suspense      *bool   `json:"suspense"`
 }
 
 func (h *handler) updateAccount(w http.ResponseWriter, r *http.Request) {
@@ -584,6 +589,7 @@ func (h *handler) updateAccount(w http.ResponseWriter, r *http.Request) {
 		AllowNegative: req.AllowNegative,
 		FundClass:     fundClassIn(req.FundClass),
 		Liquidity:     liquidityIn(req.Liquidity),
+		Suspense:      req.Suspense,
 	})
 	if err != nil {
 		writeErr(w, r, err)
@@ -1331,6 +1337,10 @@ func (h *handler) listPeriods(w http.ResponseWriter, r *http.Request) {
 
 type transitionPeriodRequest struct {
 	Status string `json:"status"`
+	// Force lets a hard close strand pending adjustment requests dated in the
+	// period; it needs a Reason, recorded in the audit row (6.19).
+	Force  bool   `json:"force"`
+	Reason string `json:"reason"`
 }
 
 func (h *handler) transitionPeriod(w http.ResponseWriter, r *http.Request) {
@@ -1347,12 +1357,36 @@ func (h *handler) transitionPeriod(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
 		return
 	}
-	p, err := h.svc.TransitionPeriod(r.Context(), tenantID, id, domain.PeriodStatus(strings.ToLower(req.Status)))
+	p, cl, err := h.svc.TransitionPeriod(r.Context(), tenantID, id, domain.PeriodTransition{
+		To: domain.PeriodStatus(strings.ToLower(req.Status)), Force: req.Force, Reason: req.Reason,
+	})
 	if err != nil {
 		writeErr(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, newPeriodView(p))
+	v := newPeriodView(p)
+	if cl != nil {
+		c := newChecklistView(*cl)
+		v.Checklist = &c
+	}
+	httpx.WriteJSON(w, http.StatusOK, v)
+}
+
+func (h *handler) periodChecklist(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	cl, err := h.svc.PeriodChecklist(r.Context(), tenantID, id)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newChecklistView(cl))
 }
 
 // ---- adjustment requests (maker-checker) --------------------------------------------

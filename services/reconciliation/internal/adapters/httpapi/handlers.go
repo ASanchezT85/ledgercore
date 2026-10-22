@@ -783,6 +783,57 @@ func (s *Server) getReports(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type closeItemsJSON struct {
+	Count            int        `json:"count"`
+	OldestAt         *time.Time `json:"oldest_at"`
+	OldestAgeSeconds *int64     `json:"oldest_age_seconds"`
+}
+
+func newCloseItemsJSON(n int, oldest *time.Time, now time.Time) closeItemsJSON {
+	c := closeItemsJSON{Count: n, OldestAt: oldest}
+	if oldest != nil {
+		age := int64(now.Sub(*oldest) / time.Second)
+		c.OldestAgeSeconds = &age
+	}
+	return c
+}
+
+type sourceCloseItemsJSON struct {
+	SourceID              uuid.UUID      `json:"source_id"`
+	SourceName            string         `json:"source_name"`
+	UnmatchedRows         closeItemsJSON `json:"unmatched_rows"`
+	OpenSettlementBatches closeItemsJSON `json:"open_settlement_batches"`
+}
+
+// closeChecklist is reconciliation's half of the period close checklist
+// (6.19): per source, what is still open at as_of (the period end).
+func (s *Server) closeChecklist(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := tenant(w, r)
+	if !ok {
+		return
+	}
+	asOf, err := time.Parse(time.RFC3339Nano, r.URL.Query().Get("as_of"))
+	if err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "as_of query parameter is required (RFC 3339)")
+		return
+	}
+	items, err := s.svc.CloseChecklist(r.Context(), tenantID, asOf)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	now := time.Now().UTC()
+	out := make([]sourceCloseItemsJSON, 0, len(items))
+	for _, c := range items {
+		out = append(out, sourceCloseItemsJSON{SourceID: c.SourceID, SourceName: c.SourceName,
+			UnmatchedRows:         newCloseItemsJSON(c.UnmatchedRows, c.OldestUnmatchedAt, now),
+			OpenSettlementBatches: newCloseItemsJSON(c.OpenBatches, c.OldestOpenBatchAt, now)})
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"as_of": asOf.UTC(), "generated_at": now, "clear": len(out) == 0, "data": out,
+	})
+}
+
 func (s *Server) listDiscrepancies(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := tenant(w, r)
 	if !ok {

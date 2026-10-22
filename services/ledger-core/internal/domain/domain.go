@@ -248,6 +248,10 @@ type Account struct {
 	// Transit marks an account whose postings make up the transit of the
 	// movements that tag them (ADR-019). Set at creation, never changed.
 	Transit bool `json:"transit"`
+	// Suspense marks an account that parks money not yet identified
+	// (unidentified deposits). The period close checklist reports the age of
+	// its balance (6.19). It changes nothing else.
+	Suspense bool `json:"suspense"`
 	// FreezeMode, FreezeReason and FreezeCaseRef describe the freeze in force;
 	// all three are empty unless Status is frozen. A freeze made with a bare
 	// PATCH has mode all and no reason.
@@ -797,6 +801,7 @@ type AccountUpdate struct {
 	AllowNegative *bool
 	FundClass     *FundClass
 	Liquidity     *Liquidity
+	Suspense      *bool
 }
 
 // Apply returns the account with u applied and whether anything changed.
@@ -829,6 +834,9 @@ func (a Account) Apply(u AccountUpdate, balances []Balance) (Account, bool, erro
 	if u.Liquidity != nil {
 		next.Liquidity = *u.Liquidity
 	}
+	if u.Suspense != nil {
+		next.Suspense = *u.Suspense
+	}
 	if next.Status != a.Status {
 		// A bare status change is a freeze of everything with no reason, or
 		// the end of any freeze; modes and reasons come from Freeze.
@@ -837,7 +845,8 @@ func (a Account) Apply(u AccountUpdate, balances []Balance) (Account, bool, erro
 			next.FreezeMode = FreezeAll
 		}
 	}
-	if next.Status == a.Status && next.AllowNegative == a.AllowNegative && next.FundClass == a.FundClass && next.Liquidity == a.Liquidity {
+	if next.Status == a.Status && next.AllowNegative == a.AllowNegative && next.FundClass == a.FundClass && next.Liquidity == a.Liquidity &&
+		next.Suspense == a.Suspense {
 		return a, false, nil
 	}
 	if err := CheckLiquidity(a.Type, next.Liquidity); err != nil {

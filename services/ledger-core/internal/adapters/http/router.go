@@ -73,6 +73,7 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("POST /v1/periods", write(http.HandlerFunc(h.createPeriod)))
 	api.Handle("GET /v1/periods", read(http.HandlerFunc(h.listPeriods)))
 	api.Handle("PATCH /v1/periods/{id}", write(http.HandlerFunc(h.transitionPeriod)))
+	api.Handle("GET /v1/periods/{id}/close-checklist", read(http.HandlerFunc(h.periodChecklist)))
 
 	// Adjustment requests (maker-checker): every adjustment goes through them.
 	api.Handle("POST /v1/adjustment-requests", write(http.HandlerFunc(h.createAdjustmentRequest)))

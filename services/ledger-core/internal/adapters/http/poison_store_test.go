@@ -136,7 +136,10 @@ func (poisonStore) CreatePeriod(_ context.Context, p domain.AccountingPeriod) (r
 func (poisonStore) ListPeriods(context.Context, uuid.UUID, uuid.UUID, app.Page) (r0 []domain.AccountingPeriod, err error) {
 	return r0, errPoison
 }
-func (poisonStore) TransitionPeriod(context.Context, uuid.UUID, uuid.UUID, domain.PeriodStatus, time.Time) (r0 domain.AccountingPeriod, err error) {
+func (poisonStore) TransitionPeriod(context.Context, uuid.UUID, uuid.UUID, domain.PeriodTransition, time.Time) (r0 domain.AccountingPeriod, r1 *domain.PeriodChecklist, err error) {
+	return r0, r1, errPoison
+}
+func (poisonStore) PeriodChecklist(context.Context, uuid.UUID, uuid.UUID, time.Time) (r0 domain.PeriodChecklist, err error) {
 	return r0, errPoison
 }
 func (poisonStore) SetMetadataPolicy(context.Context, uuid.UUID, uuid.UUID, domain.MetadataPolicy) (r0 domain.Ledger, err error) {

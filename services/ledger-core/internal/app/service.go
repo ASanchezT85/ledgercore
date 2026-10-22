@@ -166,6 +166,7 @@ type CreateAccountInput struct {
 	FundClass     *domain.FundClass // nil: domain.DefaultFundClass(Type)
 	Liquidity     *domain.Liquidity // nil: domain.LiquidityLiquid
 	Transit       bool              // ADR-019: a transit account, fixed at creation
+	Suspense      bool              // 6.19: parks unidentified money
 	Metadata      map[string]string
 }
 
@@ -228,6 +229,7 @@ func (s *Service) CreateAccount(ctx context.Context, tenantID uuid.UUID, in Crea
 		FundClass:     fundClass,
 		Liquidity:     liquidity,
 		Transit:       in.Transit,
+		Suspense:      in.Suspense,
 		Metadata:      in.Metadata,
 		CreatedAt:     s.now(),
 	}
@@ -251,6 +253,7 @@ type UpdateAccountInput struct {
 	AllowNegative *bool
 	FundClass     *domain.FundClass // customer | own
 	Liquidity     *domain.Liquidity // liquid | claim (claim: assets only)
+	Suspense      *bool
 }
 
 // UpdateAccount changes an account's status, overdraft policy and/or fund
@@ -262,8 +265,8 @@ type UpdateAccountInput struct {
 // Naturally idempotent: the request states the target values, so a retry
 // finds them already applied and is a no-op that emits nothing.
 func (s *Service) UpdateAccount(ctx context.Context, tenantID, id uuid.UUID, in UpdateAccountInput) (domain.Account, error) {
-	if in.Status == nil && in.AllowNegative == nil && in.FundClass == nil && in.Liquidity == nil {
-		return domain.Account{}, fmt.Errorf("%w: at least one of status, allow_negative, fund_class, liquidity is required", ErrValidation)
+	if in.Status == nil && in.AllowNegative == nil && in.FundClass == nil && in.Liquidity == nil && in.Suspense == nil {
+		return domain.Account{}, fmt.Errorf("%w: at least one of status, allow_negative, fund_class, liquidity, suspense is required", ErrValidation)
 	}
 	if in.Liquidity != nil && !in.Liquidity.Valid() {
 		return domain.Account{}, fmt.Errorf("%w: liquidity must be liquid or claim", ErrValidation)
@@ -279,6 +282,7 @@ func (s *Service) UpdateAccount(ctx context.Context, tenantID, id uuid.UUID, in 
 		AllowNegative: in.AllowNegative,
 		FundClass:     in.FundClass,
 		Liquidity:     in.Liquidity,
+		Suspense:      in.Suspense,
 	}, s.now())
 }
 
@@ -653,11 +657,29 @@ func (s *Service) ListPeriods(ctx context.Context, tenantID, ledgerID uuid.UUID,
 // hard_closed). Naturally idempotent: the request states the target status,
 // so a retry is a no-op. Going back, including reopening a hard close, is
 // refused (domain.ErrPeriodBackward).
-func (s *Service) TransitionPeriod(ctx context.Context, tenantID, id uuid.UUID, to domain.PeriodStatus) (domain.AccountingPeriod, error) {
-	if !to.Valid() {
-		return domain.AccountingPeriod{}, fmt.Errorf("%w: status must be one of open|soft_closed|hard_closed", ErrValidation)
+//
+// A closed period answers with its close checklist (6.19). A hard close that
+// would strand pending adjustment requests dated in the period is refused
+// (domain.ErrPeriodPendingAdjustments) unless Force carries a Reason, which
+// the period.transition audit row records.
+func (s *Service) TransitionPeriod(ctx context.Context, tenantID, id uuid.UUID, t domain.PeriodTransition) (domain.AccountingPeriod, *domain.PeriodChecklist, error) {
+	if !t.To.Valid() {
+		return domain.AccountingPeriod{}, nil, fmt.Errorf("%w: status must be one of open|soft_closed|hard_closed", ErrValidation)
 	}
-	return s.store.TransitionPeriod(ctx, tenantID, id, to, s.now())
+	if t.Force != (t.Reason != "") || len(t.Reason) > MaxCloseOverrideReason || (t.Force && strings.TrimSpace(t.Reason) == "") {
+		return domain.AccountingPeriod{}, nil, fmt.Errorf("%w: force requires a reason of 1-%d characters, and a reason requires force", ErrValidation, MaxCloseOverrideReason)
+	}
+	return s.store.TransitionPeriod(ctx, tenantID, id, t, s.now())
+}
+
+// MaxCloseOverrideReason bounds the reason a forced hard close must carry.
+const MaxCloseOverrideReason = 1024
+
+// PeriodChecklist reports what is still open for a period: movements in
+// transit or in flight, transit residuals, active holds, pending adjustment
+// requests dated in it, suspense balances and coverage gaps (6.19, ADR-029).
+func (s *Service) PeriodChecklist(ctx context.Context, tenantID, id uuid.UUID) (domain.PeriodChecklist, error) {
+	return s.store.PeriodChecklist(ctx, tenantID, id, s.now())
 }
 
 // ---- Adjustment requests (maker-checker) --------------------------------------------

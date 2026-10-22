@@ -57,6 +57,11 @@ cualquiera: POST /v1/adjustment-requests/{id}/execute  -> 201 transacción (post
   misma transacción con `X-Idempotent-Replay: true`. Si la transacción se
   rechaza (p. ej. el periodo pasó a `hard_closed` después de aprobar) la
   solicitud sigue `approved` y se puede cancelar.
+- **Cierre del periodo:** un hard close no deja varada una solicitud
+  `pending` o `approved` fechada en el periodo: responde 409
+  `period_pending_adjustments`, salvo `force: true` con `reason` auditado
+  (6.19, [ADR-029](adr/ADR-029-period-close-checklist.md)). El checklist de
+  cierre (`GET /v1/periods/{id}/close-checklist`) las lista antes.
 - **Rechazar / cancelar:** `pending` → `rejected`; `pending` o `approved` →
   `cancelled`. Ambos finales. Detener una solicitud no mueve dinero, por eso
   no pide un segundo actor.
