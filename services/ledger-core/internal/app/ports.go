@@ -80,6 +80,11 @@ type Store interface {
 	// with a ledger.account.updated outbox event. An update that changes
 	// nothing returns the account untouched and emits nothing.
 	UpdateAccount(ctx context.Context, tenantID, id uuid.UUID, u domain.AccountUpdate, now time.Time) (domain.Account, error)
+	// FreezeSubtree applies c to the account and every account under its path
+	// in one database transaction, locked in id order, with one audit row and
+	// one ledger.account.updated event per account that changed. It returns
+	// the subtree after the change.
+	FreezeSubtree(ctx context.Context, tenantID, id uuid.UUID, c domain.FreezeChange, now time.Time) ([]domain.Account, error)
 	GetBalances(ctx context.Context, tenantID, accountID uuid.UUID) (domain.Account, []domain.Balance, error)
 	ListEntries(ctx context.Context, tenantID, accountID uuid.UUID, asset string, page Page) ([]domain.Entry, error)
 
