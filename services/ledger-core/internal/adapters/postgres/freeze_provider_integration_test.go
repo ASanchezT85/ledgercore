@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -228,6 +229,10 @@ func TestFreezeProviderIsAtomic(t *testing.T) {
 	accts := []domain.Account{z.custody, z.receivable, z.payable}
 	ctx := context.Background()
 
+	// A FOR UPDATE can starve behind an unbroken stream of FOR SHARE payments (a
+	// hot account), so new payments pause while the freeze is pending; the ones
+	// already in flight still race it.
+	var freezing atomic.Bool
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -248,6 +253,9 @@ func TestFreezeProviderIsAtomic(t *testing.T) {
 					return
 				default:
 				}
+				for freezing.Load() {
+					time.Sleep(time.Millisecond)
+				}
 				_, _, err := s.CreateTransaction(ctx, move(f, domain.TransactionPosted, f.cash, a, 1))
 				switch {
 				case err == nil:
@@ -258,10 +266,6 @@ func TestFreezeProviderIsAtomic(t *testing.T) {
 					note("payment: " + err.Error())
 					return
 				}
-				// Payments hold the account rows FOR SHARE and a FOR UPDATE can
-				// starve behind a stream of them that never leaves a gap; real
-				// traffic has gaps, so the test leaves one.
-				time.Sleep(time.Millisecond)
 			}
 		}()
 	}
@@ -288,7 +292,10 @@ func TestFreezeProviderIsAtomic(t *testing.T) {
 	time.Sleep(150 * time.Millisecond)
 	freezeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if _, err := s.FreezeProvider(freezeCtx, f.tenantID, f.ledger.ID, "psp_z", freezeAll("race"), time.Now().UTC()); err != nil {
+	freezing.Store(true)
+	_, err := s.FreezeProvider(freezeCtx, f.tenantID, f.ledger.ID, "psp_z", freezeAll("race"), time.Now().UTC())
+	freezing.Store(false)
+	if err != nil {
 		close(stop)
 		wg.Wait()
 		t.Fatalf("FreezeProvider under load: %v", err)

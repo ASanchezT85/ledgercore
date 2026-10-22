@@ -161,6 +161,16 @@ races payments against custody, receivable and payable and checks no account of
 the provider is seen frozen while a sibling is not, and nothing commits after the
 call returns.
 
+**Known limit: a freeze waits behind unbroken traffic.** Movements hold the
+account rows `FOR SHARE`, and PostgreSQL lets new share lockers join without
+queueing behind a waiting `FOR UPDATE`. A freeze (holder or provider) on an
+account that receives an unbroken stream of postings can therefore wait longer
+than the traffic has gaps; it never commits a half-frozen state, it only waits.
+The race tests pause new payments while the freeze is pending for that reason
+(the ones in flight still race it). Not solved yet: a fix has to make movements
+queue behind a pending freeze (a table-level or intent lock), which changes the
+hot path, so it is left as a follow-up to 6.17 and 6.26.
+
 ## Concurrent reversals
 
 Reversing sets `transactions.status` to `reversed` conditionally on it still
