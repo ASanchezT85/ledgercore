@@ -73,6 +73,9 @@ func NewHandler(svc *app.Service, pool *pgxpool.Pool, jwksURL string, authDisabl
 		AuthDisabled:     authDisabled,
 		ExpectedIssuer:   ident.DefaultIssuer,
 		ExpectedAudience: ident.AudienceReconciliation,
+		// The CSV import is the one route with a body above 1 MiB; a signed
+		// request has to be buffered to hash it.
+		MaxSignedBodyBytes: maxImportBytes,
 	})
 
 	root := http.NewServeMux()

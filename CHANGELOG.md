@@ -31,6 +31,40 @@ breaking change; each one is listed here explicitly.
   Migration `0006` deletes every open session. **Breaking**: everyone enrols at
   their next login; API-key integrations are unaffected (`POST /v1/auth/token`).
   See [ADR-022](docs/adr/ADR-022-mandatory-totp-second-factor.md).
+
+- **Integrations sign every request with an API credential (key + secret)**
+  (roadmap 7.6, [ADR-023](docs/adr/ADR-023-signed-requests-with-api-credentials.md)).
+  One value was enough to obtain a token and the token was enough to move money;
+  now the secret never travels and each request carries
+  `X-Api-Key`, `X-Timestamp`, `X-Nonce` and `X-Signature`
+  (HMAC-SHA256 over method, host, path, **query**, key id, timestamp, nonce,
+  `Idempotency-Key` and the body hash). ledger-core, reconciliation and webhooks
+  accept a signed request through the shared `libs/go/ident` middleware, which asks
+  identity to verify it (identity is the only process that ever opens the secret;
+  nothing is cached, so revocation and expiry are immediate; if identity cannot be
+  reached the request fails closed with `503`). A credential is sealed to one
+  environment — a `sandbox` credential is refused by production
+  (`LEDGERCORE_API_ENVIRONMENT`, `environment_mismatch`) —, has closed scopes,
+  expires (180 days by default) and rotates with an overlap window. New stable
+  errors: `signature_missing`, `signature_invalid`, `timestamp_skew`,
+  `nonce_reused`, `credential_expired`, `credential_revoked`,
+  `environment_mismatch`, `legacy_credential_retired`
+  ([catalog](docs/errores-api.md)). All four OpenAPI documents describe the
+  `signedRequest` scheme and the headers; the TypeScript and PHP SDKs sign
+  automatically when configured with a key and a secret and share the normative
+  vectors in `contracts/test-vectors/request-signatures.json`; the console's
+  Developers page creates credentials (the secret is shown once) and rotates
+  them. **Operators**: every service needs the same `LEDGERCORE_INTERNAL_TOKEN`
+  (and `LEDGERCORE_MASTER_KEY` in identity) for signed requests to work, and a
+  production deployment should set `LEDGERCORE_API_ENVIRONMENT=live`.
+  **Transition of the old `lk_…` keys**: accepted until **2027-02-01** with a
+  `Deprecation: true` / `Sunset` response header and a `deprecated api key used`
+  warning in the log; from that date (or earlier with
+  `LEDGERCORE_LEGACY_API_KEYS=deny`) they answer `401 legacy_credential_retired`.
+  Migrate by creating a credential and giving the SDK `apiKey` + `apiSecret`.
+  Unauthenticated requests are still `401 unauthorized` (the message now names
+  both ways in). `examples/demo-data.sh` and `golden-scenarios.sh` still use the
+  old key until their own migration.
 - **Console: the two-factor screens** (7.3). After the password, `/login/2fa`
   asks identity what to show: first-time enrolment (QR drawn in the browser with
   `uqr`, pinned, no network call; the secret as text as an alternative; a
@@ -154,8 +188,7 @@ breaking change; each one is listed here explicitly.
   `signature_nonces` is the replay guard, so it holds across replicas), revoked
   / expired / wrong-environment states revealed only to a valid signer. The
   scheme lives in `libs/go/reqsig`; the normative test vectors are in
-  `contracts/test-vectors/request-signatures.json`. The other services start
-  accepting signed requests in the next release step.
+  `contracts/test-vectors/request-signatures.json`.
 
 - **`hold_id` on `POST /v1/posting-events`** (roadmap 6.1). An event can settle
   an active hold, as `hold_id` does on `POST /v1/transactions`: the rule's
