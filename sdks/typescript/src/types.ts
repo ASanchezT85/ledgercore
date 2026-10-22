@@ -13,6 +13,12 @@ export type TransactionStatus = "draft" | "posted" | "reversed" | "discarded";
 export type AccountType = "asset" | "liability" | "equity" | "revenue" | "expense";
 export type AccountStatus = "active" | "frozen" | "closed";
 export type HoldStatus = "active" | "captured" | "released" | "expired";
+/**
+ * Which postings a frozen account refuses, read against each posting's
+ * direction: `debits` refuses DEBIT postings (on a wallet, the money going out)
+ * and accepts CREDIT ones; `credits` is the opposite; `all` refuses both.
+ */
+export type FreezeMode = "all" | "debits" | "credits";
 export type FundClass = "customer" | "own";
 /** `claim` assets may take years to collect; they never back customer liabilities. */
 export type Liquidity = "liquid" | "claim";
@@ -120,6 +126,10 @@ export interface Account {
   allow_negative: boolean;
   fund_class: FundClass;
   liquidity: Liquidity;
+  /** The freeze in force; only present while `status` is `frozen`. A bare PATCH freezes with mode `all` and no reason. */
+  freeze_mode?: FreezeMode;
+  freeze_reason?: string;
+  freeze_case_ref?: string;
   /** A transit account (ADR-019); see `AccountCreateParams.transit`. */
   transit: boolean;
   /** False for a parent account (others live under its name): it rejects postings and holds. */
@@ -153,6 +163,23 @@ export interface AccountUpdateParams {
   allow_negative?: boolean;
   fund_class?: FundClass;
   liquidity?: Liquidity;
+}
+
+/** Body of `POST /v1/accounts/{id}/freeze`. */
+export interface AccountFreezeParams {
+  /** Defaults to `all`. */
+  mode?: FreezeMode;
+  /** Required, 1-1024 characters. */
+  reason: string;
+  /** Optional case or ticket number, up to 128 characters. */
+  case_ref?: string;
+}
+
+/** Body of `POST /v1/accounts/{id}/unfreeze`. */
+export interface AccountUnfreezeParams {
+  /** Required, 1-1024 characters. */
+  reason: string;
+  case_ref?: string;
 }
 
 export interface Balance {

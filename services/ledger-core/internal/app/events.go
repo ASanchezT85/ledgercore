@@ -145,7 +145,13 @@ type AccountUpdatedEvent struct {
 	PreviousFundClass     string    `json:"previous_fund_class"`
 	Liquidity             string    `json:"liquidity"`
 	PreviousLiquidity     string    `json:"previous_liquidity"`
-	UpdatedAt             time.Time `json:"updated_at"`
+	// FreezeMode and PreviousFreezeMode are set while the account is frozen
+	// (6.17); Reason and CaseRef only on a change made by freeze/unfreeze.
+	FreezeMode         string    `json:"freeze_mode,omitempty"`
+	PreviousFreezeMode string    `json:"previous_freeze_mode,omitempty"`
+	Reason             string    `json:"reason,omitempty"`
+	CaseRef            string    `json:"case_ref,omitempty"`
+	UpdatedAt          time.Time `json:"updated_at"`
 }
 
 // NewAccountUpdatedEvent builds the payload from the account before and after
@@ -162,6 +168,8 @@ func NewAccountUpdatedEvent(before, after domain.Account, updatedAt time.Time) A
 		PreviousFundClass:     string(before.FundClass),
 		Liquidity:             string(after.Liquidity),
 		PreviousLiquidity:     string(before.Liquidity),
+		FreezeMode:            string(after.FreezeMode),
+		PreviousFreezeMode:    string(before.FreezeMode),
 		UpdatedAt:             updatedAt,
 	}
 }

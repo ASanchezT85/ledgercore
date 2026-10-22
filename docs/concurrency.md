@@ -24,6 +24,7 @@ isolation level.
 | Two payments against the same funds | Row lock taken by the balance write, checked on the figures it returned |
 | Two transfers between the same accounts in opposite directions | Balance rows always locked in `(account_id, asset)` order |
 | A movement and a freeze/close of one of its accounts | Account row: `FOR SHARE` by the movement, `FOR UPDATE` by the status change |
+| A movement and the freeze of a whole holder (`POST /v1/accounts/{id}/freeze`) | Ledger `FOR KEY SHARE`, then every account of the subtree `FOR UPDATE` in id order — one transaction, so no movement commits between the first leaf and the last |
 | Two reversals of one transaction | Conditional update on `transactions.status` |
 | Unbalanced write from any path | Deferred constraint trigger at `COMMIT` |
 | Event published without its state change | Same-transaction outbox insert |
@@ -141,6 +142,16 @@ a share-locked posting; a close waits for an in-flight deposit and then refuses
 with `conflict`; a payment and a hold that arrive during a freeze wait and are
 rejected with `account_inactive`. Removing either lock makes the matching
 subtest fail.
+
+**A holder's subtree (6.17).** `POST /v1/accounts/{id}/freeze` (and `/unfreeze`)
+takes the same two locks as a single-account change, over the account and every
+account under its path: the ledger `FOR KEY SHARE` first (a leaf created
+meanwhile waits for it, so none appears mid-freeze), then the account rows
+`FOR UPDATE` in id order, the order a movement share-locks them. Movements
+therefore wait or see the whole freeze, never a half-frozen holder.
+`TestFreezeSubtreeIsAtomic` runs payments against two leaves and two readers
+that look for one leaf frozen while its sibling is not, and checks nothing
+commits after the call returns.
 
 ## Concurrent reversals
 
