@@ -9,6 +9,12 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Custody screen: positions per ledger and FX position** (console, roadmap
+  6.8). `/providers` shows the provider positions of the selected ledger with
+  a switch to the consolidated view of every ledger of the tenant (6.23), and
+  an FX position card (6.16) that values the conversion accounts and customer
+  funds in a reporting asset with the quote ids the user enters.
+
 - **FX position report and valuation in a reporting asset** (ledger-core,
   roadmap 6.16). `GET /v1/ledgers/{id}/fx-position` reports, per asset, the net
   of the ledger's conversion accounts (the open position) next to the customer
