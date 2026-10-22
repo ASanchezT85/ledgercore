@@ -155,6 +155,50 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **IP allow-list per API credential** (identity + the shared auth middleware,
+  roadmap 7.7). A credential carries `allowed_cidrs` (IPv4 and IPv6, up to 50, a
+  bare address is a /32 or /128) and an `ip_mode`: `observe` lets a request from
+  outside the list through and counts the address; `enforce` answers
+  `403 ip_not_allowed`. An empty list still means any address. A `live`
+  credential created with a list is born in `enforce`, any other in `observe`
+  (`allowed_cidrs` and `ip_mode` are accepted by `POST /v1/api-credentials` and
+  the admin create; rotation copies them). `PUT /v1/api-credentials/{id}/ip-allowlist`
+  edits list and mode, `GET /v1/api-credentials/{id}/ip-events` lists the last
+  50 addresses seen outside the list with a hit counter. The check is in
+  identity's verification (after the HMAC, before the nonce is consumed), so it
+  covers ledger-core, reconciliation and webhooks. The client address is the TCP
+  peer; `X-Forwarded-For` is read only when the peer is in the new
+  `LEDGERCORE_TRUSTED_PROXIES` (IPs/CIDRs), walking it from the right to the
+  first untrusted hop, so a forged header never counts. Audited:
+  `api_credential.ip_allowlist.update` and, per refusal,
+  `api_credential.ip_rejected` with `ip_not_allowed`. Migration `0009`
+  (`ip_mode`, `api_credential_ip_events`, RLS). The Developers page edits the
+  list, switches the mode and shows the last addresses; both SDKs know the new
+  code. The sandbox overlay trusts the compose network's private ranges as
+  proxies.
+
+- **Onboarding with verification before operating** (roadmap 7.4, identity,
+  [ADR-024](docs/adr/ADR-024-onboarding-state-machine.md)). A company or a person
+  signs up with `POST /v1/onboarding/accounts` (kind, legal name, tax id, country,
+  region, city, address, postal code normalized per country, phone in E.164;
+  validated on the server, no KYC) and the account walks a state machine —
+  `registered → email_verified → mfa_enrolled → sandbox → under_review →
+  approved | rejected`, plus `approved ⇄ suspended` — with every transition in the
+  audit log (`account.register`, `account.status_changed`, `verification.*`). Email
+  and phone are checked with one-time 6-digit codes (hash only, 10 minutes, 5
+  attempts, one code per 60 s and 5 per hour, a new code revokes the old one);
+  `LogSMS` sits behind a new `SMSSender` interface like `LogMailer` does for
+  email, no real provider. **Decision D1:** with email, authenticator and phone
+  verified the account gets **sandbox** credentials; **live** credentials, live
+  signed requests and the live console token exist only once the account is
+  `approved` — enforced when a credential or legacy key is created or rotated and
+  on every signature verification, and fail-closed for a tenant with no record.
+  New: `GET /v1/onboarding`, `POST /v1/onboarding/{email/verify,email/resend,
+  phone/send,phone/verify,review}`; the session gains `account_status`. Migration
+  `0008` backfills existing tenants (no TTL → `approved`, public sandbox →
+  `sandbox`). Opt-in with `LEDGERCORE_ONBOARDING=true` (on in the dev compose
+  stack). Until 7.9 and an SMS provider the codes are written to the service log.
+
 - **Freezing a holder atomically, with modes, a reason and a case reference**
   (ledger-core, roadmap 6.17, [ADR-020](docs/adr/ADR-020-one-wallet-provider-exposure.md) section 4).
   `POST /v1/accounts/{id}/freeze` freezes the account **and every account under

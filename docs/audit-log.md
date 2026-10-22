@@ -34,6 +34,9 @@ siguen sin auditarse.
 | identity | `2fa.failed` | código TOTP o de recuperación malo en `verify`, `enrollment/confirm` o `recovery-codes` (también cuenta en el bloqueo progresivo; los intentos bloqueados por la espera no dejan fila) | `user:<id>` | — → reason (`bad_totp`, `bad_recovery_code`) |
 | identity | `2fa.recovery_used` | `POST /v1/auth/2fa/verify` con un código de recuperación correcto | `user:<id>` | — → códigos restantes |
 | identity | `2fa.recovery_regenerated` | `POST /v1/auth/2fa/recovery-codes` | `user:<id>` | — → número de códigos |
+| identity | `account.register` | alta de una cuenta (`POST /v1/onboarding/accounts`) | `user:<id>` del owner | — → status `registered`, tipo y país (sin email, teléfono ni dirección) |
+| identity | `account.status_changed` | cada paso de la máquina de estados de la cuenta (7.4): verificaciones, solicitud de revisión, decisiones del back office | `user:<id>` · `system` · `operator` | status anterior → status nuevo (+ `reason` cuando lo hay). Recurso: la cuenta (= tenant) |
+| identity | `verification.code_sent` / `verification.verified` / `verification.exhausted` | un código de correo o teléfono enviado, aceptado, o muerto tras 5 intentos | `user:<id>` · `system` | canal (`email`/`phone`); nunca el código ni el destino |
 | identity | `2fa.reset` | `DELETE /v1/users/{id}/2fa`; borra autenticador, códigos y sesiones del usuario | `user:<id>` de quien resetea | — → si tenía autenticador, sesiones cerradas. El recurso es el usuario reseteado |
 | identity | `logout` | `POST /v1/auth/logout` | `user:<id>` | — |
 | identity | `password.reset_requested` | `POST /v1/auth/password/forgot` de una cuenta activa | `user:<id>` | — |

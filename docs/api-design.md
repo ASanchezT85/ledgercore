@@ -217,7 +217,10 @@ canonical = "LC1-HMAC-SHA256"  \n METHOD  \n host  \n path  \n query  \n api_key
 What the server guarantees: the key id decides the tenant, the environment and
 the scopes (closed by default; a credential is created with the list it needs);
 a `sandbox` credential is refused by production and the other way round
-(`environment_mismatch`); revocation and expiry are read from the database on
+(`environment_mismatch`); a credential may carry an IP allow-list (IPv4/IPv6
+CIDRs) in `observe` mode (the address is only counted) or `enforce` mode
+(`403 ip_not_allowed`), judged on the TCP peer or, behind a configured trusted
+proxy, the client address it reports; revocation and expiry are read from the database on
 every request; a nonce is accepted once per credential, across every service and
 replica; if identity cannot be reached the request is refused with `503`, never
 accepted unverified. A retry after a timeout is a **new** request: new nonce, new
@@ -225,12 +228,21 @@ timestamp, same `Idempotency-Key` for operations that move money. Rotate with
 `POST /v1/api-credentials/{id}/rotate`: the old pair keeps working during an
 overlap window (24 h by default). Errors: `signature_missing`, `signature_invalid`,
 `timestamp_skew`, `nonce_reused`, `credential_expired`, `credential_revoked`,
-`environment_mismatch` ([catalog](errores-api.md)).
+`environment_mismatch`, `ip_not_allowed` ([catalog](errores-api.md)).
 
 Console users (people) do not sign: they sign in with email and password and the
 console uses a 15-minute JWT minted from their session
 ([ADR-021](adr/ADR-021-console-users-and-sessions.md)). Services validate it
 against identity's JWKS.
+
+**Which environments an account may use** depends on its onboarding status
+([ADR-024](adr/ADR-024-onboarding-state-machine.md)): sandbox credentials once
+email, authenticator and phone are verified, **live credentials only after the
+LedgerCore back office approves the account**. Asking for a credential of an
+environment the account has not earned is `403 forbidden` with
+`account_not_verified` / `account_not_approved` in the message, and a live
+credential of an account that stops being approved (suspended) is refused at
+signature verification.
 
 **The old `lk_…` API keys** (exchanged for a bearer token at `POST /v1/auth/token`,
 [ADR-006](adr/ADR-006-auth-by-token-exchange.md)) are deprecated: until
