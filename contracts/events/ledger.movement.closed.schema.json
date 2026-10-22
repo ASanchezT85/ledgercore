@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://contracts.ledgercore.dev/events/ledger.movement.closed.schema.json",
   "title": "LedgerMovementClosed",
-  "description": "Payload of ledger.movement.closed: a staged movement became terminal (ADR-019 section 4). transit_residual lists, per asset, the transit the movement still held at the close; an empty list means it held none (I-14). A non-empty residual is what reconciliation turns into a movement_transit_residual exception; ledger.movement.transit_cleared resolves it.",
+  "description": "Payload of ledger.movement.closed: a staged movement became terminal (ADR-019 section 4). transit_residual lists, per asset, the transit the movement still held at the close; an empty list means it held none (I-14). A non-empty residual is what reconciliation turns into a movement_transit_residual exception; ledger.movement.transit_cleared resolves it. stale_at is present when ledger.movement.stale went out for the movement before it closed; reconciliation resolves its movement_stale exception.",
   "type": "object",
   "required": [
     "movement_id",
@@ -48,6 +48,11 @@
     "closed_at": {
       "type": "string",
       "format": "date-time"
+    },
+    "stale_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the movement was reported stale (ADR-019 section 8). Absent when it never was."
     }
   },
   "additionalProperties": false,

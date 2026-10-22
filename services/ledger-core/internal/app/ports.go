@@ -36,6 +36,12 @@ type HoldRef struct {
 	ID       uuid.UUID
 }
 
+// MovementRef names a movement across tenants (the stale sweeper's work list).
+type MovementRef struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
 // AccountFilter narrows account listings.
 type AccountFilter struct {
 	LedgerID *uuid.UUID
@@ -78,6 +84,8 @@ type Store interface {
 	SetFXPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, require bool) (domain.Ledger, error)
 	// SetLossAllocation sets loss_allocation the same way (ADR-020 §6).
 	SetLossAllocation(ctx context.Context, tenantID, ledgerID uuid.UUID, rule domain.LossAllocation) (domain.Ledger, error)
+	// SetMovementPolicy sets stale_movement_after the same way (ADR-019 §8).
+	SetMovementPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, staleAfter time.Duration) (domain.Ledger, error)
 	// ProviderExposureData reads the ledger and its per-account posted sums,
 	// now or asOf, with the fund_class and liquidity in force then: the input
 	// of the exposure views (ADR-020).
@@ -137,6 +145,12 @@ type Store interface {
 	PublishBackingBreaks(ctx context.Context, tenantID, ledgerID uuid.UUID, breaks []domain.BackingBreak, now time.Time) error
 	// ExpireHold moves one due hold to expired; false when it is no longer due.
 	ExpireHold(ctx context.Context, tenantID, id uuid.UUID, now time.Time) (bool, error)
+	// DueStaleMovements lists open movements past their ledger's
+	// stale_movement_after and not yet reported, across tenants (ADR-019 §8).
+	DueStaleMovements(ctx context.Context, now time.Time, limit int) ([]MovementRef, error)
+	// MarkMovementStale reports one due movement stale; false when it no
+	// longer is due.
+	MarkMovementStale(ctx context.Context, tenantID, id uuid.UUID, now time.Time) (bool, error)
 
 	// TrialBalance reports the current state (from account_balances) when
 	// asOf is nil, or reconstructs the historical state by aggregating

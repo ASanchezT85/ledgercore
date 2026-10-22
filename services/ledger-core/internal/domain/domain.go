@@ -214,7 +214,10 @@ type Ledger struct {
 	// (ADR-020 §6). Empty means never configured: there is no default, and the
 	// owner matrix is refused until it is set.
 	LossAllocation LossAllocation `json:"loss_allocation,omitempty"`
-	CreatedAt      time.Time      `json:"created_at"`
+	// StaleMovementAfter is how long a movement may stay open before the
+	// sweeper reports it stale (ADR-019 §8). Zero turns the check off.
+	StaleMovementAfter time.Duration `json:"stale_movement_after,omitempty"`
+	CreatedAt          time.Time     `json:"created_at"`
 }
 
 // Account holds balances per asset and receives postings.

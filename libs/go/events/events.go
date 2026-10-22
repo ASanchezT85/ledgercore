@@ -37,6 +37,9 @@ const (
 	// TopicMovementTransitCleared: writes at stage correct brought a closed
 	// movement's transit residual back to zero.
 	TopicMovementTransitCleared = "ledger.movement.transit_cleared"
+	// TopicMovementStale: a movement stayed open past its ledger's
+	// stale_movement_after (ADR-019 §8). Sent once per movement.
+	TopicMovementStale = "ledger.movement.stale"
 	TopicDiscrepancyDetected    = "recon.discrepancy.detected"
 	// TopicTenantExpired announces that a sandbox tenant passed its TTL.
 	// Every service owning tenant data consumes it and purges its schema.

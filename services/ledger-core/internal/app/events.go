@@ -80,6 +80,24 @@ type MovementClosedEvent struct {
 	Outcome         string       `json:"outcome"`
 	TransitResidual []EventMoney `json:"transit_residual"`
 	ClosedAt        time.Time    `json:"closed_at"`
+	// StaleAt is set when ledger.movement.stale went out for the movement
+	// before it closed, so reconciliation can resolve that exception even
+	// when the close overtakes the stale event.
+	StaleAt *time.Time `json:"stale_at,omitempty"`
+}
+
+// MovementStaleEvent is the payload of ledger.movement.stale: the movement is
+// still open after its ledger's stale_movement_after (ADR-019 §8).
+type MovementStaleEvent struct {
+	MovementID uuid.UUID `json:"movement_id"`
+	LedgerID   uuid.UUID `json:"ledger_id"`
+	Type       string    `json:"type"`
+	Reference  string    `json:"reference"`
+	Status     string    `json:"status"`
+	OpenedAt   time.Time `json:"opened_at"`
+	// StaleAfterSeconds is the ledger's stale_movement_after at the sweep.
+	StaleAfterSeconds int64     `json:"stale_after_seconds"`
+	StaleAt           time.Time `json:"stale_at"`
 }
 
 // MovementTransitClearedEvent is the payload of

@@ -951,6 +951,71 @@ func (s *Service) RunHoldSweeper(ctx context.Context, interval time.Duration) {
 	}
 }
 
+// StaleSweepBatch caps the movements one stale sweep pass reports.
+// ponytail: one batch per tick, oldest first; a backlog drains over several ticks.
+const StaleSweepBatch = 500
+
+// MaxStaleMovementAfter bounds stale_movement_after: past ten years the check
+// means nothing, and the bound keeps the interval far from overflow.
+const MaxStaleMovementAfter = 10 * 365 * 24 * time.Hour
+
+// SetMovementPolicy sets a ledger's stale_movement_after (ADR-019 §8): zero
+// turns the check off; otherwise whole seconds, at least one minute.
+func (s *Service) SetMovementPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, staleAfter time.Duration) (domain.Ledger, error) {
+	if staleAfter != 0 && (staleAfter < time.Minute || staleAfter > MaxStaleMovementAfter || staleAfter%time.Second != 0) {
+		return domain.Ledger{}, fmt.Errorf("%w: stale_movement_after must be whole seconds between 1m and 87600h, or null", ErrValidation)
+	}
+	return s.store.SetMovementPolicy(ctx, tenantID, ledgerID, staleAfter)
+}
+
+// SweepStaleMovements runs one pass of the stale sweeper (ADR-019 §8): every
+// open movement past its ledger's stale_movement_after, not reported yet, gets
+// stale_at and one ledger.movement.stale, each in its own tenant transaction.
+// A movement that fails is logged and retried on the next pass. Returns how
+// many movements this pass reported.
+func (s *Service) SweepStaleMovements(ctx context.Context) (int, error) {
+	now := s.now()
+	due, err := s.store.DueStaleMovements(ctx, now, StaleSweepBatch)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, ref := range due {
+		ok, err := s.store.MarkMovementStale(ctx, ref.TenantID, ref.ID, now)
+		if err != nil {
+			if ctx.Err() != nil {
+				return n, ctx.Err()
+			}
+			slog.Error("stale movement check failed", "tenant_id", ref.TenantID, "movement_id", ref.ID, "error", err)
+			continue
+		}
+		if ok {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// RunStaleSweeper sweeps immediately and then on every tick until ctx is done.
+func (s *Service) RunStaleSweeper(ctx context.Context, interval time.Duration) {
+	slog.Info("stale movement sweeper started", "interval", interval.String())
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		n, err := s.SweepStaleMovements(ctx)
+		if err != nil && ctx.Err() == nil {
+			slog.Error("stale movement sweep failed", "error", err)
+		} else if n > 0 {
+			slog.Warn("movements open past stale_movement_after", "count", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 // ---- Reports ------------------------------------------------------------------
 
 // TrialBalance aggregates account_balances per account/asset for a ledger and
