@@ -149,6 +149,23 @@ for copy in apps/console/public/openapi/*.yaml; do
   [ -f "contracts/openapi/$(basename "$copy")" ] || { echo "::ORPHAN $copy" | tee -a "$LOG"; fail=1; }
 done
 
+say "API portal leak guard (contracts, guides, downloads)"
+run node scripts/leak-guard.mjs --self-test || fail=1
+run node scripts/leak-guard.mjs || fail=1
+
+# A change to the public contracts is a change to the product: the CHANGELOG
+# says so. Compared with origin/main, like the migration check above.
+say "contract changes carry a CHANGELOG entry"
+if git -C "$ROOT" rev-parse -q --verify origin/main >/dev/null; then
+  contract_changes=$(git -C "$ROOT" diff --name-only "origin/main...$REF" -- contracts/openapi contracts/events contracts/test-vectors)
+  if [ -n "$contract_changes" ] &&
+     ! git -C "$ROOT" diff --name-only "origin/main...$REF" | grep -qx CHANGELOG.md; then
+    echo "::error::contracts changed without a CHANGELOG.md entry: $contract_changes" | tee -a "$LOG"; fail=1
+  else
+    echo "ok" | tee -a "$LOG"
+  fi
+fi
+
 say "docker compose config (base + sandbox overlay)"
 # Dummy values so the hardened overlay (${VAR:?}) renders — same as ci.yml.
 (
@@ -229,7 +246,11 @@ role_separation() {
 [ "${PIPESTATUS[0]}" -eq 0 ] || fail=1
 
 say "web build (apps/console)"
-( cd apps/console && run pnpm install --frozen-lockfile=false && run pnpm build ) || fail=1
+# The downloads (Postman collection and environment, signing vectors) are
+# committed; --check fails when the contracts moved and they did not, and
+# replays the shared signing vectors against the Postman signer.
+( cd apps/console && run pnpm install --frozen-lockfile=false &&
+  run node scripts/build-downloads.mjs --check && run pnpm build ) || fail=1
 
 say "RESULT ($((SECONDS - START))s)"
 if [ "$fail" -eq 0 ]; then echo "GREEN — all gates passed. Evidence: $LOG" | tee -a "$LOG"

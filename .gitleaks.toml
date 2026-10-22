@@ -41,7 +41,7 @@ paths = [
   # Request-signature test vectors (ADR-023): fake keys and secrets, shared by
   # the Go, TypeScript and PHP suites.
   '''contracts/test-vectors/.*\.json$''',
-  # The console's downloadable copy of the same vectors (7.12).
+  # The portal's downloadable copy of those vectors (kept equal by build-downloads --check).
   '''apps/console/public/downloads/request-signatures\.json$''',
   '''.*/README\.md$''',
   '''INTEGRATION-REPORT\.md$''',
