@@ -92,6 +92,9 @@ type TxStore interface {
 	// HasOpenDiscrepancy reports whether an unresolved discrepancy of the kind
 	// carries that details.key.
 	HasOpenDiscrepancy(ctx context.Context, kind domain.DiscrepancyKind, key string) (bool, error)
+	// FindDiscrepancyByKey locks and returns the latest discrepancy of the kind
+	// with that details.key, in any status, or ErrNotFound.
+	FindDiscrepancyByKey(ctx context.Context, kind domain.DiscrepancyKind, key string) (domain.Discrepancy, error)
 	ListDiscrepancies(ctx context.Context, f domain.DiscrepancyFilter, limit int, cursor httpx.Cursor) ([]domain.Discrepancy, error)
 	// GetDiscrepancy locks the row (FOR UPDATE) until the transaction ends.
 	GetDiscrepancy(ctx context.Context, id uuid.UUID) (domain.Discrepancy, error)
@@ -560,6 +563,134 @@ func (s *Service) RecordProviderBackingBreak(ctx context.Context, tenantID uuid.
 		return tx.InsertDiscrepancy(ctx, d)
 	})
 	return opened && err == nil, err
+}
+
+// MovementsSourceName is the system source that owns the exceptions the ledger
+// raises about staged movements (ADR-019), one per tenant.
+const MovementsSourceName = "ledger:movements"
+
+// MoneyAmount is one {asset, amount} of an event, amount in minor units.
+type MoneyAmount struct {
+	Asset  string `json:"asset"`
+	Amount string `json:"amount"`
+}
+
+// MovementClosed is one ledger.movement.closed event.
+type MovementClosed struct {
+	MovementID      uuid.UUID
+	LedgerID        uuid.UUID
+	Type            string
+	Reference       string
+	Outcome         string
+	TransitResidual []MoneyAmount
+	ClosedAt        time.Time
+}
+
+// MovementTransitCleared is one ledger.movement.transit_cleared event.
+type MovementTransitCleared struct {
+	MovementID    uuid.UUID
+	LedgerID      uuid.UUID
+	TransactionID uuid.UUID
+	ClearedAt     time.Time
+}
+
+// RecordMovementClosed opens a movement_transit_residual exception when a
+// movement closed with transit left (ADR-019 section 4, I-14). A close without
+// residual opens nothing. A movement has at most one residual, so it has at most
+// one exception: a redelivery, or a close that arrives after its
+// transit_cleared, opens nothing. Reports whether it opened one.
+func (s *Service) RecordMovementClosed(ctx context.Context, tenantID uuid.UUID, m MovementClosed) (bool, error) {
+	if m.MovementID == uuid.Nil || m.LedgerID == uuid.Nil {
+		return false, invalid("movement_id and ledger_id are required")
+	}
+	if len(m.TransitResidual) == 0 {
+		return false, nil
+	}
+	opened := false
+	err := s.store.Within(ctx, tenantID, func(tx TxStore) error {
+		_, err := tx.FindDiscrepancyByKey(ctx, domain.KindMovementTransitResidual, m.MovementID.String())
+		if !errors.Is(err, domain.ErrNotFound) {
+			return err
+		}
+		d, err := newMovementDiscrepancy(ctx, tx, tenantID, m.MovementID, m.LedgerID)
+		if err != nil {
+			return err
+		}
+		parts := make([]string, len(m.TransitResidual))
+		for i, r := range m.TransitResidual {
+			parts[i] = r.Amount + " " + r.Asset
+		}
+		d.Details["movement_type"] = m.Type
+		d.Details["reference"] = m.Reference
+		d.Details["outcome"] = m.Outcome
+		d.Details["transit_residual"] = m.TransitResidual
+		d.Details["closed_at"] = m.ClosedAt
+		d.Details["detail"] = fmt.Sprintf("movement %s closed %s with transit left: %s", m.MovementID, m.Outcome, strings.Join(parts, ", "))
+		opened = true
+		return tx.InsertDiscrepancy(ctx, d)
+	})
+	return opened && err == nil, err
+}
+
+// RecordMovementTransitCleared resolves the movement's
+// movement_transit_residual exception: a correction brought its transit back
+// to zero. When the clear arrives before the close (a redelivery reorders
+// them), it records the exception already resolved, so the late close opens
+// nothing. Reports whether it resolved or recorded one.
+func (s *Service) RecordMovementTransitCleared(ctx context.Context, tenantID uuid.UUID, c MovementTransitCleared) (bool, error) {
+	if c.MovementID == uuid.Nil || c.LedgerID == uuid.Nil {
+		return false, invalid("movement_id and ledger_id are required")
+	}
+	changed := false
+	err := s.store.Within(ctx, tenantID, func(tx TxStore) error {
+		now := time.Now().UTC()
+		d, err := tx.FindDiscrepancyByKey(ctx, domain.KindMovementTransitResidual, c.MovementID.String())
+		switch {
+		case errors.Is(err, domain.ErrNotFound):
+			if d, err = newMovementDiscrepancy(ctx, tx, tenantID, c.MovementID, c.LedgerID); err != nil {
+				return err
+			}
+			d.Details["detail"] = fmt.Sprintf("movement %s: transit cleared before its close was seen", c.MovementID)
+			d.Details["cleared_by"] = c.TransactionID.String()
+			d.Details["cleared_at"] = c.ClearedAt
+			d.SetStatus(domain.DiscrepancyResolved, now)
+			changed = true
+			return tx.InsertDiscrepancy(ctx, d)
+		case err != nil:
+			return err
+		case d.Status == domain.DiscrepancyResolved:
+			return nil
+		}
+		before := triageState(d)
+		d.SetStatus(domain.DiscrepancyResolved, now)
+		d.Details["cleared_by"] = c.TransactionID.String()
+		d.Details["cleared_at"] = c.ClearedAt
+		d.Details["resolution_note"] = "transit cleared by transaction " + c.TransactionID.String()
+		if err := tx.UpdateDiscrepancy(ctx, d); err != nil {
+			return err
+		}
+		after := triageState(d)
+		after["resolution_note_set"] = true
+		changed = true
+		return tx.RecordAudit(ctx, audit.Event{
+			TenantID: tenantID, Action: "discrepancy.update", ResourceType: "discrepancy", ResourceID: d.ID.String(),
+			Before: before, After: after,
+		})
+	})
+	return changed && err == nil, err
+}
+
+// newMovementDiscrepancy builds the open exception of a movement on the
+// tenant's movements source.
+func newMovementDiscrepancy(ctx context.Context, tx TxStore, tenantID, movementID, ledgerID uuid.UUID) (domain.Discrepancy, error) {
+	src, err := tx.EnsureSource(ctx, domain.Source{ID: newID(), TenantID: tenantID, Name: MovementsSourceName,
+		Kind: domain.SourceManual, CreatedAt: time.Now().UTC()})
+	if err != nil {
+		return domain.Discrepancy{}, err
+	}
+	return newDiscrepancy(tenantID, src.ID, nil, domain.KindMovementTransitResidual, map[string]any{
+		"key": movementID.String(), "movement_id": movementID.String(), "ledger_id": ledgerID.String(),
+	}), nil
 }
 
 // newDiscrepancy builds an open exception with the default severity of its

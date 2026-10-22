@@ -124,6 +124,12 @@ func run(logger *slog.Logger) error {
 		}
 		defer backingSub.Unsubscribe() //nolint:errcheck // best-effort on shutdown
 
+		movementsSub, err := natsconsumer.StartMovements(ctx, nc, svc, logger)
+		if err != nil {
+			return err
+		}
+		defer movementsSub.Unsubscribe() //nolint:errcheck // best-effort on shutdown
+
 		// Sandbox TTL: purge this schema when identity announces an
 		// expired tenant.
 		purgeSub, err := purge.Start(ctx, nc, pool)

@@ -457,6 +457,17 @@ func (t *txStore) HasOpenDiscrepancy(ctx context.Context, kind domain.Discrepanc
 	return open, nil
 }
 
+func (t *txStore) FindDiscrepancyByKey(ctx context.Context, kind domain.DiscrepancyKind, key string) (domain.Discrepancy, error) {
+	d, err := scanDiscrepancy(t.tx.QueryRow(ctx,
+		`SELECT `+discrepancyColumns+` FROM discrepancies
+		 WHERE kind = $1 AND details->>'key' = $2
+		 ORDER BY created_at DESC LIMIT 1 FOR UPDATE`, string(kind), key))
+	if err != nil {
+		return domain.Discrepancy{}, notFound(err)
+	}
+	return d, nil
+}
+
 // nullable maps "" to SQL NULL.
 func nullable(s string) any {
 	if s == "" {

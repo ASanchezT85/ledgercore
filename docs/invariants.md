@@ -879,9 +879,13 @@ the residual of a terminal movement always equals its transit, and "no residual"
 always means zero. The close also releases the movement's active holds (reason
 `movement_closed`): no reservation outlives its operation.
 
-The second half of the ADR's I-14, "a non-zero residual always has an open
-exception", is reconciliation's side of the events and arrives with ADR-019
-step 4.
+The second half, "a non-zero residual always has an open exception", is
+reconciliation's side of the events (ADR-019 step 4): `ledger.movement.closed`
+with a residual opens a `movement_transit_residual` exception, and
+`ledger.movement.transit_cleared` resolves it. It holds once the consumer has
+caught up with the outbox; one exception per movement (recon migration `0010`)
+keeps redeliveries and out-of-order events from opening a second one or leaving
+one open. Tested by `TestMovementTransitResidualOpensAndResolves`.
 
 **Enforced by:** App + DB. `closeMovementTx` and `finishMovementTx` (the close,
 `movement.close` on a write and stage `correct`) compute the transit under the
