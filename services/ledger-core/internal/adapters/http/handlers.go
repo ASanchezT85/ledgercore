@@ -107,6 +107,8 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		errors.Is(err, domain.ErrPeriodBackward), errors.Is(err, domain.ErrAdjustmentState),
 		errors.Is(err, domain.ErrAlreadyApproved):
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, err.Error())
+	case errors.Is(err, app.ErrStepUpRequired):
+		httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeStepUpRequired, "this write needs a fresh second factor: step up with POST /v1/auth/2fa/step-up and retry with the token it returns")
 	case errors.Is(err, domain.ErrSelfApproval):
 		httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeSelfApproval, err.Error())
 	case errors.Is(err, domain.ErrRequestHashMismatch):

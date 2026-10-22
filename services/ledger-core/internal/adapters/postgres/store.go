@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -175,14 +176,15 @@ func (s *Store) CreateLedger(ctx context.Context, l domain.Ledger) error {
 
 const ledgerColumns = `id, tenant_id, name, description, environment, metadata, created_at,
 	metadata_transaction_keys, metadata_account_keys, require_fx_quote, loss_allocation,
-	extract(epoch FROM stale_movement_after)::bigint`
+	extract(epoch FROM stale_movement_after)::bigint, step_up_thresholds`
 
 func scanLedger(row pgx.Row) (domain.Ledger, error) {
 	var l domain.Ledger
 	var loss *string
 	var staleSecs *int64
 	err := row.Scan(&l.ID, &l.TenantID, &l.Name, &l.Description, &l.Environment, &l.Metadata, &l.CreatedAt,
-		&l.MetadataPolicy.TransactionKeys, &l.MetadataPolicy.AccountKeys, &l.RequireFXQuote, &loss, &staleSecs)
+		&l.MetadataPolicy.TransactionKeys, &l.MetadataPolicy.AccountKeys, &l.RequireFXQuote, &loss, &staleSecs,
+		&l.StepUpThresholds)
 	if loss != nil {
 		l.LossAllocation = domain.LossAllocation(*loss)
 	}
@@ -269,6 +271,57 @@ func staleSeconds(d time.Duration) *int64 {
 	}
 	secs := int64(d / time.Second)
 	return &secs
+}
+
+// SetStepUpPolicy replaces the ledger's step_up_thresholds (ADR-030), audited
+// as ledger.step_up_policy.update. A person who has not stepped up may turn
+// the policy on, but not change or remove one that is on.
+func (s *Store) SetStepUpPolicy(ctx context.Context, tenantID, ledgerID uuid.UUID, t domain.StepUpThresholds) (domain.Ledger, error) {
+	var out domain.Ledger
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		before, err := scanLedger(tx.QueryRow(ctx,
+			`SELECT `+ledgerColumns+` FROM ledgers WHERE id = $1 FOR UPDATE`, ledgerID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("ledger %s: %w", ledgerID, app.ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		out = before
+		if maps.Equal(before.StepUpThresholds, t) {
+			return nil
+		}
+		if len(before.StepUpThresholds) > 0 && app.StepUpPending(ctx) {
+			return fmt.Errorf("%w: changing an active step-up policy", app.ErrStepUpRequired)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE ledgers SET step_up_thresholds = $2 WHERE id = $1`, ledgerID, t); err != nil {
+			return err
+		}
+		out.StepUpThresholds = t
+		return audit.Record(ctx, tx, audit.Event{
+			TenantID: tenantID, Action: "ledger.step_up_policy.update", ResourceType: "ledger", ResourceID: ledgerID.String(),
+			Before: map[string]domain.StepUpThresholds{"step_up_thresholds": before.StepUpThresholds},
+			After:  map[string]domain.StepUpThresholds{"step_up_thresholds": t},
+		})
+	})
+	return out, mapErr(err)
+}
+
+// checkStepUp refuses to post postings that reach the ledger's step-up
+// threshold when the request comes from a person who has not stepped up
+// (ADR-030). It reads nothing for machine credentials and background work.
+func checkStepUp(ctx context.Context, tx pgx.Tx, ledgerID uuid.UUID, postings []domain.Posting) error {
+	if !app.StepUpPending(ctx) {
+		return nil
+	}
+	var t domain.StepUpThresholds
+	if err := tx.QueryRow(ctx, `SELECT step_up_thresholds FROM ledgers WHERE id = $1`, ledgerID).Scan(&t); err != nil {
+		return err
+	}
+	if asset, ok := t.Reached(postings); ok {
+		return fmt.Errorf("%w: the amount in %s reaches the ledger's step-up threshold", app.ErrStepUpRequired, asset)
+	}
+	return nil
 }
 
 // SetFXPolicy turns the ledger's require_fx_quote on or off (ADR-018). Like
@@ -828,7 +881,7 @@ func moveProviderClaimsTx(ctx context.Context, tx pgx.Tx, tenantID, ledgerID uui
 		Status: domain.TransactionPosted, EffectiveAt: now, PostedAt: &now, CreatedAt: now,
 		Postings: legs, FrozenOverrideReason: c.Reason}
 	t.IdempotencyKey = "provider_claim:" + t.ID.String()
-	if _, _, err := createTransactionTx(ctx, tx, t, transactionFingerprint(t), txOpts{}); err != nil {
+	if _, _, err := createTransactionTx(ctx, tx, t, transactionFingerprint(t), txOpts{noStepUp: true}); err != nil {
 		return nil, err
 	}
 	ids := make([]uuid.UUID, 0, len(claimAccts))
@@ -1647,6 +1700,9 @@ func lookupIdempotentTx(ctx context.Context, tx pgx.Tx, key string) (domain.Tran
 type txOpts struct {
 	enforceFX         bool
 	deferTransitCheck bool
+	// noStepUp skips the step-up gate (ADR-030) for writes that protect
+	// value rather than move it out: a provider freeze reclassing claims.
+	noStepUp bool
 }
 
 func createTransactionTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, fingerprint []byte, opts txOpts) (domain.Transaction, bool, error) {
@@ -1703,6 +1759,11 @@ func createTransactionTx(ctx context.Context, tx pgx.Tx, t domain.Transaction, f
 	}
 	if err := checkPeriodTx(ctx, tx, t); err != nil {
 		return domain.Transaction{}, false, err
+	}
+	if t.Status == domain.TransactionPosted && !opts.noStepUp {
+		if err := checkStepUp(ctx, tx, t.LedgerID, t.Postings); err != nil {
+			return domain.Transaction{}, false, err
+		}
 	}
 	// 3. Transaction + postings.
 	if err := insertTransactionTx(ctx, tx, t); err != nil {
@@ -1916,6 +1977,9 @@ func (s *Store) PostTransaction(ctx context.Context, tenantID, id uuid.UUID, now
 		}
 		// The period may have closed since the draft was written.
 		if err := checkPeriodTx(ctx, tx, t); err != nil {
+			return err
+		}
+		if err := checkStepUp(ctx, tx, t.LedgerID, t.Postings); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
@@ -2149,6 +2213,9 @@ func (s *Store) ReverseTransaction(ctx context.Context, tenantID, id uuid.UUID, 
 			return err
 		}
 		if err := checkPeriodTx(ctx, tx, rev); err != nil {
+			return err
+		}
+		if err := checkStepUp(ctx, tx, rev.LedgerID, rev.Postings); err != nil {
 			return err
 		}
 		if err := insertTransactionTx(ctx, tx, rev); err != nil {

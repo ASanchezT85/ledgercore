@@ -168,6 +168,7 @@ const (
 	CodeLegacyCredentialRetired  = "legacy_credential_retired"      // 401: an lk_ API key (token exchange) after its sunset date
 	CodeNotFound                 = "not_found"                      // 404: resource does not exist within the tenant
 	CodeSelfApproval             = "self_approval"                  // 403: the maker of an adjustment request cannot approve it
+	CodeStepUpRequired           = "step_up_required"               // 403: a console user must step up (POST /v1/auth/2fa/step-up) before this write (ADR-030)
 	CodeConflict                 = "conflict"                       // 409: uniqueness or lifecycle-state conflict
 	CodeIdempotencyConflict      = "idempotency_conflict"           // 409: idempotency key reused with a different payload
 	CodeRequestHashMismatch      = "request_hash_mismatch"          // 409: an approval names a hash other than the request's
