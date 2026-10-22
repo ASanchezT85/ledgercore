@@ -35,6 +35,12 @@ func (s *stubCreds) Rotate(context.Context, uuid.UUID, uuid.UUID, string, time.D
 	return domain.APICredential{}, "", s.err
 }
 func (s *stubCreds) Revoke(context.Context, uuid.UUID, uuid.UUID) error { return s.err }
+func (s *stubCreds) UpdateIPAllowlist(context.Context, uuid.UUID, uuid.UUID, *[]string, string) (domain.APICredential, error) {
+	return domain.APICredential{}, s.err
+}
+func (s *stubCreds) ListIPEvents(context.Context, uuid.UUID, uuid.UUID) ([]domain.IPEvent, error) {
+	return nil, s.err
+}
 func (s *stubCreds) Verify(_ context.Context, in reqsig.VerifyRequest) (reqsig.VerifyResponse, error) {
 	s.got = in
 	return s.res, s.err
@@ -79,7 +85,7 @@ func TestVerifyRouteRelaysStableErrorCodes(t *testing.T) {
 		status int
 	}{
 		{httpx.CodeSignatureInvalid, 401}, {httpx.CodeTimestampSkew, 401}, {httpx.CodeNonceReused, 401},
-		{httpx.CodeCredentialRevoked, 401}, {httpx.CodeEnvironmentMismatch, 403},
+		{httpx.CodeCredentialRevoked, 401}, {httpx.CodeEnvironmentMismatch, 403}, {httpx.CodeIPNotAllowed, 403},
 	} {
 		stub := &stubCreds{err: &app.SignatureError{Code: code.code, Status: code.status, Msg: "m"}}
 		h := New(&stubService{}, okPinger{}, testAdminToken).WithCredentials(stub, "tok").Handler()

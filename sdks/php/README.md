@@ -70,7 +70,7 @@ foreach ($lc->transactions->listAll($ledgerId) as $txn) { /* ... */ }
 
 ### Errores
 
-Toda respuesta no-2xx lanza `LedgerCore\Exception\LedgerCoreException` con `status`, `errorCode` y `requestId` (de `error.request_id`, siempre presente). Catálogo estable en `LedgerCore\ErrorCode` (`ErrorCode::ALL`): `validation_failed`, `invalid_cursor`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `idempotency_conflict`, `unbalanced_transaction`, `insufficient_funds`, `rate_limited`, `service_unavailable`, `internal` y los de firma (`signature_missing`, `signature_invalid`, `timestamp_skew`, `nonce_reused`, `credential_expired`, `credential_revoked`, `environment_mismatch`, `legacy_credential_retired`). Credenciales rechazadas → `AuthenticationException`; red caída → `ConnectionException`.
+Toda respuesta no-2xx lanza `LedgerCore\Exception\LedgerCoreException` con `status`, `errorCode` y `requestId` (de `error.request_id`, siempre presente). Catálogo estable en `LedgerCore\ErrorCode` (`ErrorCode::ALL`): `validation_failed`, `invalid_cursor`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `idempotency_conflict`, `unbalanced_transaction`, `insufficient_funds`, `rate_limited`, `service_unavailable`, `internal` y los de firma (`signature_missing`, `signature_invalid`, `timestamp_skew`, `nonce_reused`, `credential_expired`, `credential_revoked`, `environment_mismatch`, `ip_not_allowed`, `legacy_credential_retired`). Credenciales rechazadas → `AuthenticationException`; red caída → `ConnectionException`.
 
 ### Superficie completa
 
