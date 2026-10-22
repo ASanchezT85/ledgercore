@@ -206,7 +206,7 @@ breaking change; each one is listed here explicitly.
   `ledger:movements`, and `ledger.movement.transit_cleared` resolves it. One
   exception per movement in any status, so redeliveries and a clear that
   overtakes its close neither duplicate nor strand it. Recon migration
-  `0010_movement_transit_residual.sql`; OpenAPI (both copies) lists the kind.
+  `0011_movement_transit_residual.sql`; OpenAPI (both copies) lists the kind.
 
 - **Staged movements, step 3: close, transit residual and stage `correct`**
   (ledger-core, roadmap 6.36, [ADR-019](docs/adr/ADR-019-staged-movements.md)).
@@ -638,6 +638,9 @@ breaking change; each one is listed here explicitly.
 
 ### Operations
 
+- **Gate rejects clashing migration versions**: `scripts/ci-local.sh` fails when the
+  pushed ref and `origin/main` together hold two migrations with the same version in
+  one service (#112 and #113 both added reconciliation `0010`; fixed in #114).
 - **Daily journal anchor on the hosted demo**: `infra/host/ledgercore-anchor`
   (cron 03:45 UTC) runs `anchor-heads` for the tenants in
   `/etc/ledgercore-anchor.env`, keeps each file in
