@@ -47,23 +47,35 @@ func NewStore(pool *pgxpool.Pool) *Store {
 
 // ---- shared helpers -----------------------------------------------------------
 
+// constraintError is a sentinel that remembers which database constraint
+// raised it. Error() is the sentinel's text only: the constraint name names a
+// table or column, so it stays out of anything a client can read; tests and the
+// log read it through errors.As.
+type constraintError struct {
+	err        error
+	Constraint string
+}
+
+func (e constraintError) Error() string { return e.err.Error() }
+func (e constraintError) Unwrap() error { return e.err }
+
 // mapErr converts PostgreSQL error classes into application sentinels. The
-// driver's message and constraint name stay in the log: they name tables and
-// columns, so nothing from them is put into the error that reaches a client.
+// driver's message and constraint name never reach the returned text (see
+// constraintError).
 func mapErr(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code {
 		case "23505": // unique_violation
-			return fmt.Errorf("%w", app.ErrConflict)
+			return constraintError{app.ErrConflict, pgErr.ConstraintName}
 		case "23503": // foreign_key_violation
-			return fmt.Errorf("%w", app.ErrNotFound)
+			return constraintError{app.ErrNotFound, pgErr.ConstraintName}
 		case "23514": // check_violation
 			if sentinel, ok := checkSentinels[pgErr.ConstraintName]; ok {
-				return fmt.Errorf("%w", sentinel)
+				return constraintError{sentinel, pgErr.ConstraintName}
 			}
 			slog.Warn("database check constraint rejected a request", "constraint", pgErr.ConstraintName)
-			return fmt.Errorf("%w: the request breaks a data rule", app.ErrValidation)
+			return constraintError{fmt.Errorf("%w: the request breaks a data rule", app.ErrValidation), pgErr.ConstraintName}
 		}
 	}
 	return err

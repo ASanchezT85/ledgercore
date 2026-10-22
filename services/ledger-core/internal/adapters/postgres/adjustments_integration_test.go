@@ -386,7 +386,8 @@ func TestAdjustmentsAreNeverDrafts(t *testing.T) {
 		t.Fatalf("forged posted execution = %v, want accepted (control)", err)
 	}
 	err := forge("nd-draft", domain.TransactionDraft)
-	if !errors.Is(err, domain.ErrInvalidAdjustment) || !strings.Contains(err.Error(), "transactions_adjustment_not_draft") {
+	var ce constraintError
+	if !errors.Is(err, domain.ErrInvalidAdjustment) || !errors.As(err, &ce) || ce.Constraint != "transactions_adjustment_not_draft" {
 		t.Fatalf("forged draft execution = %v, want the transactions_adjustment_not_draft CHECK", err)
 	}
 }
