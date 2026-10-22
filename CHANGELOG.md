@@ -9,6 +9,17 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **One-call onboarding of a holder and of a provider** (ledger-core, roadmap
+  6.5, ADR-020). `POST /v1/ledgers/{id}/holders` creates a holder's fixed
+  subtree in one transaction: the parent `liabilities:holder:<h>` and the leaves
+  asked for (`available` by default, `incoming`, `receivable`).
+  `POST /v1/ledgers/{id}/providers` creates a provider's own accounts
+  (`custody`, `receivable`, `payable`) with the `provider` attribute from 6.6.
+  Both are idempotent (201 when something was created, 200 otherwise; an
+  existing account of another shape is 409) and a new provider adds nothing
+  per holder.
+
+
 - **Extend a hold** (ledger-core, roadmap 6.10). `POST /v1/holds/{id}/extend`
   with `{"expires_at"}` moves the expiry of an `active` hold forward in place:
   same hold, same reservation, no new availability check. Going back or into
