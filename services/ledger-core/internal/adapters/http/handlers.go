@@ -89,6 +89,10 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeIdempotencyConflict, "idempotency key reused with a different request payload")
 	case errors.Is(err, app.ErrConflict):
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, "a resource with those unique attributes already exists")
+	case errors.Is(err, domain.ErrLossAllocationNotConfigured):
+		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeLossAllocationNotSet, err.Error())
+	case errors.Is(err, domain.ErrNotAvailableYet):
+		httpx.WriteError(w, r, http.StatusNotImplemented, httpx.CodeNotAvailableYet, trimSentinel(err.Error()))
 	case errors.Is(err, domain.ErrHoldExpired):
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeHoldExpired, err.Error())
 	case errors.Is(err, app.ErrInvalidState):
@@ -144,7 +148,8 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		errors.Is(err, domain.ErrInvalidGroup), errors.Is(err, domain.ErrMixedAssetEntry),
 		errors.Is(err, domain.ErrInvalidRule), errors.Is(err, domain.ErrInvalidEvent),
 		errors.Is(err, domain.ErrInvalidTransfer),
-		errors.Is(err, app.ErrValidation), errors.Is(err, domain.ErrLiquidityNotAsset):
+		errors.Is(err, app.ErrValidation), errors.Is(err, domain.ErrLiquidityNotAsset),
+		errors.Is(err, domain.ErrInvalidLossAllocation):
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, trimSentinel(err.Error()))
 	default:
 		slog.Error("unhandled request error",

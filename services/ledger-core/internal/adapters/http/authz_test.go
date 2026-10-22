@@ -127,6 +127,12 @@ func (fakeStore) SetMetadataPolicy(context.Context, uuid.UUID, uuid.UUID, domain
 func (fakeStore) SetFXPolicy(context.Context, uuid.UUID, uuid.UUID, bool) (domain.Ledger, error) {
 	return domain.Ledger{}, nil
 }
+func (fakeStore) SetLossAllocation(context.Context, uuid.UUID, uuid.UUID, domain.LossAllocation) (domain.Ledger, error) {
+	return domain.Ledger{}, nil
+}
+func (fakeStore) ProviderExposureData(context.Context, uuid.UUID, uuid.UUID, *time.Time) (domain.Ledger, []domain.ExposureAccount, error) {
+	return domain.Ledger{}, nil, nil
+}
 func (fakeStore) Coverage(context.Context, uuid.UUID, uuid.UUID, *time.Time) ([]domain.CoverageRow, error) {
 	return nil, nil
 }
@@ -283,6 +289,13 @@ func TestLedgerAuthorization(t *testing.T) {
 	t.Run("fx policy with read-only token is 403", func(t *testing.T) {
 		tok := mint([]string{ident.ScopeLedgerRead}, goodAud)
 		if code := call(http.MethodPut, "/v1/ledgers/"+uuid.NewString()+"/fx-policy", tok); code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", code)
+		}
+	})
+
+	t.Run("custody policy with read-only token is 403", func(t *testing.T) {
+		tok := mint([]string{ident.ScopeLedgerRead}, goodAud)
+		if code := call(http.MethodPut, "/v1/ledgers/"+uuid.NewString()+"/custody-policy", tok); code != http.StatusForbidden {
 			t.Fatalf("status = %d, want 403", code)
 		}
 	})

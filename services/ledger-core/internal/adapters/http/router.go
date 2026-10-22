@@ -37,6 +37,9 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("GET /v1/ledgers/{id}", read(http.HandlerFunc(h.getLedger)))
 	api.Handle("PUT /v1/ledgers/{id}/metadata-policy", write(http.HandlerFunc(h.setMetadataPolicy)))
 	api.Handle("PUT /v1/ledgers/{id}/fx-policy", write(http.HandlerFunc(h.setFXPolicy)))
+	api.Handle("PUT /v1/ledgers/{id}/custody-policy", write(http.HandlerFunc(h.setCustodyPolicy)))
+	api.Handle("GET /v1/ledgers/{id}/provider-exposure", read(http.HandlerFunc(h.providerExposure)))
+	api.Handle("GET /v1/ledgers/{id}/exposure-matrix", read(http.HandlerFunc(h.exposureMatrix)))
 	api.Handle("GET /v1/ledgers/{id}/coverage", read(http.HandlerFunc(h.coverage)))
 	api.Handle("POST /v1/ledgers/{id}/coverage-snapshots", write(http.HandlerFunc(h.createCoverageSnapshot)))
 	api.Handle("GET /v1/ledgers/{id}/coverage-snapshots", read(http.HandlerFunc(h.listCoverageSnapshots)))
@@ -110,6 +113,8 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	strict := httpx.StrictQuery(api, map[string][]string{
 		"GET /v1/ledgers":                         httpx.WithPage(),
 		"GET /v1/ledgers/{id}/coverage":           {"as_of"},
+		"GET /v1/ledgers/{id}/provider-exposure":  {"as_of"},
+		"GET /v1/ledgers/{id}/exposure-matrix":    {"as_of"},
 		"GET /v1/ledgers/{id}/coverage-snapshots": httpx.WithPage(),
 		"GET /v1/accounts":                        httpx.WithPage("ledger_id", "type"),
 		"GET /v1/accounts/{id}/entries":           httpx.WithPage("asset"),

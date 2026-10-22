@@ -144,6 +144,25 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Exposure per provider and the provider × holder matrix** (ledger-core,
+  roadmap 6.3, [ADR-020](docs/adr/ADR-020-one-wallet-provider-exposure.md)).
+  `GET /v1/ledgers/{id}/provider-exposure` reports, per provider and asset, the
+  customer money held there (`custody`), `claims`, the platform's own money
+  (`own`) and `payable`, plus `breaks`: `ledger_shortfall` (the `/coverage`
+  shortfall) and `negative_custody` (a provider cannot hold negative money).
+  `GET /v1/ledgers/{id}/exposure-matrix` spreads each holder's balance over the
+  providers by custody (`pro_rata_pool`), computed on read, never stored. Both
+  take `?as_of=` like `/coverage` and follow its rules: no negative wallet lowers
+  a balance, claims never back. A holder is `metadata.holder` or the path segment
+  after `holder`. `PUT /v1/ledgers/{id}/custody-policy` sets `loss_allocation`
+  (`pro_rata_pool` or `by_provider`), audited as `ledger.custody_policy.update`
+  and returned on every ledger as `loss_allocation`. **There is no default**: a
+  ledger that never set it returns `null` and the matrix answers `409
+  loss_allocation_not_configured` (new code); the provider level always works.
+  `by_provider` can be configured but its matrix answers `501 not_available_yet`
+  (new code) until ADR-019 step 2 gives it the movements to fold. Migration
+  `0029`. The exception that reconciliation opens when a provider breaks its
+  backing follows in a second change.
 - **Liquidity of customer assets** (ledger-core, roadmap 6.27). An asset account
   can be `liquidity: claim` (`POST /v1/accounts`, `PATCH /v1/accounts/{id}`; the
   event `ledger.account.updated` gains `liquidity` and `previous_liquidity`). A
