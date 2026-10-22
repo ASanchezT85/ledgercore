@@ -195,7 +195,7 @@ breaking change; each one is listed here explicitly.
   loss_allocation_not_configured` (new code); the provider level always works.
   `by_provider` can be configured but its matrix answers `501 not_available_yet`
   (new code) until ADR-019 step 2 gives it the movements to fold. Migration
-  `0030`. The exception that reconciliation opens when a provider breaks its
+  `0031`. The exception that reconciliation opens when a provider breaks its
   backing follows in a second change.
 - **Back office of LedgerCore** (roadmap 7.5, identity + console,
   [ADR-025](docs/adr/ADR-025-back-office-platform-operators.md)). A new role,
