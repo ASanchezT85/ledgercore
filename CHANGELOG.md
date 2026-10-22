@@ -17,6 +17,20 @@ breaking change; each one is listed here explicitly.
   from the database after a confirmation; no secret value is ever shown, in
   the page or in any API answer. No backend change.
 
+- **Converting posting rules** (ledger-core, roadmap 6.15,
+  [ADR-028](docs/adr/ADR-028-converting-posting-rules.md)). A rule with
+  `fx: {account_id | account}` books a posting group instead of one
+  transaction: one member per asset, citing the event's `fx_quote_id` and the
+  conversion account, judged against the quote like any group
+  (`fx_rate_mismatch`, `fx_quote_expired`). The computed op `convert` prices an
+  amount at the quote's rate with a declared rounding, so the customer rate and
+  the spread live in the versioned rule (`1,000 MXN → 54.45 USD + 0.55 spread`
+  is one event). Every member carries `posting_rule_id`; the event returns
+  `posting_group_id` (its `transaction` is the first member). Migration `0039`
+  adds `posting_rules.fx` and `posting_events.posting_group_id`. Rules without
+  `fx` and events without `fx_quote_id` hash, fingerprint and evaluate as
+  before.
+
 - **Console: partial reversal, transaction and statement filters, provider
   positions** (console, roadmap 7.11, slice 2). The transaction drawer can
   reverse a posted transaction in full or in part (6.12) with a confirmation

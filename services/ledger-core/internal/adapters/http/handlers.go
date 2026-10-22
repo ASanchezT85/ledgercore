@@ -1693,6 +1693,7 @@ type createPostingRuleRequest struct {
 	Description string              `json:"description"`
 	Computed    []domain.RuleAmount `json:"computed"`
 	Lines       []domain.RuleLine   `json:"lines"`
+	FX          *domain.RuleFX      `json:"fx"`
 }
 
 func (h *handler) createPostingRule(w http.ResponseWriter, r *http.Request) {
@@ -1710,7 +1711,7 @@ func (h *handler) createPostingRule(w http.ResponseWriter, r *http.Request) {
 	}
 	rule, err := h.svc.CreatePostingRule(r.Context(), tenantID, app.CreatePostingRuleInput{
 		LedgerID: req.LedgerID, EventType: req.EventType, Description: req.Description, Computed: req.Computed,
-		Lines: req.Lines,
+		Lines: req.Lines, FX: req.FX,
 	})
 	if err != nil {
 		writeErr(w, r, err)
@@ -1778,6 +1779,7 @@ type createPostingEventRequest struct {
 	Amounts        map[string]string          `json:"amounts"`
 	Accounts       map[string]uuid.UUID       `json:"accounts"`
 	Lists          map[string][]eventItemBody `json:"lists"`
+	FXQuoteID      *uuid.UUID                 `json:"fx_quote_id"`
 	HoldID         *uuid.UUID                 `json:"hold_id"`
 	// Movement books the event under a staged movement (ADR-019).
 	Movement *domain.MovementRef `json:"movement"`
@@ -1844,7 +1846,7 @@ func (h *handler) createPostingEvent(w http.ResponseWriter, r *http.Request) {
 		LedgerID: req.LedgerID, EventType: req.EventType, IdempotencyKey: req.IdempotencyKey,
 		RuleVersion: req.RuleVersion, Reference: req.Reference, Description: req.Description,
 		EffectiveAt: req.EffectiveAt, Metadata: md, HoldID: req.HoldID, Movement: req.Movement,
-		Params: domain.EventParams{Asset: req.Asset, Amounts: amounts, Accounts: req.Accounts, Lists: lists},
+		Params: domain.EventParams{Asset: req.Asset, Amounts: amounts, Accounts: req.Accounts, Lists: lists, FXQuoteID: req.FXQuoteID},
 	})
 	if err != nil {
 		writeErr(w, r, err)

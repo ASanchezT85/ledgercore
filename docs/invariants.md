@@ -113,7 +113,11 @@ normal posting path, so I-1, I-1a, I-4 and I-10a–I-10d hold for it as for any
 other. Computed amounts, repeated and signed lines
 ([ADR-027](adr/ADR-027-computed-amounts-and-repeated-rule-lines.md)) are part
 of the stored rule and its `rule_hash`; a rule without them hashes, and an
-event without `lists` fingerprints, exactly as before ADR-027.
+event without `lists` fingerprints, exactly as before ADR-027. A converting
+rule ([ADR-028](adr/ADR-028-converting-posting-rules.md)) books a posting group
+that cites the event's quote: every member names the rule, the event names
+the group, and the group is judged against the quote as any other (I-9's
+conversion check).
 
 **Enforced by:** DB + App. `domain.PostingRule.Validate` and `Apply` answer
 first (400 `validation_failed`; amounts that do not balance are I-1's 422).
@@ -126,7 +130,8 @@ the entry's ledger.
 **Tests:** `TestPostingRuleValidate`, `TestPostingRuleApply`, `TestRuleHash`,
 `TestRuleHashGoldenADR014`, `TestEventFingerprintGoldenADR014`,
 `TestPostingRuleRepeatedLinesAndComputedAmounts`, `TestPostingRuleSignedLine`,
-`TestPostingEventWithRepeatedLines`,
+`TestPostingEventWithRepeatedLines`, `TestPostingRuleConvert`,
+`TestPostingEventConvertsThroughARule`,
 `TestPostingRulesAreVersionedAndReplayable` (explicit and latest versions,
 replay after a newer version, conflict, deterministic re-application,
 canonical v4, chain verifies), `TestPostingEventsRejectWithoutWriting`

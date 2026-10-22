@@ -173,51 +173,8 @@ func (s *Store) CreatePostingGroup(ctx context.Context, g domain.PostingGroup) (
 			out, replayed = stored, ok
 			return err
 		}
-		var quoteID, accountID *uuid.UUID
-		if g.FX != nil {
-			q, err := scanFXQuote(tx.QueryRow(ctx, `SELECT `+fxQuoteColumns+` FROM fx_quotes WHERE id = $1`, g.FX.QuoteID))
-			if err != nil {
-				return err
-			}
-			if err := domain.CheckConversion(q, g.FX.AccountID, g.Transactions, g.CreatedAt); err != nil {
-				return err
-			}
-			quoteID, accountID = &g.FX.QuoteID, &g.FX.AccountID
-		}
-		// The movement, when named, comes first (see createTransactionTx), before
-		// the rows the members will lock.
-		if g.Movement != nil {
-			if _, err := enterMovementTx(ctx, tx, g.Movement, g.LedgerID, g.CreatedAt); err != nil {
-				return err
-			}
-		}
-		if err := lockGroupRows(ctx, tx, g); err != nil {
+		if err := createGroupTx(ctx, tx, g, fingerprint); err != nil {
 			return err
-		}
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO posting_groups (id, tenant_id, ledger_id, idempotency_key, request_hash, reference, description,
-				fx_quote_id, fx_account_id, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-			g.ID, g.TenantID, g.LedgerID, g.IdempotencyKey, fingerprint, g.Reference, g.Description,
-			quoteID, accountID, g.CreatedAt); err != nil {
-			return err
-		}
-		for _, t := range g.Transactions {
-			_, dup, err := createTransactionTx(ctx, tx, t, transactionFingerprint(t), txOpts{deferTransitCheck: true})
-			if err != nil {
-				return err
-			}
-			if dup {
-				return fmt.Errorf("%w: idempotency key %q is already used by another transaction", app.ErrIdempotencyConflict, t.IdempotencyKey)
-			}
-		}
-		// The members commit at the same instant, so the movement's transit is
-		// judged once, after all of them (and a correction or close, once too).
-		if g.Movement != nil && len(g.Transactions) > 0 {
-			last := g.Transactions[len(g.Transactions)-1].ID
-			if err := finishMovementTx(ctx, tx, g.Movement, last, g.CreatedAt); err != nil {
-				return err
-			}
 		}
 		out = g
 		return nil
@@ -240,6 +197,59 @@ func (s *Store) CreatePostingGroup(ctx context.Context, g domain.PostingGroup) (
 		return domain.PostingGroup{}, false, mapErr(err)
 	}
 	return out, replayed, nil
+}
+
+// createGroupTx writes a new group and its members inside tx: the quote check,
+// the movement, the locks, the group row, then each member through
+// createTransactionTx. Posting groups and converting rules (ADR-028) share it.
+func createGroupTx(ctx context.Context, tx pgx.Tx, g domain.PostingGroup, fingerprint []byte) error {
+	var quoteID, accountID *uuid.UUID
+	if g.FX != nil {
+		q, err := scanFXQuote(tx.QueryRow(ctx, `SELECT `+fxQuoteColumns+` FROM fx_quotes WHERE id = $1`, g.FX.QuoteID))
+		if err != nil {
+			return err
+		}
+		if err := domain.CheckConversion(q, g.FX.AccountID, g.Transactions, g.CreatedAt); err != nil {
+			return err
+		}
+		quoteID, accountID = &g.FX.QuoteID, &g.FX.AccountID
+	}
+	// The movement, when named, comes first (see createTransactionTx), before
+	// the rows the members will lock.
+	if g.Movement != nil {
+		if _, err := enterMovementTx(ctx, tx, g.Movement, g.LedgerID, g.CreatedAt); err != nil {
+			return err
+		}
+	}
+	if err := lockGroupRows(ctx, tx, g); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+			INSERT INTO posting_groups (id, tenant_id, ledger_id, idempotency_key, request_hash, reference, description,
+				fx_quote_id, fx_account_id, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		g.ID, g.TenantID, g.LedgerID, g.IdempotencyKey, fingerprint, g.Reference, g.Description,
+		quoteID, accountID, g.CreatedAt); err != nil {
+		return err
+	}
+	for _, t := range g.Transactions {
+		_, dup, err := createTransactionTx(ctx, tx, t, transactionFingerprint(t), txOpts{deferTransitCheck: true})
+		if err != nil {
+			return err
+		}
+		if dup {
+			return fmt.Errorf("%w: idempotency key %q is already used by another transaction", app.ErrIdempotencyConflict, t.IdempotencyKey)
+		}
+	}
+	// The members commit at the same instant, so the movement's transit is
+	// judged once, after all of them (and a correction or close, once too).
+	if g.Movement != nil && len(g.Transactions) > 0 {
+		last := g.Transactions[len(g.Transactions)-1].ID
+		if err := finishMovementTx(ctx, tx, g.Movement, last, g.CreatedAt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // lockGroupRows takes the locks of every member up front (lockMovementRows).
