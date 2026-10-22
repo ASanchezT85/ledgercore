@@ -8,6 +8,8 @@ import type {
   Account,
   AccountCreateParams,
   AccountEntry,
+  AccountFreezeParams,
+  AccountUnfreezeParams,
   AccountUpdateParams,
   AccountType,
   AdjustmentRequest,
@@ -352,6 +354,17 @@ export class LedgerCore {
      */
     update: (id: string, params: AccountUpdateParams): Promise<Account> =>
       this.request(`/v1/accounts/${encodeURIComponent(id)}`, { method: "PATCH", body: params }),
+    /**
+     * Freezes the account and every account under its path in one database
+     * transaction (works on a parent, which `update` refuses). `mode` says
+     * which postings stay refused: `debits`, `credits` or `all` (default).
+     * Returns the whole subtree after the change; repeating it is a no-op.
+     */
+    freeze: (id: string, params: AccountFreezeParams): Promise<{ data: Account[] }> =>
+      this.request(`/v1/accounts/${encodeURIComponent(id)}/freeze`, { method: "POST", body: params }),
+    /** Unfreezes the account and everything under its path in one transaction. */
+    unfreeze: (id: string, params: AccountUnfreezeParams): Promise<{ data: Account[] }> =>
+      this.request(`/v1/accounts/${encodeURIComponent(id)}/unfreeze`, { method: "POST", body: params }),
     /** Iterates every matching account, following next_cursor automatically. */
     listAll: (
       params: { ledgerId?: string; type?: AccountType; limit?: number } = {},

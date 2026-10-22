@@ -165,6 +165,31 @@ breaking change; each one is listed here explicitly.
   list, switches the mode and shows the last addresses; both SDKs know the new
   code. The sandbox overlay trusts the compose network's private ranges as
   proxies.
+
+- **Freezing a holder atomically, with modes, a reason and a case reference**
+  (ledger-core, roadmap 6.17, [ADR-020](docs/adr/ADR-020-one-wallet-provider-exposure.md) section 4).
+  `POST /v1/accounts/{id}/freeze` freezes the account **and every account under
+  its path** in one database transaction (it works on a parent, which `PATCH`
+  refuses with `account_not_postable`), under the ledger `FOR KEY SHARE` and the
+  account rows `FOR UPDATE` in id order: no movement commits between the first
+  leaf and the last, and none after the call returns. `POST
+  /v1/accounts/{id}/unfreeze` is the inverse. `mode` is `all` (the default and
+  what a freeze always was), `debits` (DEBIT postings refused, CREDIT ones
+  accepted: on a wallet the money going out is blocked and a deposit still
+  lands) or `credits`; `CheckActive` / `account_inactive` read the direction of
+  each posting, and a hold follows the direction it reserves. `reason` (1-1024
+  characters) is required and `case_ref` (up to 128) optional; both are stored on
+  the frozen accounts (`Account` gains `freeze_mode`, `freeze_reason`,
+  `freeze_case_ref`, present only while frozen), written to the audit log
+  (`account.freeze` / `account.unfreeze`, one row per account that changed, with
+  `root_account_id`) and sent in `ledger.account.updated` (new optional
+  `freeze_mode`, `previous_freeze_mode`, `reason`, `case_ref`). Closed accounts
+  are skipped and a retry changes nothing. `frozen_override` (6.18) keeps
+  relaxing a freeze of any mode, and its audit row now lists only the frozen
+  accounts it really relaxed. A bare `PATCH status: frozen` still works (mode
+  `all`, no reason). TypeScript `accounts.freeze` / `accounts.unfreeze` and PHP
+  `accounts->freeze()` / `unfreeze()`. Migration `0029`. See
+  [invariants.md](docs/invariants.md) I-10b and [audit-log.md](docs/audit-log.md).
 - **Liquidity of customer assets** (ledger-core, roadmap 6.27). An asset account
   can be `liquidity: claim` (`POST /v1/accounts`, `PATCH /v1/accounts/{id}`; the
   event `ledger.account.updated` gains `liquidity` and `previous_liquidity`). A

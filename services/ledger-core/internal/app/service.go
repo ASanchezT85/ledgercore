@@ -272,6 +272,52 @@ func (s *Service) UpdateAccount(ctx context.Context, tenantID, id uuid.UUID, in 
 	}, s.now())
 }
 
+// FreezeInput carries a freeze or an unfreeze of a holder's subtree.
+type FreezeInput struct {
+	Mode    string // freeze only: all (default), debits or credits
+	Reason  string // required, 1-MaxFreezeReason characters
+	CaseRef string // optional, up to MaxFreezeCaseRef characters
+}
+
+// Bounds of the free text a freeze carries.
+const (
+	MaxFreezeReason  = 1024
+	MaxFreezeCaseRef = 128
+)
+
+// FreezeAccount freezes the account and everything under it atomically (6.17).
+// It works on a parent, which PATCH refuses. Naturally idempotent: a retry
+// finds the subtree already frozen with the same mode and reason.
+func (s *Service) FreezeAccount(ctx context.Context, tenantID, id uuid.UUID, in FreezeInput) ([]domain.Account, error) {
+	mode := domain.FreezeMode(in.Mode)
+	if in.Mode == "" {
+		mode = domain.FreezeAll
+	}
+	if !mode.Valid() {
+		return nil, fmt.Errorf("%w: mode must be one of all|debits|credits", ErrValidation)
+	}
+	return s.changeFreeze(ctx, tenantID, id, domain.FreezeChange{Mode: mode, Reason: in.Reason, CaseRef: in.CaseRef})
+}
+
+// UnfreezeAccount returns every frozen account of the subtree to active,
+// whatever its mode. Closed accounts and active ones are left as they are.
+func (s *Service) UnfreezeAccount(ctx context.Context, tenantID, id uuid.UUID, in FreezeInput) ([]domain.Account, error) {
+	if in.Mode != "" {
+		return nil, fmt.Errorf("%w: unfreeze takes no mode", ErrValidation)
+	}
+	return s.changeFreeze(ctx, tenantID, id, domain.FreezeChange{Unfreeze: true, Reason: in.Reason, CaseRef: in.CaseRef})
+}
+
+func (s *Service) changeFreeze(ctx context.Context, tenantID, id uuid.UUID, c domain.FreezeChange) ([]domain.Account, error) {
+	if strings.TrimSpace(c.Reason) == "" || len(c.Reason) > MaxFreezeReason {
+		return nil, fmt.Errorf("%w: reason must be 1-%d characters", ErrValidation, MaxFreezeReason)
+	}
+	if len(c.CaseRef) > MaxFreezeCaseRef {
+		return nil, fmt.Errorf("%w: case_ref must be at most %d characters", ErrValidation, MaxFreezeCaseRef)
+	}
+	return s.store.FreezeSubtree(ctx, tenantID, id, c, s.now())
+}
+
 // GetBalances returns the account plus one Balance row per asset it has
 // touched. Available is derived from the account's normal balance.
 func (s *Service) GetBalances(ctx context.Context, tenantID, accountID uuid.UUID) (domain.Account, []domain.Balance, error) {
