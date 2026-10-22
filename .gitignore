@@ -76,3 +76,6 @@ ci-local-evidence.txt
 
 # --- Server-owned extra Traefik routes (see docker-compose.sandbox.yml) ---
 infra/compose/traefik.d/
+
+# IPinfo Lite database (7.8): licensed data, refreshed weekly by scripts/geoip-refresh.sh
+*.mmdb

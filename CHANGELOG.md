@@ -9,6 +9,14 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Country by IP, offline** (identity, roadmap 7.8). `internal/geoip` reads an
+  IPinfo Lite MMDB from `LEDGERCORE_GEOIP_DB` (no call per request, cached,
+  "unknown" for private, unlisted or malformed addresses and when the file is
+  missing or unreadable). Login signals now carry the country.
+  `scripts/geoip-refresh.sh` downloads the file with the `ipinfo` token;
+  `*.mmdb` is git-ignored. Trusted-device 2FA and the per-tenant country
+  policy build on this resolver.
+
 - **Period close checklist** (ledger-core + reconciliation, roadmap 6.19,
   ADR-029). `GET /v1/periods/{id}/close-checklist` lists what is still open
   for a period, each line with its count, the date and age of the oldest and
