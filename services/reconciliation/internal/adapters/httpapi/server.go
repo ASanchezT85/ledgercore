@@ -88,7 +88,7 @@ func NewHandler(svc *app.Service, pool *pgxpool.Pool, jwksURL string, authDisabl
 	root.Handle("POST /v1/reconciliation/public/{tenant_id}/sources/{source_id}/callbacks",
 		obs.Route(http.HandlerFunc(s.receivePublicCallback)))
 
-	return httpx.RequestID(httpx.Recover(httpx.Logger(httpx.CORSDev(root))))
+	return httpx.SecurityHeaders(httpx.RequestID(httpx.Recover(httpx.Logger(httpx.CORSDev(root)))))
 }
 
 func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
