@@ -188,6 +188,7 @@ type accountView struct {
 	Status        string            `json:"status"`
 	AllowNegative bool              `json:"allow_negative"`
 	FundClass     string            `json:"fund_class"`
+	Transit       bool              `json:"transit"`
 	Postable      bool              `json:"postable"`
 	Metadata      map[string]string `json:"metadata"`
 	CreatedAt     time.Time         `json:"created_at"`
@@ -203,6 +204,7 @@ func newAccountView(a domain.Account) accountView {
 		Status:        a.Status,
 		AllowNegative: a.AllowNegative,
 		FundClass:     string(a.FundClass),
+		Transit:       a.Transit,
 		Postable:      a.Postable,
 		Metadata:      orEmpty(a.Metadata),
 		CreatedAt:     a.CreatedAt,

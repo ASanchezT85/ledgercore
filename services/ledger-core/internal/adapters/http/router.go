@@ -89,6 +89,11 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("POST /v1/ledger-transfers", write(http.HandlerFunc(h.createLedgerTransfer)))
 	api.Handle("GET /v1/ledger-transfers/{id}", read(http.HandlerFunc(h.getLedgerTransfer)))
 
+	// Staged movements (ADR-019): one operation from open to a terminal status.
+	api.Handle("POST /v1/movements", write(http.HandlerFunc(h.openMovement)))
+	api.Handle("GET /v1/movements", read(http.HandlerFunc(h.listMovements)))
+	api.Handle("GET /v1/movements/{id}", read(http.HandlerFunc(h.getMovement)))
+
 	// Holds.
 	api.Handle("POST /v1/holds", write(http.HandlerFunc(h.createHold)))
 	api.Handle("GET /v1/holds/{id}", read(http.HandlerFunc(h.getHold)))
@@ -112,6 +117,7 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 		"GET /v1/periods":                         httpx.WithPage("ledger_id"),
 		"GET /v1/adjustment-requests":             httpx.WithPage("ledger_id", "status"),
 		"GET /v1/posting-rules":                   httpx.WithPage("ledger_id", "event_type"),
+		"GET /v1/movements":                       httpx.WithPage("ledger_id", "status", "type", "reference", "opened_before", "opened_after"),
 		"GET /v1/trial-balance":                   {"ledger_id", "from", "as_of"},
 		"GET /v1/statements":                      httpx.WithPage("account_id", "from", "to"),
 	})

@@ -914,5 +914,91 @@ describe("legacy lk_ keys", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     new LedgerCore({ apiKey: AK, apiSecret: SECRET });
     expect(warn).not.toHaveBeenCalled();
+
+describe("movements", () => {
+  const movement = { id: "m1", ledger_id: "l1", type: "remittance", reference: "order-1", status: "open", fx_quote_id: null, closed_at: null, metadata: {} };
+
+  it("open auto-generates the idempotency key and keeps a given one (200 on replay)", async () => {
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(201, movement),
+      () => json(200, movement, { "X-Idempotent-Replay": "true" }),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const params = { ledger_id: "l1", type: "remittance", reference: "order-1", metadata: { corridor: "US-MX" } };
+    const opened = await lc.movements.open(params);
+    const replayed = await lc.movements.open({ ...params, idempotencyKey: "order-1:open" });
+    expect(opened.status).toBe("open");
+    expect(replayed.id).toBe("m1");
+    expect(calls[1]!.method).toBe("POST");
+    expect(calls[1]!.url).toBe("http://api.test/v1/movements");
+    expect((calls[1]!.body as { idempotency_key: string }).idempotency_key).toMatch(UUID_V4);
+    expect(calls[1]!.body).toMatchObject(params);
+    expect((calls[2]!.body as { idempotency_key: string }).idempotency_key).toBe("order-1:open");
+  });
+
+  it("get hits the right path", async () => {
+    const { fetchMock, calls } = makeFetch([() => tokenResponse(), () => json(200, movement)]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    expect((await lc.movements.get("m1")).id).toBe("m1");
+    expect(calls[1]!.method).toBe("GET");
+    expect(calls[1]!.url).toBe("http://api.test/v1/movements/m1");
+  });
+
+  it("list turns the filters into query parameters", async () => {
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(200, { data: [movement], next_cursor: null }),
+      () => json(200, { data: [], next_cursor: null }),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    expect((await lc.movements.list({
+      ledgerId: "l1",
+      status: "open",
+      type: "remittance",
+      reference: "order-1",
+      openedBefore: "2026-10-21T00:00:00Z",
+      openedAfter: "2026-10-01T00:00:00Z",
+      limit: 10,
+      cursor: "c1",
+    })).data[0]!.id).toBe("m1");
+    const url = new URL(calls[1]!.url);
+    expect(url.pathname).toBe("/v1/movements");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      ledger_id: "l1",
+      status: "open",
+      type: "remittance",
+      reference: "order-1",
+      opened_before: "2026-10-21T00:00:00Z",
+      opened_after: "2026-10-01T00:00:00Z",
+      limit: "10",
+      cursor: "c1",
+    });
+    await lc.movements.list();
+    expect(calls[2]!.url).toBe("http://api.test/v1/movements");
+  });
+
+  it("listAll follows next_cursor", async () => {
+    const { fetchMock, calls } = makeFetch([
+      () => tokenResponse(),
+      () => json(200, { data: [{ id: "m1" }], next_cursor: "c1" }),
+      () => json(200, { data: [{ id: "m2" }], next_cursor: null }),
+    ]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const ids: string[] = [];
+    for await (const m of lc.movements.listAll({ status: "open" })) ids.push(m.id);
+    expect(ids).toEqual(["m1", "m2"]);
+    expect(calls[1]!.url).toBe("http://api.test/v1/movements?status=open");
+    expect(calls[2]!.url).toBe("http://api.test/v1/movements?status=open&cursor=c1");
+  });
+});
+
+describe("transit accounts", () => {
+  it("accounts.create sends transit as given", async () => {
+    const { fetchMock, calls } = makeFetch([() => tokenResponse(), () => json(201, { id: "a1", transit: true })]);
+    const lc = new LedgerCore({ apiKey: KEY, baseUrl: "http://api.test", fetch: fetchMock });
+    const account = await lc.accounts.create({ ledger_id: "l1", name: "transit", type: "asset", normal_balance: "DEBIT", transit: true });
+    expect(account.transit).toBe(true);
+    expect(calls[1]!.body).toMatchObject({ transit: true });
   });
 });

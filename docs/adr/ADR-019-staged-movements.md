@@ -1,6 +1,6 @@
 # ADR-019 — Staged movements: one operation, its stages and its own transit
 
-**Status:** accepted (design; implementation pending, plan below) · **Date:** 2026-10-21 · **Scope:** `services/ledger-core`, one consumer in `services/reconciliation`
+**Status:** accepted (step 1 of 6 implemented; plan below) · **Date:** 2026-10-21 · **Scope:** `services/ledger-core`, one consumer in `services/reconciliation`
 
 ## Context
 
@@ -289,6 +289,16 @@ Two variants of (c) were rejected:
 1. **Movement object.** Migration (`movements`, `transit` account attribute),
    `POST/GET /v1/movements`, list with filters, idempotent open. No tagged
    writes yet.
+   **Done** (migration `0027`). As built: the table also carries
+   `parent_movement_id` and `transit_residual` so steps 3 and 6 need no
+   migration, but the API does not expose them yet; `fx_quote_id` is accepted
+   on open and must be a quote of the tenant. The list filter `status=open`
+   means "not terminal" (§8), so it also returns `authorized`, `captured` and
+   `dispatched` movements; the other statuses match themselves. A database
+   trigger keeps `accounts.transit` fixed after creation, and another keeps a
+   movement's identity and content immutable and a terminal status final. The
+   rule that a posting on a transit account needs a movement (§3) arrives with
+   the tagged writes in step 2.
 2. **Tagged writes.** `movement: {id, stage}` on holds, capture/release,
    transactions, reverse, posting events and posting groups; status rules;
    movement row lock; attribution and no-overdraw rules; hash chain v6; rule

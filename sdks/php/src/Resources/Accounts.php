@@ -16,7 +16,7 @@ final class Accounts
     }
 
     /**
-     * @param array{ledger_id: string, name: string, type: string, normal_balance: string, allow_negative?: bool, fund_class?: 'customer'|'own', metadata?: array<string, string|int|float|bool>} $params
+     * @param array{ledger_id: string, name: string, type: string, normal_balance: string, allow_negative?: bool, fund_class?: 'customer'|'own', transit?: bool, metadata?: array<string, string|int|float|bool>} $params
      *
      * @return array<string, mixed> The created account.
      */
