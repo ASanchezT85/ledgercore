@@ -20,7 +20,9 @@ final class Holds
      * money) until captured or released. `idempotency_key` is required by the
      * API: pass your own to make retries safe, or the SDK generates a UUID v4.
      *
-     * @param array{account_id: string, amount: array{asset: string, amount: string}, ledger_id?: string, idempotency_key?: string, expires_at?: string, metadata?: array<string, string|int|float|bool>} $params
+     * @param array{account_id: string, amount: array{asset: string, amount: string}, ledger_id?: string, idempotency_key?: string, expires_at?: string, metadata?: array<string, string|int|float|bool>, movement?: array{id: string, stage: string}} $params
+     *        `movement` creates the hold as a stage of a staged movement
+     *        (usually `authorize` or `dispatch`).
      *
      * @return array<string, mixed> The hold.
      */
@@ -42,7 +44,9 @@ final class Holds
      * Capture does not create the transaction: post it and link it via
      * `transaction_id`.
      *
-     * @param array{amount?: array{asset: string, amount: string}, transaction_id?: string} $params
+     * @param array{amount?: array{asset: string, amount: string}, transaction_id?: string, movement?: array{id: string, stage: string}} $params
+     *        `movement` is the movement the hold belongs to and the stage of
+     *        the capture.
      *
      * @return array<string, mixed> The captured hold.
      */
@@ -54,10 +58,14 @@ final class Holds
     /**
      * Frees the reserved funds without moving money.
      *
+     * @param array{movement?: array{id: string, stage: string}} $params
+     *        `movement` is the movement the hold belongs to and the stage of
+     *        the release.
+     *
      * @return array<string, mixed> The released hold.
      */
-    public function release(string $id): array
+    public function release(string $id, array $params = []): array
     {
-        return $this->client->request('POST', '/v1/holds/' . rawurlencode($id) . '/release');
+        return $this->client->request('POST', '/v1/holds/' . rawurlencode($id) . '/release', [], $params === [] ? null : $params);
     }
 }

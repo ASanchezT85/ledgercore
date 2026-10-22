@@ -24,7 +24,7 @@ final class PostingEvents
      * is captured and linked in the same booking. `idempotency_key` (max 240
      * chars): pass your own to make retries safe, or the SDK generates a UUID v4.
      *
-     * @param array{ledger_id: string, event_type: string, amounts: array<string, string>, accounts?: array<string, string>, asset?: string, rule_version?: int, hold_id?: string, idempotency_key?: string, reference?: string, description?: string, effective_at?: string, metadata?: array<string, string|int|float|bool>} $params
+     * @param array{ledger_id: string, event_type: string, amounts: array<string, string>, accounts?: array<string, string>, asset?: string, rule_version?: int, hold_id?: string, movement?: array{id: string, stage: string}, idempotency_key?: string, reference?: string, description?: string, effective_at?: string, metadata?: array<string, string|int|float|bool>} $params
      *
      * @return array<string, mixed> The event with the transaction it booked.
      */

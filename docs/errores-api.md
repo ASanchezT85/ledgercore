@@ -57,6 +57,10 @@ al cliente sólo le llega `internal`.
 | `approval_required` | 422 | Un ajuste (`adjusts_period_id`) enviado a `POST /v1/transactions`: los ajustes solo se escriben ejecutando una solicitud aprobada (`POST /v1/adjustment-requests`, [maker-checker.md](maker-checker.md)). |
 | `self_approval` | 403 | Quien creó la solicitud de ajuste intentó aprobarla. |
 | `request_hash_mismatch` | 409 | La aprobación nombra un `request_hash` distinto al de la solicitud. |
+| `movement_stage_invalid` | 409 | Una escritura nombra una etapa que su movimiento escalonado ya pasó (`authorize` → `capture` → `dispatch` solo avanzan; `complete` y `fail` se aceptan siempre que no haya terminado). No es transitorio: la etapa ya ocurrió; escribe en la actual o en una posterior ([ADR-019](adr/ADR-019-staged-movements.md)). |
+| `movement_closed` | 409 | La escritura nombra un movimiento que ya terminó. Un reintento de una escritura aceptada antes sigue devolviendo su respuesta guardada. |
+| `movement_required` | 422 | Un posting sobre una cuenta de tránsito (`transit: true`) exige una transacción que nombre un movimiento; también la reversa de una de ellas (no hereda el movimiento del original). |
+| `movement_transit_overdrawn` | 422 | La escritura dejaría el tránsito del movimiento por debajo de cero en algún activo: paga o reconoce ingreso por más de lo capturado. No se escribe nada. |
 | `hold_expired` | 409 | Capturar o liberar un hold (o citarlo con `hold_id` en `POST /v1/transactions`) que ya llegó a su `expires_at`. El sweeper lo pasa a `expired` y libera los fondos ([ADR-016](adr/ADR-016-hold-expiry.md)). No es transitorio: crea un hold nuevo. |
 | `metadata_not_scalar` | 422 | Un valor de `metadata` es un objeto, un array o `null`; solo se aceptan strings, números y booleanos. |
 | `metadata_too_large` | 422 | Más de 50 claves de `metadata`, una clave vacía o de más de 64 bytes, o un valor de más de 500 bytes. |

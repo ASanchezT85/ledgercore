@@ -288,10 +288,13 @@ type Transaction struct {
 	// PostingRuleID marks an entry booked from a posting rule (ADR-014).
 	PostingRuleID *uuid.UUID `json:"posting_rule_id,omitempty"`
 	// TransferID marks a side of a transfer between ledgers (ADR-015).
-	TransferID *uuid.UUID        `json:"transfer_id,omitempty"`
-	Metadata   map[string]string `json:"metadata,omitempty"`
-	Postings   []Posting         `json:"postings"`
-	CreatedAt  time.Time         `json:"created_at"`
+	TransferID *uuid.UUID `json:"transfer_id,omitempty"`
+	// Movement is the staged movement this entry was written under and the
+	// stage it was written in (ADR-019). Immutable and covered by entry_hash.
+	Movement  *MovementRef      `json:"movement,omitempty"`
+	Metadata  map[string]string `json:"metadata,omitempty"`
+	Postings  []Posting         `json:"postings"`
+	CreatedAt time.Time         `json:"created_at"`
 	// FrozenOverrideReason, when set on creation, lets the transaction touch
 	// frozen accounts (never closed ones); the store audits each use. Part of
 	// the request fingerprint, not persisted on the row.
@@ -322,10 +325,13 @@ type Hold struct {
 	// ExpiresAtProvided records whether the client explicitly supplied
 	// expires_at (vs. the default TTL). Part of the idempotency fingerprint
 	// (R-008); not persisted to the wire (json:"-").
-	ExpiresAtProvided     bool              `json:"-"`
-	CapturedTransactionID *uuid.UUID        `json:"captured_transaction_id,omitempty"`
-	Metadata              map[string]string `json:"metadata,omitempty"`
-	CreatedAt             time.Time         `json:"created_at"`
+	ExpiresAtProvided     bool       `json:"-"`
+	CapturedTransactionID *uuid.UUID `json:"captured_transaction_id,omitempty"`
+	// Movement is the staged movement the hold belongs to and the stage it was
+	// created in (ADR-019).
+	Movement  *MovementRef      `json:"movement,omitempty"`
+	Metadata  map[string]string `json:"metadata,omitempty"`
+	CreatedAt time.Time         `json:"created_at"`
 }
 
 // ErrHoldExpired: the hold reached expires_at. It no longer reserves funds

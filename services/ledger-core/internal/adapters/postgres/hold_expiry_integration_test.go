@@ -104,10 +104,10 @@ func TestHoldSweeperExpiresDueHolds(t *testing.T) {
 	}
 
 	// Terminal: capture and release are hold_expired, and nothing moves.
-	if _, err := s.CaptureHold(ctx, f.tenantID, due.ID, nil, nil, time.Now().UTC()); !errors.Is(err, domain.ErrHoldExpired) {
+	if _, err := s.CaptureHold(ctx, f.tenantID, due.ID, nil, nil, nil, time.Now().UTC()); !errors.Is(err, domain.ErrHoldExpired) {
 		t.Errorf("capture expired hold = %v, want ErrHoldExpired", err)
 	}
-	if _, err := s.ReleaseHold(ctx, f.tenantID, due.ID, time.Now().UTC()); !errors.Is(err, domain.ErrHoldExpired) {
+	if _, err := s.ReleaseHold(ctx, f.tenantID, due.ID, nil, time.Now().UTC()); !errors.Is(err, domain.ErrHoldExpired) {
 		t.Errorf("release expired hold = %v, want ErrHoldExpired", err)
 	}
 	if ok, err := s.ExpireHold(ctx, f.tenantID, due.ID, time.Now().UTC()); ok || err != nil {
@@ -159,10 +159,10 @@ func TestSettlingADueHoldExpiresIt(t *testing.T) {
 		t.Fatalf("create hold: %v", err)
 	}
 
-	if _, err := s.CaptureHold(ctx, f.tenantID, forCapture.ID, nil, nil, time.Now().UTC()); !errors.Is(err, domain.ErrHoldExpired) {
+	if _, err := s.CaptureHold(ctx, f.tenantID, forCapture.ID, nil, nil, nil, time.Now().UTC()); !errors.Is(err, domain.ErrHoldExpired) {
 		t.Fatalf("capture due hold = %v, want ErrHoldExpired", err)
 	}
-	if _, err := s.ReleaseHold(ctx, f.tenantID, forRelease.ID, time.Now().UTC()); !errors.Is(err, domain.ErrHoldExpired) {
+	if _, err := s.ReleaseHold(ctx, f.tenantID, forRelease.ID, nil, time.Now().UTC()); !errors.Is(err, domain.ErrHoldExpired) {
 		t.Fatalf("release due hold = %v, want ErrHoldExpired", err)
 	}
 	for _, id := range []uuid.UUID{forCapture.ID, forRelease.ID} {

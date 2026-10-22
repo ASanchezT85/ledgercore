@@ -397,6 +397,36 @@ final class LedgerCoreTest extends TestCase
         self::assertNull($this->transport->calls[3]['body']);
     }
 
+    public function testTaggedWritesSendTheMovement(): void
+    {
+        $mv = ['id' => 'm1', 'stage' => 'fail'];
+        $this->transport->queueToken();
+        $this->transport->queue(201, ['id' => 'r1', 'status' => 'posted', 'movement' => $mv]);
+        $this->transport->queue(201, ['id' => 'h1', 'status' => 'active', 'movement' => ['id' => 'm1', 'stage' => 'authorize']]);
+        $this->transport->queue(200, ['id' => 'h1', 'status' => 'captured']);
+        $this->transport->queue(200, ['id' => 'h1', 'status' => 'released']);
+
+        $lc = $this->client();
+        $reversed = $lc->transactions->reverse('t1', ['idempotency_key' => 'undo-1', 'movement' => $mv]);
+        $lc->holds->create(['account_id' => 'a1', 'amount' => ['asset' => 'USD', 'amount' => '100'], 'movement' => ['id' => 'm1', 'stage' => 'authorize']]);
+        $lc->holds->capture('h1', ['movement' => ['id' => 'm1', 'stage' => 'capture']]);
+        $lc->holds->release('h1', ['movement' => $mv]);
+
+        self::assertSame($mv, $reversed['movement']);
+        self::assertSame($mv, $this->transport->calls[1]['body']['movement']);
+        self::assertSame(['id' => 'm1', 'stage' => 'authorize'], $this->transport->calls[2]['body']['movement']);
+        self::assertSame(['movement' => ['id' => 'm1', 'stage' => 'capture']], $this->transport->calls[3]['body']);
+        self::assertSame(self::BASE . '/v1/holds/h1/release', $this->transport->calls[4]['url']);
+        self::assertSame(['movement' => $mv], $this->transport->calls[4]['body']);
+    }
+
+    public function testMovementErrorCodesAreInTheCatalog(): void
+    {
+        foreach (['movement_stage_invalid', 'movement_closed', 'movement_required', 'movement_transit_overdrawn'] as $code) {
+            self::assertContains($code, ErrorCode::ALL);
+        }
+    }
+
     public function testTransactionCreatePassesHoldIdAndAdjustsPeriodId(): void
     {
         $this->transport->queueToken();
