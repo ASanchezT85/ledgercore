@@ -55,6 +55,9 @@ func (poisonStore) FreezeSubtree(context.Context, uuid.UUID, uuid.UUID, domain.F
 func (poisonStore) ProviderCustody(context.Context, uuid.UUID, uuid.UUID, string) (r0 domain.Account, err error) {
 	return r0, errPoison
 }
+func (poisonStore) OnboardAccounts(context.Context, uuid.UUID, uuid.UUID, []domain.Account) (r0 []app.OnboardedAccount, err error) {
+	return r0, errPoison
+}
 func (poisonStore) FreezeProvider(context.Context, uuid.UUID, uuid.UUID, string, domain.FreezeChange, time.Time) (r0 []domain.Account, err error) {
 	return r0, errPoison
 }

@@ -759,6 +759,48 @@ func (s *Store) FreezeSubtree(ctx context.Context, tenantID, id uuid.UUID, c dom
 	return out, mapErr(err)
 }
 
+// OnboardAccounts creates the missing accounts of specs under one ledger lock
+// (6.5): a repeat call finds them and creates nothing, so two concurrent calls
+// cannot both insert. An existing account of another shape fails the whole
+// call before anything is written.
+func (s *Store) OnboardAccounts(ctx context.Context, tenantID, ledgerID uuid.UUID, specs []domain.Account) ([]app.OnboardedAccount, error) {
+	out := make([]app.OnboardedAccount, 0, len(specs))
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		if _, err := lockLedgerPolicy(ctx, tx, ledgerID, "UPDATE"); err != nil {
+			return err
+		}
+		for _, want := range specs {
+			have, err := scanAccount(tx.QueryRow(ctx, `SELECT `+accountColumns+` FROM accounts WHERE ledger_id = $1 AND path = $2`, ledgerID, want.Path))
+			switch {
+			case err == nil:
+				if !have.SameShape(want) {
+					return fmt.Errorf("account %s exists as %s/%s/%s provider %q, not the %s/%s/%s provider %q that onboarding creates: %w",
+						want.Path, have.Type, have.FundClass, have.Liquidity, have.Provider, want.Type, want.FundClass, want.Liquidity, want.Provider, app.ErrInvalidState)
+				}
+				out = append(out, app.OnboardedAccount{Account: have})
+			case errors.Is(err, pgx.ErrNoRows):
+				a, err := insertAccountTx(ctx, tx, want)
+				if err != nil {
+					return err
+				}
+				out = append(out, app.OnboardedAccount{Account: a, Created: true})
+			default:
+				return err
+			}
+		}
+		// A parent was read before its leaves existed: refresh postable.
+		for i := range out {
+			a, err := getAccountTx(ctx, tx, out[i].Account.ID)
+			if err != nil {
+				return err
+			}
+			out[i].Account = a
+		}
+		return nil
+	})
+	return out, mapErr(err)
+}
+
 // FreezeProvider freezes (or unfreezes) every asset and liability account of
 // the ledger that identifies provider P (accounts.provider: custody,
 // receivable, payable) in ONE transaction, with the locks and the audit trail

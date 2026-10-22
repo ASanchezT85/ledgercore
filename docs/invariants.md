@@ -1066,6 +1066,20 @@ the OpenAPI).
 **Tests:** `TestAccountProviderIsAnAttribute`, the exposure, freeze and
 provider-hold integration tests.
 
+## I-18 · Onboarding is atomic and idempotent
+
+`POST /v1/ledgers/{id}/holders` and `/providers` (6.5) create their accounts in
+one transaction under the ledger lock: either all the missing accounts of the
+call exist afterwards or none was created. Repeating a call creates nothing and
+returns the same accounts; an existing account of another type, fund class,
+liquidity or provider fails the call (409) instead of being changed. Onboarding
+a provider never adds an account to a holder, and vice versa.
+
+**Enforced by:** App and DB (`OnboardAccounts` runs in one tenant transaction
+with `ledgers FOR UPDATE`; `accounts_ledger_path` uniqueness backs it).
+
+**Tests:** `TestOnboardHolderAndProvider`, `TestHolderAndProviderAccounts`.
+
 ## What is deliberately *not* an invariant
 
 - **Exactly-once webhook delivery.** At-least-once, always.
