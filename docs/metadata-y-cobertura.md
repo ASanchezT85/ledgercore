@@ -244,7 +244,8 @@ sandbox borra filas). Tomar la misma fecha otra vez agrega otra foto, con el
 mismo hash si la historia no cambió.
 
 **Hash.** `snapshot_hash` es el SHA-256 (hex) del reporte canónico, que se guarda
-tal cual en `report`: JSON `ledgercore.coverage.v1` con
+tal cual en `report`: JSON `ledgercore.coverage.v2` (desde 6.27; los `v1` guardados
+conservan sus bytes y su hash) con
 `{format, ledger_id, as_of (UTC, RFC 3339 con nanosegundos), data}`; `data` va
 ordenado por activo y cada fila trae `asset`, `customer_assets`,
 `customer_liabilities`, `customer_receivables` (strings) y `negative_accounts`.

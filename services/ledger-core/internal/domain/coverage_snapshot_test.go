@@ -20,10 +20,12 @@ func TestCoverageSnapshotCanonicalReportIsStable(t *testing.T) {
 	}
 
 	a := NewCoverageSnapshot(uuid.New(), uuid.New(), ledger, asOf, rows, "api_key:x", time.Now())
-	const want = `{"format":"ledgercore.coverage.v1","ledger_id":"3542b9a6-1111-4222-8333-444455556666",` +
+	// v2 (6.27) adds customer_claims; the v1 bytes are no longer written, and
+	// TestCoverageSnapshotCarriesClaimsAndReadsV1 covers reading them back.
+	const want = `{"format":"ledgercore.coverage.v2","ledger_id":"3542b9a6-1111-4222-8333-444455556666",` +
 		`"as_of":"2026-10-01T03:59:59Z","data":[` +
-		`{"asset":"EUR","customer_assets":"50","customer_liabilities":"0","customer_receivables":"0","negative_accounts":0},` +
-		`{"asset":"USD","customer_assets":"5000","customer_liabilities":"9700","customer_receivables":"500","negative_accounts":1}]}`
+		`{"asset":"EUR","customer_assets":"50","customer_liabilities":"0","customer_receivables":"0","negative_accounts":0,"customer_claims":"0"},` +
+		`{"asset":"USD","customer_assets":"5000","customer_liabilities":"9700","customer_receivables":"500","negative_accounts":1,"customer_claims":"0"}]}`
 	if a.Report != want {
 		t.Fatalf("report =\n%s\nwant\n%s", a.Report, want)
 	}

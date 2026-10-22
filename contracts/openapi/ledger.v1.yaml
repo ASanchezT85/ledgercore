@@ -357,8 +357,8 @@ paths:
         Stores the ledger's coverage report as of `as_of` (see
         `GET /v1/ledgers/{id}/coverage?as_of=`) as an immutable snapshot with
         a `snapshot_hash`: the SHA-256, in hex, of its canonical JSON
-        (`ledgercore.coverage.v1`: format, ledger, `as_of` in UTC and the
-        per-asset sums, rows sorted by asset). Snapshots are append-only (the
+        (`ledgercore.coverage.v2`: format, ledger, `as_of` in UTC and the
+        per-asset sums, `customer_claims` included, rows sorted by asset). Snapshots are append-only (the
         database rejects UPDATE and DELETE), so the report a regulator
         received for a month-end stays exactly that. Taking the same `as_of`
         again adds another snapshot, with the same hash unless history
@@ -3219,7 +3219,7 @@ components:
           description: The actor, e.g. `api_key:<id>`.
         snapshot_hash:
           type: string
-          description: SHA-256 (hex) of the canonical report, `ledgercore.coverage.v1`. Published by the daily anchor.
+          description: SHA-256 (hex) of the canonical report, `ledgercore.coverage.v2`. Published by the daily anchor.
         covered:
           type: boolean
           description: True when every asset is covered.
