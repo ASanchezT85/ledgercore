@@ -232,6 +232,15 @@ console uses a 15-minute JWT minted from their session
 ([ADR-021](adr/ADR-021-console-users-and-sessions.md)). Services validate it
 against identity's JWKS.
 
+**Which environments an account may use** depends on its onboarding status
+([ADR-024](adr/ADR-024-onboarding-state-machine.md)): sandbox credentials once
+email, authenticator and phone are verified, **live credentials only after the
+LedgerCore back office approves the account**. Asking for a credential of an
+environment the account has not earned is `403 forbidden` with
+`account_not_verified` / `account_not_approved` in the message, and a live
+credential of an account that stops being approved (suspended) is refused at
+signature verification.
+
 **The old `lk_…` API keys** (exchanged for a bearer token at `POST /v1/auth/token`,
 [ADR-006](adr/ADR-006-auth-by-token-exchange.md)) are deprecated: until
 **2027-02-01** they keep working and every response made on their behalf carries
