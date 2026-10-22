@@ -395,6 +395,15 @@ func TestPurgeExpiredSandboxTenant(t *testing.T) {
 	if _, _, err := fxf.svc.CreateLedgerTransfer(ctx, f.tenantID, transferFixture{a: f, b: sub, dueFromB: mustAccount(t, s, f, "assets:due-from:purge"), dueToA: sub.wallet}.pay("purge-ic", 1, 1)); err != nil {
 		t.Fatalf("seed transfer: %v", err)
 	}
+	// And a movement with the return that points at it: the purge deletes both in
+	// one statement, before the ledgers they belong to.
+	parent := mustOpen(t, s, newMovement(f, "purge-mv-"+uuid.NewString()))
+	if err := tryTenant(pool, f.tenantID, `
+		INSERT INTO movements (id, tenant_id, ledger_id, idempotency_key, request_hash, type, parent_movement_id)
+		VALUES ($1, $2, $3, $4, '\x00', 'return', $5)`,
+		uuid.New(), f.tenantID, f.ledger.ID, "purge-ret-"+uuid.NewString(), parent.ID); err != nil {
+		t.Fatalf("seed return: %v", err)
+	}
 	// Seed a hold too, so the purge has to clear more than transactions.
 	if _, _, err := s.CreateTransaction(ctx, postedTx(f, "purge-"+uuid.NewString(), 10000)); err != nil {
 		t.Fatalf("seed: %v", err)
@@ -466,7 +475,7 @@ func countTenantRows(t *testing.T, pool *pgxpool.Pool, tenantID uuid.UUID) int64
 		for _, table := range []string{
 			"ledgers", "accounts", "transactions", "postings",
 			"account_balances", "holds", "idempotency_keys", "outbox", "accounting_periods",
-			"adjustment_requests", "adjustment_approvals", "posting_groups", "fx_quotes", "posting_rules", "posting_events", "ledger_transfers", "coverage_snapshots",
+			"adjustment_requests", "adjustment_approvals", "posting_groups", "fx_quotes", "posting_rules", "posting_events", "ledger_transfers", "coverage_snapshots", "movements",
 		} {
 			var n int64
 			if err := tx.QueryRow(context.Background(),

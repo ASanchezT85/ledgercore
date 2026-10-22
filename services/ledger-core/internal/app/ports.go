@@ -41,6 +41,18 @@ type TransactionFilter struct {
 	Status   *domain.TransactionStatus
 }
 
+// MovementFilter narrows movement listings. Every field is optional; a movement
+// must match all that are set.
+type MovementFilter struct {
+	LedgerID  *uuid.UUID
+	Type      string
+	Reference string
+	// Statuses matches any of the listed statuses; empty means every status.
+	Statuses []domain.MovementStatus
+	// OpenedBefore and OpenedAfter bound opened_at, both exclusive.
+	OpenedBefore, OpenedAfter *time.Time
+}
+
 // Store is the persistence port of the ledger engine. Every method is
 // tenant-scoped and runs inside a single database transaction with RLS
 // enforced (pgxutil.WithTenantTx); multi-step methods (transaction creation,
@@ -180,4 +192,12 @@ type Store interface {
 	// one database transaction (ADR-015). The bool result reports a replay.
 	CreateLedgerTransfer(ctx context.Context, t domain.LedgerTransfer) (domain.LedgerTransfer, bool, error)
 	GetLedgerTransfer(ctx context.Context, tenantID, id uuid.UUID) (domain.LedgerTransfer, error)
+
+	// OpenMovement stores a new movement (ADR-019), or returns the one already
+	// opened under the same idempotency key when the request matches. The bool
+	// result reports a replay.
+	OpenMovement(ctx context.Context, m domain.Movement) (domain.Movement, bool, error)
+	GetMovement(ctx context.Context, tenantID, id uuid.UUID) (domain.Movement, error)
+	// ListMovements pages through the tenant's movements, newest first.
+	ListMovements(ctx context.Context, tenantID uuid.UUID, filter MovementFilter, page Page) ([]domain.Movement, error)
 }

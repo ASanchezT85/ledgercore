@@ -9,8 +9,11 @@
 #   LEDGERCORE_DOMAIN       public FQDN (e.g. sandbox.ledgercore.dev)
 #   LEDGERCORE_ADMIN_TOKEN  strong random token (openssl rand -hex 32)
 #   LEDGERCORE_MASTER_KEY   32-byte hex (openssl rand -hex 32); encrypts the
-#                           JWT signing keys, webhook secrets and recon
-#                           callback secrets at rest (AES-256-GCM)
+#                           JWT signing keys, API secrets, webhook secrets and
+#                           recon callback secrets at rest (AES-256-GCM)
+#   LEDGERCORE_INTERNAL_TOKEN  strong random token (openssl rand -hex 32); how
+#                           the services authenticate to identity to verify
+#                           request signatures (ADR-023)
 #   LEDGERCORE_ACME_EMAIL   email for Let's Encrypt registration
 # Optional (observability, off by default):
 #   LEDGERCORE_OBS=1        update-demo.sh also starts the `obs` profile
@@ -92,6 +95,10 @@ services:
     environment:
       LEDGERCORE_ENV: "sandbox-public"
       LEDGERCORE_AUTH_DISABLED: "false"
+      # ADR-023: this deployment serves the sandbox environment only; a live
+      # credential is refused here and a sandbox one is refused in production.
+      LEDGERCORE_API_ENVIRONMENT: "sandbox"
+      LEDGERCORE_INTERNAL_TOKEN: "${LEDGERCORE_INTERNAL_TOKEN:?set the internal token (openssl rand -hex 32)}"
       OTEL_EXPORTER_OTLP_ENDPOINT: "${LEDGERCORE_OTEL_ENDPOINT:-}"
     ports: !override []
 
@@ -102,6 +109,7 @@ services:
       LEDGERCORE_AUTH_DISABLED: "false"
       LEDGERCORE_ADMIN_TOKEN: "${LEDGERCORE_ADMIN_TOKEN:?set a strong admin token (openssl rand -hex 32)}"
       LEDGERCORE_MASTER_KEY: "${LEDGERCORE_MASTER_KEY:?set the signing-key master key (openssl rand -hex 32)}"
+      LEDGERCORE_INTERNAL_TOKEN: "${LEDGERCORE_INTERNAL_TOKEN:?set the internal token (openssl rand -hex 32)}"
       LEDGERCORE_SANDBOX_SIGNUPS_PER_DAY: "${LEDGERCORE_SANDBOX_SIGNUPS_PER_DAY:-20}"
       LEDGERCORE_SANDBOX_SWEEP_INTERVAL: "${LEDGERCORE_SANDBOX_SWEEP_INTERVAL:-1h}"
       # Links in invitation / password-reset emails (no SMTP yet: they go to the log).
@@ -118,6 +126,10 @@ services:
     environment:
       LEDGERCORE_ENV: "sandbox-public"
       LEDGERCORE_AUTH_DISABLED: "false"
+      # ADR-023: this deployment serves the sandbox environment only; a live
+      # credential is refused here and a sandbox one is refused in production.
+      LEDGERCORE_API_ENVIRONMENT: "sandbox"
+      LEDGERCORE_INTERNAL_TOKEN: "${LEDGERCORE_INTERNAL_TOKEN:?set the internal token (openssl rand -hex 32)}"
       # ADR-017: recon refuses to start in sandbox-public without a master key
       # (it encrypts per-source callback signing secrets at rest).
       LEDGERCORE_MASTER_KEY: "${LEDGERCORE_MASTER_KEY:?set the signing-key master key (openssl rand -hex 32)}"
@@ -129,6 +141,10 @@ services:
     environment:
       LEDGERCORE_ENV: "sandbox-public"
       LEDGERCORE_AUTH_DISABLED: "false"
+      # ADR-023: this deployment serves the sandbox environment only; a live
+      # credential is refused here and a sandbox one is refused in production.
+      LEDGERCORE_API_ENVIRONMENT: "sandbox"
+      LEDGERCORE_INTERNAL_TOKEN: "${LEDGERCORE_INTERNAL_TOKEN:?set the internal token (openssl rand -hex 32)}"
       # R-002: webhooks refuses to start in sandbox-public without a master key
       # (it encrypts subscription secrets at rest). REQUIRED here, same as
       # identity, so the base dev default can never reach a public host.
