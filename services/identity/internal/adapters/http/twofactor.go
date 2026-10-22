@@ -1,0 +1,113 @@
+// Copyright 2025-2026 Alexander J. Sánchez T.
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package httpadapter
+
+import (
+	"net/http"
+
+	"github.com/ASanchezT85/ledgercore/libs/go/httpx"
+	"github.com/ASanchezT85/ledgercore/services/identity/internal/app"
+	"github.com/ASanchezT85/ledgercore/services/identity/internal/domain"
+)
+
+// Second factor (roadmap 7.3). These accept a password_verified session: it is
+// what a user holds between typing the password and proving the factor.
+func (s *Server) registerTwoFactor(mux *http.ServeMux) {
+	mux.Handle("GET /v1/auth/2fa", s.pendingSession(s.handleTwoFactorStatus))
+	mux.Handle("POST /v1/auth/2fa/enrollment", s.pendingSession(s.handleStartEnrollment))
+	mux.Handle("POST /v1/auth/2fa/enrollment/confirm", s.pendingSession(s.handleConfirmEnrollment))
+	mux.Handle("POST /v1/auth/2fa/verify", s.pendingSession(s.handleVerifySecondFactor))
+	// Active sessions only: regenerating needs a fresh code from the authenticator.
+	mux.Handle("POST /v1/auth/2fa/recovery-codes", s.session(s.handleRegenerateRecoveryCodes))
+}
+
+// noStore keeps secrets and recovery codes out of any cache.
+func noStore(w http.ResponseWriter) { w.Header().Set("Cache-Control", "no-store") }
+
+type codeRequest struct {
+	Code string `json:"code"`
+}
+
+func decodeCode(w http.ResponseWriter, r *http.Request) (string, bool) {
+	var req codeRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil || req.Code == "" || len(req.Code) > 32 {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "code is required")
+		return "", false
+	}
+	return req.Code, true
+}
+
+func (s *Server) handleTwoFactorStatus(w http.ResponseWriter, r *http.Request, au app.Authenticated) {
+	st, err := s.auth.TwoFactorStatus(r.Context(), au)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"state":                    au.Session.State,
+		"user":                     toUserResponse(au.User),
+		"enabled":                  st.Enabled,
+		"recovery_codes_remaining": st.RecoveryCodesRemaining,
+	})
+}
+
+func (s *Server) handleStartEnrollment(w http.ResponseWriter, r *http.Request, au app.Authenticated) {
+	en, err := s.auth.StartEnrollment(r.Context(), au)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	noStore(w)
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"secret": en.Secret, "otpauth_uri": en.URI})
+}
+
+func (s *Server) handleConfirmEnrollment(w http.ResponseWriter, r *http.Request, au app.Authenticated) {
+	code, ok := decodeCode(w, r)
+	if !ok {
+		return
+	}
+	codes, err := s.auth.ConfirmEnrollment(r.Context(), au, code, s.clientIP(r))
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	noStore(w)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": domain.SessionActive, "recovery_codes": codes})
+}
+
+func (s *Server) handleVerifySecondFactor(w http.ResponseWriter, r *http.Request, au app.Authenticated) {
+	var req struct {
+		Code         string `json:"code"`
+		RecoveryCode string `json:"recovery_code"`
+	}
+	if err := httpx.DecodeJSON(w, r, &req); err != nil ||
+		(req.Code == "") == (req.RecoveryCode == "") || len(req.Code) > 32 || len(req.RecoveryCode) > 64 {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "send exactly one of code or recovery_code")
+		return
+	}
+	remaining, err := s.auth.VerifySecondFactor(r.Context(), au, app.SecondFactorInput{Code: req.Code, RecoveryCode: req.RecoveryCode}, s.clientIP(r))
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	out := map[string]any{"state": domain.SessionActive}
+	if remaining >= 0 {
+		out["recovery_codes_remaining"] = remaining
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleRegenerateRecoveryCodes(w http.ResponseWriter, r *http.Request, au app.Authenticated) {
+	code, ok := decodeCode(w, r)
+	if !ok {
+		return
+	}
+	codes, err := s.auth.RegenerateRecoveryCodes(r.Context(), au, code, s.clientIP(r))
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	noStore(w)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"recovery_codes": codes})
+}

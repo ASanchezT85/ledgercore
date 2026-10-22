@@ -41,6 +41,15 @@ type AuthPort interface {
 	ListUsers(ctx context.Context, actor domain.User) ([]domain.User, error)
 	ChangeRole(ctx context.Context, actor domain.User, id uuid.UUID, role domain.Role) (domain.User, error)
 	SetStatus(ctx context.Context, actor domain.User, id uuid.UUID, status string) (domain.User, error)
+
+	// Second factor (7.3).
+	AuthenticatePending(ctx context.Context, cookie string) (app.Authenticated, error)
+	TwoFactorStatus(ctx context.Context, au app.Authenticated) (app.TwoFactorStatus, error)
+	StartEnrollment(ctx context.Context, au app.Authenticated) (app.Enrollment, error)
+	ConfirmEnrollment(ctx context.Context, au app.Authenticated, code, ip string) ([]string, error)
+	VerifySecondFactor(ctx context.Context, au app.Authenticated, in app.SecondFactorInput, ip string) (int, error)
+	RegenerateRecoveryCodes(ctx context.Context, au app.Authenticated, code, ip string) ([]string, error)
+	ResetTwoFactor(ctx context.Context, actor domain.User, id uuid.UUID) error
 }
 
 // WithAuth enables the console-user endpoints. trustForwardedFor makes the
@@ -65,6 +74,8 @@ func (s *Server) registerAuth(mux *http.ServeMux) {
 	mux.Handle("GET /v1/users", s.session(s.handleListUsers))
 	mux.Handle("POST /v1/users/invitations", s.session(s.handleInviteUser))
 	mux.Handle("PATCH /v1/users/{id}", s.session(s.handleUpdateUser))
+	mux.Handle("DELETE /v1/users/{id}/2fa", s.session(s.handleResetTwoFactor))
+	s.registerTwoFactor(mux)
 	// Bootstrap: invite a tenant's first owner (admin token).
 	mux.Handle("POST /v1/tenants/{id}/owner-invitations", s.admin(s.handleInviteOwner))
 }
@@ -89,13 +100,27 @@ type sessionHandler func(w http.ResponseWriter, r *http.Request, au app.Authenti
 // session authenticates the cookie (active sessions only) and, for any method
 // but GET/HEAD, the CSRF header. The audit actor becomes the user.
 func (s *Server) session(next sessionHandler) http.Handler {
+	return s.sessionWith(func(ctx context.Context, cookie string) (app.Authenticated, error) {
+		return s.auth.Authenticate(ctx, cookie)
+	}, next)
+}
+
+// pendingSession is session for the second-factor endpoints: it also accepts a
+// password_verified session, which authorizes nothing else.
+func (s *Server) pendingSession(next sessionHandler) http.Handler {
+	return s.sessionWith(func(ctx context.Context, cookie string) (app.Authenticated, error) {
+		return s.auth.AuthenticatePending(ctx, cookie)
+	}, next)
+}
+
+func (s *Server) sessionWith(authenticate func(context.Context, string) (app.Authenticated, error), next sessionHandler) http.Handler {
 	return s.consoleOnly(func(w http.ResponseWriter, r *http.Request) {
 		c, _ := r.Cookie(SessionCookie)
 		var cookie string
 		if c != nil {
 			cookie = c.Value
 		}
-		au, err := s.auth.Authenticate(r.Context(), cookie)
+		au, err := authenticate(r.Context(), cookie)
 		if err != nil {
 			if errors.Is(err, app.ErrInvalidCredentials) {
 				clearSessionCookie(w)
@@ -153,10 +178,12 @@ type userResponse struct {
 	Status      string     `json:"status"`
 	CreatedAt   time.Time  `json:"created_at"`
 	LastLoginAt *time.Time `json:"last_login_at"`
+	// TwoFactorEnabled: the user has a confirmed authenticator.
+	TwoFactorEnabled bool `json:"two_factor_enabled"`
 }
 
 func toUserResponse(u domain.User) userResponse {
-	return userResponse{ID: u.ID, Email: u.Email, Role: string(u.Role), Status: u.Status, CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt}
+	return userResponse{ID: u.ID, Email: u.Email, Role: string(u.Role), Status: u.Status, CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt, TwoFactorEnabled: u.TwoFactorEnabled}
 }
 
 type sessionResponse struct {
@@ -220,12 +247,21 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setSessionCookie(w, res.Cookie)
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"user":       toUserResponse(res.User),
 		"csrf_token": res.Session.CSRFSecret,
-		// "active", or "password_verified" while a second factor is pending (7.3).
+		// "active", or "password_verified" while the second factor is pending.
 		"state": res.Session.State,
-	})
+	}
+	if res.Session.State != domain.SessionActive {
+		// What the console must show next: the code prompt, or the enrolment
+		// the user has to finish before anything else.
+		out["second_factor"] = "enroll"
+		if res.User.TwoFactorEnabled {
+			out["second_factor"] = "verify"
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handleAcceptInvitation(w http.ResponseWriter, r *http.Request) {
@@ -371,6 +407,18 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request, au app
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, toUserResponse(u))
+}
+
+func (s *Server) handleResetTwoFactor(w http.ResponseWriter, r *http.Request, au app.Authenticated) {
+	id, ok := pathUUID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.auth.ResetTwoFactor(r.Context(), au.User, id); err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusNoContent, nil)
 }
 
 // ---- Admin ----------------------------------------------------------------

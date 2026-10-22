@@ -21,12 +21,20 @@ import (
 // Audit rows written here carry ids, roles and statuses, never an email, a
 // password, a token or a cookie.
 
-const userCols = `id, tenant_id, email, COALESCE(password_hash, ''), role, status, created_at, activated_at, last_login_at`
+// userColsFor lists the user columns qualified by table alias, plus whether
+// the user has a confirmed authenticator (read under the caller's RLS context).
+func userColsFor(a string) string {
+	return a + ".id, " + a + ".tenant_id, " + a + ".email, COALESCE(" + a + ".password_hash, ''), " +
+		a + ".role, " + a + ".status, " + a + ".created_at, " + a + ".activated_at, " + a + ".last_login_at, " +
+		"EXISTS (SELECT 1 FROM user_totp tf WHERE tf.user_id = " + a + ".id AND tf.confirmed_at IS NOT NULL)"
+}
+
+var userCols = userColsFor("users")
 
 func scanUser(row pgx.Row) (domain.User, error) {
 	var u domain.User
 	var role string
-	err := row.Scan(&u.ID, &u.TenantID, &u.Email, &u.PasswordHash, &role, &u.Status, &u.CreatedAt, &u.ActivatedAt, &u.LastLoginAt)
+	err := row.Scan(&u.ID, &u.TenantID, &u.Email, &u.PasswordHash, &role, &u.Status, &u.CreatedAt, &u.ActivatedAt, &u.LastLoginAt, &u.TwoFactorEnabled)
 	u.Role = domain.Role(role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.User{}, domain.ErrNotFound
@@ -97,10 +105,7 @@ func (s *Store) UserByToken(ctx context.Context, tokenHash []byte, kind string, 
 }
 
 // prefixed is userCols with every column qualified by alias.
-func prefixed(alias string) string {
-	return alias + ".id, " + alias + ".tenant_id, " + alias + ".email, COALESCE(" + alias + ".password_hash, ''), " +
-		alias + ".role, " + alias + ".status, " + alias + ".created_at, " + alias + ".activated_at, " + alias + ".last_login_at"
-}
+func prefixed(alias string) string { return userColsFor(alias) }
 
 // ---- Invitations ----------------------------------------------------------------
 
@@ -497,8 +502,12 @@ func (s *Store) RecordLoginFailure(ctx context.Context, f app.LoginFailure, now 
 		if f.UserID != uuid.Nil {
 			actor, resource = userActor(f.UserID), f.UserID.String()
 		}
+		action := f.Action
+		if action == "" {
+			action = "login.failed"
+		}
 		return audit.Record(audit.WithActor(ctx, actor), tx, audit.Event{
-			TenantID: f.TenantID, Action: "login.failed", ResourceType: "login", ResourceID: resource,
+			TenantID: f.TenantID, Action: action, ResourceType: "login", ResourceID: resource,
 			After: map[string]any{"reason": f.Reason},
 		})
 	})

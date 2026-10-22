@@ -44,6 +44,7 @@ people's money, so access control is P0 (roadmap 7.2, with 2FA in 7.3 on top).
   `password_verified` when a `SecondFactor` policy says the user needs one and
   as `active` otherwise (today: always); only `active` sessions authorize
   anything. 7.3 supplies the policy and calls `CompleteSecondFactor`.
+  Done: [ADR-022](ADR-022-mandatory-totp-second-factor.md) (mandatory TOTP).
 - **Session endpoints are not browser-facing.** The console's Next server
   proxies them under its own origin (so the cookie lives there) and identity
   refuses any request that carries an `Origin` header. That closes the door the
