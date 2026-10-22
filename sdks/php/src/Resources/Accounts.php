@@ -75,6 +75,34 @@ final class Accounts
     }
 
     /**
+     * Freezes the account and every account under its path in one database
+     * transaction (works on a parent, which update() refuses). `mode` says which
+     * postings stay refused, read against each posting's direction: 'debits'
+     * (DEBIT refused, CREDIT accepted), 'credits' or 'all' (the default).
+     * `reason` is required; `case_ref` is optional. Repeating it is a no-op.
+     *
+     * @param array{mode?: 'all'|'debits'|'credits', reason: string, case_ref?: string} $params
+     *
+     * @return array<string, mixed> ['data' => Account[]], the subtree after the change.
+     */
+    public function freeze(string $id, array $params): array
+    {
+        return $this->client->request('POST', '/v1/accounts/' . rawurlencode($id) . '/freeze', [], $params);
+    }
+
+    /**
+     * Unfreezes the account and everything under its path in one transaction.
+     *
+     * @param array{reason: string, case_ref?: string} $params
+     *
+     * @return array<string, mixed> ['data' => Account[]], the subtree after the change.
+     */
+    public function unfreeze(string $id, array $params): array
+    {
+        return $this->client->request('POST', '/v1/accounts/' . rawurlencode($id) . '/unfreeze', [], $params);
+    }
+
+    /**
      * For a parent account, `aggregate` is true and the rows sum its subtree.
      *
      * @return array<string, mixed> ['data' => Balance[] (one row per asset), 'aggregate' => bool]

@@ -140,7 +140,8 @@ prorated across holders.
   order under the same `FOR UPDATE` locks as `PATCH`, so no movement commits
   between the first leaf and the last. With one wallet the subtree is 1–3 leaves
   per asset and has no provider dimension. Modes (`debits`, `credits`, `all`),
-  `reason` and `case_ref` are still 6.17's work.
+  `reason` and `case_ref` shipped with it (6.17); see
+  [invariants.md](../invariants.md) I-10b.
 - **Provider (6.26).** The same call on the provider's subtree freezes its
   custody, receivable and payable accounts: nothing captures, dispatches or
   settles through P. Holders' wallets are **not** frozen: their money is a

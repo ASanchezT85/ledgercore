@@ -246,6 +246,25 @@ final class LedgerCoreTest extends TestCase
         self::assertSame(['status' => 'frozen'], $this->transport->calls[1]['body']);
     }
 
+    public function testAccountFreezeAndUnfreezePostTheReasonToTheSubtreeEndpoints(): void
+    {
+        $this->transport->queueToken();
+        $this->transport->queue(200, ['data' => [['id' => 'p1', 'status' => 'frozen', 'freeze_mode' => 'debits']]]);
+        $this->transport->queue(200, ['data' => [['id' => 'p1', 'status' => 'active']]]);
+
+        $accounts = $this->client()->accounts;
+        $frozen = $accounts->freeze('p1', ['mode' => 'debits', 'reason' => 'court order', 'case_ref' => 'CASE-7']);
+        $thawed = $accounts->unfreeze('p1', ['reason' => 'cleared']);
+
+        self::assertSame('debits', $frozen['data'][0]['freeze_mode']);
+        self::assertSame('POST', $this->transport->calls[1]['method']);
+        self::assertSame(self::BASE . '/v1/accounts/p1/freeze', $this->transport->calls[1]['url']);
+        self::assertSame(['mode' => 'debits', 'reason' => 'court order', 'case_ref' => 'CASE-7'], $this->transport->calls[1]['body']);
+        self::assertSame('active', $thawed['data'][0]['status']);
+        self::assertSame(self::BASE . '/v1/accounts/p1/unfreeze', $this->transport->calls[2]['url']);
+        self::assertSame(['reason' => 'cleared'], $this->transport->calls[2]['body']);
+    }
+
     public function testLedgerMetadataPolicyAndCoverage(): void
     {
         $this->transport->queueToken();
