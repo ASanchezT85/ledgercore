@@ -132,6 +132,7 @@ func newSigMiddleware(identityURL, token, env string) (http.Handler, *captured) 
 	mw := RequireAuthConfig(AuthConfig{
 		JWKSURL: identityURL + "/.well-known/jwks.json", ExpectedIssuer: DefaultIssuer,
 		InternalToken: token, Environment: env,
+		RateLimits: RateLimits{FailBurst: 1000}, // these tests send dozens of bad requests from one address
 	})
 	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got.ran = true
