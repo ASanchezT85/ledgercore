@@ -5,10 +5,15 @@ package domain
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
+	"math"
+	"math/big"
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/ASanchezT85/ledgercore/libs/go/money"
 )
 
 // depositRule: cash (fixed) is debited the gross; the customer's wallet (a
@@ -100,15 +105,198 @@ func TestPostingRuleApply(t *testing.T) {
 func TestRuleHash(t *testing.T) {
 	cash, fees := uuid.New(), uuid.New()
 	r := depositRule(cash, fees)
-	h := RuleHash(r.EventType, r.Lines)
-	if len(h) != 32 || !bytes.Equal(h, RuleHash(r.EventType, depositRule(cash, fees).Lines)) {
+	h := RuleHash(r)
+	if len(h) != 32 || !bytes.Equal(h, RuleHash(depositRule(cash, fees))) {
 		t.Fatalf("hash not stable: %x", h)
 	}
 	r.Lines[1].Amount = "gross"
-	if bytes.Equal(h, RuleHash(r.EventType, r.Lines)) {
+	if bytes.Equal(h, RuleHash(r)) {
 		t.Fatal("hash ignores a changed line")
 	}
-	if bytes.Equal(h, RuleHash("deposit.other", depositRule(cash, fees).Lines)) {
+	other := depositRule(cash, fees)
+	other.EventType = "deposit.other"
+	if bytes.Equal(h, RuleHash(other)) {
 		t.Fatal("hash ignores the event type")
+	}
+	withComputed := depositRule(cash, fees)
+	withComputed.Computed = []RuleAmount{{Name: "x", Op: OpSum, Of: []string{"gross"}}}
+	if bytes.Equal(h, RuleHash(withComputed)) {
+		t.Fatal("hash ignores the computed amounts")
+	}
+}
+
+// Golden: the hash of an ADR-014 rule (no computed amounts, no repeated or
+// signed lines) is the one stored before ADR-027, byte for byte.
+func TestRuleHashGoldenADR014(t *testing.T) {
+	cash := uuid.MustParse("00000000-0000-0000-0000-00000000000a")
+	fees := uuid.MustParse("00000000-0000-0000-0000-00000000000b")
+	const want = "5eae32a070deeeee01722e5c306aab2e9186a522f5020dcca7e125d15a690443"
+	if got := hex.EncodeToString(RuleHash(depositRule(cash, fees))); got != want {
+		t.Fatalf("ADR-014 rule hash changed: %s, want %s", got, want)
+	}
+}
+
+// orderRule: a marketplace order. The buyer pays the gross; each seller gets
+// its amount less a 12 % commission (half_up), which goes to fees.
+func orderRule(fees uuid.UUID) PostingRule {
+	return PostingRule{EventType: "order.paid", Version: 1,
+		Computed: []RuleAmount{
+			{Name: "commission", Each: "sellers", Op: OpMul, Of: []string{"amount"}, Factor: "0.12", Rounding: RoundHalfUp},
+			{Name: "payout", Each: "sellers", Op: OpSub, Of: []string{"amount", "commission"}},
+			{Name: "gross", Op: OpSum, Of: []string{"sellers.amount"}},
+		},
+		Lines: []RuleLine{
+			{Account: "buyer", Direction: DirectionDebit, Amount: "gross"},
+			{Each: "sellers", Account: "seller", Direction: DirectionCredit, Amount: "payout"},
+			{Each: "sellers", AccountID: &fees, Direction: DirectionCredit, Amount: "commission"},
+		}}
+}
+
+func seller(acc uuid.UUID, amount int64) EventItem {
+	return EventItem{Amounts: map[string]int64{"amount": amount}, Accounts: map[string]uuid.UUID{"seller": acc}}
+}
+
+func TestPostingRuleRepeatedLinesAndComputedAmounts(t *testing.T) {
+	fees, buyer, s1, s2 := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	r := orderRule(fees)
+	if err := r.Validate(); err != nil {
+		t.Fatalf("Validate = %v", err)
+	}
+	event := func() EventParams {
+		return EventParams{Asset: "USD", Amounts: map[string]int64{}, Accounts: map[string]uuid.UUID{"buyer": buyer},
+			Lists: map[string][]EventItem{"sellers": {seller(s1, 60_005), seller(s2, 40_000)}}}
+	}
+	ps, err := r.Apply(event())
+	if err != nil {
+		t.Fatalf("Apply = %v", err)
+	}
+	// Golden: 12 % of 600.05 is 72.006 → 72.01 (half_up); of 400.00, 48.00.
+	want := []Posting{
+		{AccountID: buyer, Direction: DirectionDebit, Amount: money.Amount{Asset: "USD", Units: 100_005}},
+		{AccountID: s1, Direction: DirectionCredit, Amount: money.Amount{Asset: "USD", Units: 52_804}},
+		{AccountID: s2, Direction: DirectionCredit, Amount: money.Amount{Asset: "USD", Units: 35_200}},
+		{AccountID: fees, Direction: DirectionCredit, Amount: money.Amount{Asset: "USD", Units: 7_201}},
+		{AccountID: fees, Direction: DirectionCredit, Amount: money.Amount{Asset: "USD", Units: 4_800}},
+	}
+	if len(ps) != len(want) {
+		t.Fatalf("Apply = %+v, want %+v", ps, want)
+	}
+	for i := range want {
+		if ps[i] != want[i] {
+			t.Fatalf("posting %d = %+v, want %+v", i, ps[i], want[i])
+		}
+	}
+	if err := ValidateBalanced(ps); err != nil {
+		t.Fatalf("balanced = %v", err)
+	}
+	// No sellers: nothing to book.
+	empty := event()
+	empty.Lists["sellers"] = nil
+	if ps, err := r.Apply(empty); err != nil || len(ps) != 0 {
+		t.Fatalf("empty list = (%+v, %v)", ps, err)
+	}
+
+	for name, mutate := range map[string]func(*EventParams){
+		"missing list":        func(p *EventParams) { p.Lists = nil },
+		"extra list":          func(p *EventParams) { p.Lists["buyers"] = nil },
+		"item missing amount": func(p *EventParams) { p.Lists["sellers"][0].Amounts = map[string]int64{} },
+		"item missing role":   func(p *EventParams) { p.Lists["sellers"][1].Accounts = map[string]uuid.UUID{} },
+		"item extra amount":   func(p *EventParams) { p.Lists["sellers"][0].Amounts["tip"] = 1 },
+		"item extra role":     func(p *EventParams) { p.Lists["sellers"][0].Accounts["other"] = s2 },
+		"computed supplied":   func(p *EventParams) { p.Amounts["gross"] = 1 },
+		"item shadows event":  func(p *EventParams) { p.Lists["sellers"][0].Accounts["buyer"] = s2 },
+		"negative payout":     func(p *EventParams) { p.Lists["sellers"][0].Amounts["amount"] = -100 },
+		"too many items":      func(p *EventParams) { p.Lists["sellers"] = make([]EventItem, MaxListItems+1) },
+	} {
+		p := event()
+		mutate(&p)
+		if _, err := r.Apply(p); !errors.Is(err, ErrInvalidEvent) {
+			t.Errorf("%s: Apply = %v, want ErrInvalidEvent", name, err)
+		}
+	}
+}
+
+func TestPostingRuleComputedValidate(t *testing.T) {
+	fees := uuid.New()
+	for name, mutate := range map[string]func(*PostingRule){
+		"bad op":              func(r *PostingRule) { r.Computed[0].Op = "div" },
+		"mul two operands":    func(r *PostingRule) { r.Computed[0].Of = []string{"amount", "amount"} },
+		"sub one operand":     func(r *PostingRule) { r.Computed[1].Of = []string{"amount"} },
+		"no factor":           func(r *PostingRule) { r.Computed[0].Factor = "" },
+		"negative factor":     func(r *PostingRule) { r.Computed[0].Factor = "-0.12" },
+		"no rounding":         func(r *PostingRule) { r.Computed[0].Rounding = "" },
+		"factor on sum":       func(r *PostingRule) { r.Computed[2].Factor = "2" },
+		"duplicate name":      func(r *PostingRule) { r.Computed[1].Name = "commission" },
+		"forward reference":   func(r *PostingRule) { r.Computed[0].Of = []string{"payout"} },
+		"item amount at top":  func(r *PostingRule) { r.Computed[2].Of = []string{"payout"} },
+		"list sum in item":    func(r *PostingRule) { r.Computed[1].Of = []string{"sellers.amount", "commission"} },
+		"line out of scope":   func(r *PostingRule) { r.Lines[0].Amount = "payout" },
+		"bad each":            func(r *PostingRule) { r.Lines[1].Each = "Sellers" },
+		"negative not signed": func(r *PostingRule) { r.Lines[2].NegativeAccount = "loss" },
+		"two negatives": func(r *PostingRule) {
+			r.Lines[2].Signed, r.Lines[2].NegativeAccount, r.Lines[2].NegativeAccountID = true, "loss", &fees
+		},
+	} {
+		r := orderRule(fees)
+		mutate(&r)
+		if err := r.Validate(); !errors.Is(err, ErrInvalidRule) {
+			t.Errorf("%s: Validate() = %v, want ErrInvalidRule", name, err)
+		}
+	}
+}
+
+func TestMulRound(t *testing.T) {
+	half := big.NewRat(1, 2)
+	for _, c := range []struct {
+		v    int64
+		mode string
+		want int64
+	}{
+		{5, RoundDown, 2}, {5, RoundUp, 3}, {5, RoundHalfUp, 3}, {5, RoundHalfEven, 2},
+		{7, RoundHalfEven, 4}, {-5, RoundDown, -2}, {-5, RoundUp, -3}, {-5, RoundHalfUp, -3},
+		{-5, RoundHalfEven, -2}, {-7, RoundHalfEven, -4}, {4, RoundUp, 2},
+	} {
+		if got, ok := MulRound(c.v, half, c.mode); !ok || got != c.want {
+			t.Errorf("MulRound(%d, 1/2, %s) = %d, want %d", c.v, c.mode, got, c.want)
+		}
+	}
+	if _, ok := MulRound(math.MaxInt64, big.NewRat(2, 1), RoundDown); ok {
+		t.Fatal("overflow not reported")
+	}
+}
+
+// A remittance whose spread can be a gain or a loss: one signed line, with a
+// loss account for negative spreads.
+func TestPostingRuleSignedLine(t *testing.T) {
+	cash, gain, loss, wallet := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	r := PostingRule{EventType: "remittance.paid", Version: 1,
+		Computed: []RuleAmount{{Name: "spread", Op: OpSub, Of: []string{"charged", "paid"}}},
+		Lines: []RuleLine{
+			{AccountID: &cash, Direction: DirectionDebit, Amount: "charged"},
+			{Account: "wallet", Direction: DirectionCredit, Amount: "paid"},
+			{AccountID: &gain, Direction: DirectionCredit, Amount: "spread", Signed: true, NegativeAccountID: &loss},
+		}}
+	if err := r.Validate(); err != nil {
+		t.Fatalf("Validate = %v", err)
+	}
+	ev := func(charged, paid int64) EventParams {
+		return EventParams{Asset: "USD", Amounts: map[string]int64{"charged": charged, "paid": paid},
+			Accounts: map[string]uuid.UUID{"wallet": wallet}}
+	}
+	ps, err := r.Apply(ev(1000, 950))
+	if err != nil || len(ps) != 3 || ps[2].AccountID != gain || ps[2].Direction != DirectionCredit || ps[2].Amount.Units != 50 {
+		t.Fatalf("gain = (%+v, %v)", ps, err)
+	}
+	ps, err = r.Apply(ev(1000, 1030))
+	if err != nil || len(ps) != 3 || ps[2].AccountID != loss || ps[2].Direction != DirectionDebit || ps[2].Amount.Units != 30 {
+		t.Fatalf("loss = (%+v, %v)", ps, err)
+	}
+	if err := ValidateBalanced(ps); err != nil {
+		t.Fatalf("loss balanced = %v", err)
+	}
+	// Without a negative account the same account takes the other side.
+	r.Lines[2].NegativeAccountID = nil
+	if ps, _ := r.Apply(ev(1000, 1030)); ps[2].AccountID != gain || ps[2].Direction != DirectionDebit {
+		t.Fatalf("signed without negative account = %+v", ps[2])
 	}
 }

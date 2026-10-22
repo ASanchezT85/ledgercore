@@ -29,6 +29,22 @@ breaking change; each one is listed here explicitly.
   backend change. The console gained a write path in `lib/live.ts` (`ApiError`
   with the contract's error code, idempotency keys).
 
+- **Posting rules with computed amounts, repeated lines and signed lines**
+  (ledger-core, roadmap 6.31 and 6.38,
+  [ADR-027](docs/adr/ADR-027-computed-amounts-and-repeated-rule-lines.md)). A
+  rule may declare `computed` amounts (`sum`, `sub`, or `mul` by a decimal
+  `factor` with a declared `rounding`: `down`, `up`, `half_up`, `half_even`),
+  lines that repeat over a list of the event (`each`, fed by the event's
+  `lists`, e.g. one credit per seller with a 12 % commission each), and
+  `signed` lines whose negative amount books the other side, optionally on a
+  `negative_account_id` / `negative_account` (a spread that can be a gain or a
+  loss). Strict like before: exactly the lists, item amounts and roles the
+  rule uses; at most 1000 items and 1000 postings per event. Rules without the
+  new fields hash and evaluate exactly as before, and events without `lists`
+  keep their idempotency fingerprint (golden tests). Migration `0038` adds
+  `posting_rules.computed`. `amounts` is no longer required on
+  `POST /v1/posting-events` (an event can be only lists).
+
 - **Provider freeze moves traced portions to claims under `by_provider`**
   (ledger-core, roadmap 6.26 part 2, [ADR-020](docs/adr/ADR-020-one-wallet-provider-exposure.md)
   §4). On a `by_provider` ledger, `POST /v1/ledgers/{id}/providers/{provider}/freeze`

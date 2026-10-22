@@ -23,11 +23,11 @@ import (
 
 // ---- posting rules (ADR-014) ---------------------------------------------------
 
-const postingRuleColumns = `id, tenant_id, ledger_id, event_type, version, description, lines, rule_hash, created_at`
+const postingRuleColumns = `id, tenant_id, ledger_id, event_type, version, description, computed, lines, rule_hash, created_at`
 
 func scanPostingRule(row pgx.Row) (domain.PostingRule, error) {
 	var r domain.PostingRule
-	err := row.Scan(&r.ID, &r.TenantID, &r.LedgerID, &r.EventType, &r.Version, &r.Description, &r.Lines, &r.RuleHash, &r.CreatedAt)
+	err := row.Scan(&r.ID, &r.TenantID, &r.LedgerID, &r.EventType, &r.Version, &r.Description, &r.Computed, &r.Lines, &r.RuleHash, &r.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.PostingRule{}, fmt.Errorf("posting rule: %w", app.ErrNotFound)
 	}
@@ -44,8 +44,10 @@ func (s *Store) CreatePostingRule(ctx context.Context, r domain.PostingRule) (do
 		}
 		var fixed []uuid.UUID
 		for _, l := range r.Lines {
-			if l.AccountID != nil {
-				fixed = append(fixed, *l.AccountID)
+			for _, id := range []*uuid.UUID{l.AccountID, l.NegativeAccountID} {
+				if id != nil {
+					fixed = append(fixed, *id)
+				}
 			}
 		}
 		if len(fixed) > 0 {
@@ -68,12 +70,20 @@ func (s *Store) CreatePostingRule(ctx context.Context, r domain.PostingRule) (do
 			return err
 		}
 		_, err := tx.Exec(ctx, `
-			INSERT INTO posting_rules (id, tenant_id, ledger_id, event_type, version, description, lines, rule_hash, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-			r.ID, r.TenantID, r.LedgerID, r.EventType, r.Version, r.Description, r.Lines, r.RuleHash, r.CreatedAt)
+			INSERT INTO posting_rules (id, tenant_id, ledger_id, event_type, version, description, computed, lines, rule_hash, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			r.ID, r.TenantID, r.LedgerID, r.EventType, r.Version, r.Description, computedOrEmpty(r.Computed), r.Lines, r.RuleHash, r.CreatedAt)
 		return err
 	})
 	return r, mapErr(err)
+}
+
+// computedOrEmpty stores a rule without computed amounts as [].
+func computedOrEmpty(c []domain.RuleAmount) []domain.RuleAmount {
+	if c == nil {
+		return []domain.RuleAmount{}
+	}
+	return c
 }
 
 // linesAsPostings lets lockPostingAccounts check a rule's fixed accounts.

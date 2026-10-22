@@ -738,42 +738,64 @@ func newPostingGroupView(g domain.PostingGroup) postingGroupView {
 }
 
 type postingRuleView struct {
-	ID          uuid.UUID         `json:"id"`
-	LedgerID    uuid.UUID         `json:"ledger_id"`
-	EventType   string            `json:"event_type"`
-	Version     int               `json:"version"`
-	Description string            `json:"description,omitempty"`
-	Lines       []domain.RuleLine `json:"lines"`
-	RuleHash    string            `json:"rule_hash"`
-	CreatedAt   time.Time         `json:"created_at"`
+	ID          uuid.UUID           `json:"id"`
+	LedgerID    uuid.UUID           `json:"ledger_id"`
+	EventType   string              `json:"event_type"`
+	Version     int                 `json:"version"`
+	Description string              `json:"description,omitempty"`
+	Computed    []domain.RuleAmount `json:"computed,omitempty"`
+	Lines       []domain.RuleLine   `json:"lines"`
+	RuleHash    string              `json:"rule_hash"`
+	CreatedAt   time.Time           `json:"created_at"`
 }
 
 func newPostingRuleView(r domain.PostingRule) postingRuleView {
 	return postingRuleView{
 		ID: r.ID, LedgerID: r.LedgerID, EventType: r.EventType, Version: r.Version, Description: r.Description,
-		Lines: r.Lines, RuleHash: hex.EncodeToString(r.RuleHash), CreatedAt: r.CreatedAt,
+		Computed: r.Computed, Lines: r.Lines, RuleHash: hex.EncodeToString(r.RuleHash), CreatedAt: r.CreatedAt,
 	}
 }
 
 type postingEventView struct {
-	ID             uuid.UUID            `json:"id"`
-	LedgerID       uuid.UUID            `json:"ledger_id"`
-	EventType      string               `json:"event_type"`
-	IdempotencyKey string               `json:"idempotency_key"`
-	RuleID         uuid.UUID            `json:"rule_id"`
-	RuleVersion    int                  `json:"rule_version"`
-	Asset          string               `json:"asset,omitempty"`
-	Amounts        map[string]string    `json:"amounts"`
-	Accounts       map[string]uuid.UUID `json:"accounts"`
-	Movement       *domain.MovementRef  `json:"movement"`
-	Transaction    transactionView      `json:"transaction"`
-	CreatedAt      time.Time            `json:"created_at"`
+	ID             uuid.UUID                  `json:"id"`
+	LedgerID       uuid.UUID                  `json:"ledger_id"`
+	EventType      string                     `json:"event_type"`
+	IdempotencyKey string                     `json:"idempotency_key"`
+	RuleID         uuid.UUID                  `json:"rule_id"`
+	RuleVersion    int                        `json:"rule_version"`
+	Asset          string                     `json:"asset,omitempty"`
+	Amounts        map[string]string          `json:"amounts"`
+	Accounts       map[string]uuid.UUID       `json:"accounts"`
+	Lists          map[string][]eventItemView `json:"lists,omitempty"`
+	Movement       *domain.MovementRef        `json:"movement"`
+	Transaction    transactionView            `json:"transaction"`
+	CreatedAt      time.Time                  `json:"created_at"`
+}
+
+// eventItemView is one item of an event's list, amounts as strings.
+type eventItemView struct {
+	Amounts  map[string]string    `json:"amounts"`
+	Accounts map[string]uuid.UUID `json:"accounts"`
+}
+
+func formatAmounts(m map[string]int64) map[string]string {
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		out[k] = strconv.FormatInt(v, 10)
+	}
+	return out
 }
 
 func newPostingEventView(ev domain.PostingEvent, t domain.Transaction) postingEventView {
-	amounts := make(map[string]string, len(ev.Params.Amounts))
-	for k, v := range ev.Params.Amounts {
-		amounts[k] = strconv.FormatInt(v, 10)
+	amounts := formatAmounts(ev.Params.Amounts)
+	var lists map[string][]eventItemView
+	for name, items := range ev.Params.Lists {
+		if lists == nil {
+			lists = map[string][]eventItemView{}
+		}
+		for _, it := range items {
+			lists[name] = append(lists[name], eventItemView{Amounts: formatAmounts(it.Amounts), Accounts: it.Accounts})
+		}
 	}
 	accounts := ev.Params.Accounts
 	if accounts == nil {
@@ -782,7 +804,7 @@ func newPostingEventView(ev domain.PostingEvent, t domain.Transaction) postingEv
 	return postingEventView{
 		ID: ev.ID, LedgerID: ev.LedgerID, EventType: ev.EventType, IdempotencyKey: ev.IdempotencyKey,
 		RuleID: ev.RuleID, RuleVersion: ev.RuleVersion, Asset: ev.Params.Asset, Amounts: amounts,
-		Accounts: accounts, Movement: t.Movement, Transaction: newTransactionView(t), CreatedAt: ev.CreatedAt,
+		Accounts: accounts, Lists: lists, Movement: t.Movement, Transaction: newTransactionView(t), CreatedAt: ev.CreatedAt,
 	}
 }
 

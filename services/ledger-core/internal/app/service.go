@@ -1257,6 +1257,7 @@ type CreatePostingRuleInput struct {
 	LedgerID    uuid.UUID
 	EventType   string
 	Description string
+	Computed    []domain.RuleAmount
 	Lines       []domain.RuleLine
 }
 
@@ -1274,12 +1275,12 @@ func (s *Service) CreatePostingRule(ctx context.Context, tenantID uuid.UUID, in 
 	}
 	r := domain.PostingRule{
 		ID: id, TenantID: tenantID, LedgerID: in.LedgerID, EventType: in.EventType,
-		Description: in.Description, Lines: in.Lines, CreatedAt: s.now(),
+		Description: in.Description, Computed: in.Computed, Lines: in.Lines, CreatedAt: s.now(),
 	}
 	if err := r.Validate(); err != nil {
 		return domain.PostingRule{}, err
 	}
-	r.RuleHash = domain.RuleHash(r.EventType, r.Lines)
+	r.RuleHash = domain.RuleHash(r)
 	return s.store.CreatePostingRule(ctx, r)
 }
 
@@ -1359,6 +1360,16 @@ func (s *Service) CreatePostingEvent(ctx context.Context, tenantID uuid.UUID, in
 	}
 	if in.Params.Accounts == nil {
 		in.Params.Accounts = map[string]uuid.UUID{}
+	}
+	for _, items := range in.Params.Lists {
+		for i := range items {
+			if items[i].Amounts == nil {
+				items[i].Amounts = map[string]int64{}
+			}
+			if items[i].Accounts == nil {
+				items[i].Accounts = map[string]uuid.UUID{}
+			}
+		}
 	}
 	ev := domain.PostingEvent{
 		ID: evID, TenantID: tenantID, LedgerID: in.LedgerID, EventType: in.EventType,
