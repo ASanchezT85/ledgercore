@@ -193,6 +193,9 @@ func (s *Store) ResetTwoFactor(ctx context.Context, tenantID, userID uuid.UUID) 
 		if _, err := tx.Exec(ctx, `DELETE FROM user_recovery_codes WHERE user_id = $1`, userID); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `DELETE FROM user_passkeys WHERE user_id = $1`, userID); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `DELETE FROM user_totp WHERE user_id = $1`, userID)
 		if err != nil {
 			return err

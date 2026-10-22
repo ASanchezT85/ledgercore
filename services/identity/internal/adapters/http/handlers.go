@@ -79,6 +79,8 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteError(w, r, http.StatusUnauthorized, httpx.CodeUnauthorized, "the code is incorrect or was already used")
 	case errors.Is(err, app.ErrTwoFactorEnabled):
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, "two-factor authentication is already enabled; an owner or admin can reset it")
+	case errors.Is(err, app.ErrNoPasskey):
+		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, "no passkey is registered")
 	case errors.Is(err, app.ErrNoAuthenticator):
 		httpx.WriteError(w, r, http.StatusConflict, httpx.CodeConflict, "no authenticator is enrolled yet")
 	case errors.Is(err, app.ErrWrongSessionState):

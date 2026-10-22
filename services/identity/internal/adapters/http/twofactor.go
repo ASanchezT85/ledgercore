@@ -52,6 +52,7 @@ func (s *Server) handleTwoFactorStatus(w http.ResponseWriter, r *http.Request, a
 		"user":                     toUserResponse(au.User),
 		"enabled":                  st.Enabled,
 		"recovery_codes_remaining": st.RecoveryCodesRemaining,
+		"passkeys":                 st.Passkeys,
 	})
 }
 
@@ -81,15 +82,23 @@ func (s *Server) handleConfirmEnrollment(w http.ResponseWriter, r *http.Request,
 
 func (s *Server) handleVerifySecondFactor(w http.ResponseWriter, r *http.Request, au app.Authenticated) {
 	var req struct {
-		Code         string `json:"code"`
-		RecoveryCode string `json:"recovery_code"`
+		Code         string       `json:"code"`
+		RecoveryCode string       `json:"recovery_code"`
+		Passkey      *passkeyBody `json:"passkey"`
 	}
-	if err := httpx.DecodeJSON(w, r, &req); err != nil ||
-		(req.Code == "") == (req.RecoveryCode == "") || len(req.Code) > 32 || len(req.RecoveryCode) > 64 {
-		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "send exactly one of code or recovery_code")
+	if err := httpx.DecodeJSON(w, r, &req); err != nil || len(req.Code) > 32 || len(req.RecoveryCode) > 64 ||
+		countSet(req.Code != "", req.RecoveryCode != "", req.Passkey != nil) != 1 {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "send exactly one of code, recovery_code or passkey")
 		return
 	}
-	remaining, err := s.auth.VerifySecondFactor(r.Context(), au, app.SecondFactorInput{Code: req.Code, RecoveryCode: req.RecoveryCode}, s.clientIP(r))
+	in := app.SecondFactorInput{Code: req.Code, RecoveryCode: req.RecoveryCode}
+	if req.Passkey != nil {
+		var ok bool
+		if in.Passkey, ok = req.Passkey.assertion(w, r); !ok {
+			return
+		}
+	}
+	remaining, err := s.auth.VerifySecondFactor(r.Context(), au, in, s.clientIP(r))
 	if err != nil {
 		writeServiceError(w, r, err)
 		return
@@ -116,11 +125,22 @@ func (s *Server) handleRegenerateRecoveryCodes(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleStepUp(w http.ResponseWriter, r *http.Request, au app.Authenticated) {
-	code, ok := decodeCode(w, r)
-	if !ok {
+	var req struct {
+		Code    string       `json:"code"`
+		Passkey *passkeyBody `json:"passkey"`
+	}
+	if err := httpx.DecodeJSON(w, r, &req); err != nil || len(req.Code) > 32 || countSet(req.Code != "", req.Passkey != nil) != 1 {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "send exactly one of code or passkey")
 		return
 	}
-	tok, err := s.auth.StepUp(r.Context(), au, code, s.clientIP(r))
+	in := app.SecondFactorInput{Code: req.Code}
+	if req.Passkey != nil {
+		var ok bool
+		if in.Passkey, ok = req.Passkey.assertion(w, r); !ok {
+			return
+		}
+	}
+	tok, err := s.auth.StepUp(r.Context(), au, in, s.clientIP(r))
 	if err != nil {
 		writeServiceError(w, r, err)
 		return

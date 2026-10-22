@@ -52,6 +52,8 @@ type config struct {
 	consoleURL     string // LEDGERCORE_CONSOLE_URL: base of the links in invitation/reset emails
 	trustXFF       bool   // LEDGERCORE_TRUST_FORWARDED_FOR: lockout reads the client IP from X-Forwarded-For
 	onboarding     bool   // LEDGERCORE_ONBOARDING: public account signup with email/phone verification (7.4)
+	webauthnRPID   string // LEDGERCORE_WEBAUTHN_RP_ID: passkey relying party id (default: host of the console URL)
+	webauthnOrigin string // LEDGERCORE_WEBAUTHN_ORIGINS: comma-separated origins allowed for passkeys (default: the console origin)
 	geoipDB        string // LEDGERCORE_GEOIP_DB: path of the IPinfo Lite MMDB (empty or unreadable: country lookup off)
 	integrationEnv string // LEDGERCORE_INTEGRATION_ENV: the environment whose integration secrets fall back to LEDGERCORE_<PROVIDER>_<KEY> (live by default)
 }
@@ -105,6 +107,8 @@ func loadConfig() (config, error) {
 		onboarding:     os.Getenv("LEDGERCORE_ONBOARDING") == "true",
 		integrationEnv: envOr("LEDGERCORE_INTEGRATION_ENV", "live"),
 		geoipDB:        os.Getenv("LEDGERCORE_GEOIP_DB"),
+		webauthnRPID:   os.Getenv("LEDGERCORE_WEBAUTHN_RP_ID"),
+		webauthnOrigin: os.Getenv("LEDGERCORE_WEBAUTHN_ORIGINS"),
 	}, nil
 }
 
@@ -220,8 +224,13 @@ func run() error {
 	}
 
 	// Console users. Mail goes to the log until the SMTP transport (7.9).
+	wa, err := newWebAuthn(cfg.consoleURL, cfg.webauthnRPID, cfg.webauthnOrigin)
+	if err != nil {
+		return err
+	}
 	authSvc := app.NewAuthService(store, store, issuer, app.LogMailer{}, cfg.consoleURL).
 		WithTwoFactor(store, masterCipher). // TOTP is mandatory for every console user (7.3)
+		WithPasskeys(store, wa).            // second 2FA method next to TOTP (D2)
 		WithAccounts(store, onboarding).
 		WithGeo(geoip.Load(cfg.geoipDB))
 	slog.Warn("no SMTP transport yet: invitation and password-reset links are written to this service's log", "console_url", cfg.consoleURL)

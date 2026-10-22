@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"github.com/go-webauthn/webauthn/protocol"
 	"net"
 	"net/http"
 	"strconv"
@@ -49,8 +50,15 @@ type AuthPort interface {
 	ConfirmEnrollment(ctx context.Context, au app.Authenticated, code, ip string) ([]string, error)
 	VerifySecondFactor(ctx context.Context, au app.Authenticated, in app.SecondFactorInput, ip string) (int, error)
 	RegenerateRecoveryCodes(ctx context.Context, au app.Authenticated, code, ip string) ([]string, error)
-	StepUp(ctx context.Context, au app.Authenticated, code, ip string) (app.IssuedToken, error)
+	StepUp(ctx context.Context, au app.Authenticated, in app.SecondFactorInput, ip string) (app.IssuedToken, error)
 	ResetTwoFactor(ctx context.Context, actor domain.User, id uuid.UUID) error
+
+	// Passkeys (WebAuthn), a second method next to TOTP.
+	ListPasskeys(ctx context.Context, au app.Authenticated) ([]domain.Passkey, error)
+	BeginPasskeyRegistration(ctx context.Context, au app.Authenticated, code, ip string) (uuid.UUID, *protocol.CredentialCreation, error)
+	FinishPasskeyRegistration(ctx context.Context, au app.Authenticated, challenge uuid.UUID, name string, credential []byte) (domain.Passkey, error)
+	RevokePasskey(ctx context.Context, au app.Authenticated, id uuid.UUID) error
+	BeginPasskeyAssertion(ctx context.Context, au app.Authenticated) (uuid.UUID, *protocol.CredentialAssertion, error)
 
 	// LedgerCore staff (7.5), invited with the admin token.
 	InvitePlatformOperator(ctx context.Context, email string) (domain.User, error)
@@ -80,6 +88,7 @@ func (s *Server) registerAuth(mux *http.ServeMux) {
 	mux.Handle("PATCH /v1/users/{id}", s.session(s.handleUpdateUser))
 	mux.Handle("DELETE /v1/users/{id}/2fa", s.session(s.handleResetTwoFactor))
 	s.registerTwoFactor(mux)
+	s.registerPasskeys(mux)
 	// Bootstrap: invite a tenant's first owner (admin token).
 	mux.Handle("POST /v1/tenants/{id}/owner-invitations", s.admin(s.handleInviteOwner))
 }

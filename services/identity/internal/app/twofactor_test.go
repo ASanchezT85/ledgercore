@@ -477,18 +477,18 @@ func TestStepUpMintsAShortElevatedToken(t *testing.T) {
 	e.activeUser(t, nil, "ana@example.com", domain.RoleOwner)
 	secret, _ := e.enrolled(t, "ana@example.com")
 	pending := e.pending(t, "ana@example.com")
-	if _, err := e.svc.StepUp(ctx, pending, e.code(secret), "1.1.1.1"); !errors.Is(err, ErrWrongSessionState) {
+	if _, err := e.svc.StepUp(ctx, pending, SecondFactorInput{Code: e.code(secret)}, "1.1.1.1"); !errors.Is(err, ErrWrongSessionState) {
 		t.Fatalf("step-up from a password_verified session: %v", err)
 	}
 	*e.clock = e.clock.Add(domain.TOTPPeriod)
 	au, _ := e.svc.AuthenticatePending(ctx, e.activeCookie(t, "ana@example.com", secret))
 
-	if _, err := e.svc.StepUp(ctx, au, "000000", "1.1.1.1"); !errors.Is(err, ErrInvalidCode) {
+	if _, err := e.svc.StepUp(ctx, au, SecondFactorInput{Code: "000000"}, "1.1.1.1"); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("wrong code: %v", err)
 	}
 	*e.clock = e.clock.Add(domain.TOTPPeriod)
 	code := e.code(secret)
-	tok, err := e.svc.StepUp(ctx, au, code, "1.1.1.1")
+	tok, err := e.svc.StepUp(ctx, au, SecondFactorInput{Code: code}, "1.1.1.1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -505,7 +505,7 @@ func TestStepUpMintsAShortElevatedToken(t *testing.T) {
 	if got := e.tf.audited[len(e.tf.audited)-1]; got != "2fa.step_up" {
 		t.Errorf("audited %q, want 2fa.step_up", got)
 	}
-	if _, err := e.svc.StepUp(ctx, au, code, "1.1.1.1"); !errors.Is(err, ErrInvalidCode) {
+	if _, err := e.svc.StepUp(ctx, au, SecondFactorInput{Code: code}, "1.1.1.1"); !errors.Is(err, ErrInvalidCode) {
 		t.Errorf("the same code stepped up twice: %v", err)
 	}
 }
