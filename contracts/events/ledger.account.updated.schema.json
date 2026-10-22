@@ -29,6 +29,12 @@
       "description": "Fund class after the change. Present on every event emitted since the field exists."
     },
     "previous_fund_class": { "type": "string", "enum": ["customer", "own"] },
+    "liquidity": {
+      "type": "string",
+      "enum": ["liquid", "claim"],
+      "description": "Liquidity after the change. Present on every event emitted since the field exists (6.27)."
+    },
+    "previous_liquidity": { "type": "string", "enum": ["liquid", "claim"] },
     "updated_at": { "type": "string", "format": "date-time" }
   },
   "additionalProperties": false,
@@ -42,6 +48,8 @@
       "previous_allow_negative": false,
       "fund_class": "customer",
       "previous_fund_class": "customer",
+      "liquidity": "claim",
+      "previous_liquidity": "liquid",
       "updated_at": "2026-10-18T22:00:00Z"
     }
   ]

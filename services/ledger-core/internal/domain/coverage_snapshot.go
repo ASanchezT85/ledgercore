@@ -16,8 +16,14 @@ import (
 
 // CoverageReportFormat versions the canonical report a snapshot hashes. Its
 // fields and their meaning never change under this name; a new layout gets a
-// new one.
-const CoverageReportFormat = "ledgercore.coverage.v1"
+// new one. v2 splits the customer assets into liquid funds (customer_assets)
+// and claims (customer_claims, roadmap 6.27). Stored v1 reports keep their
+// bytes and their hash; they predate the split, so their customer_assets are
+// all the customer assets there were, and they carry no claims.
+const CoverageReportFormat = "ledgercore.coverage.v2"
+
+// coverageReportFormatV1 is the layout before liquidity (roadmap 6.33).
+const coverageReportFormatV1 = "ledgercore.coverage.v1"
 
 // CoverageSnapshot is the coverage report of a ledger at AsOf, written once and
 // never edited. Report is the canonical JSON, byte for byte, and Hash is its
@@ -43,6 +49,8 @@ type canonicalCoverageRow struct {
 	CustomerLiab     string `json:"customer_liabilities"`
 	CustomerReceiv   string `json:"customer_receivables"`
 	NegativeAccounts int64  `json:"negative_accounts"`
+	// v2 only: absent from v1 reports, which decode it as "".
+	CustomerClaims string `json:"customer_claims"`
 }
 
 type canonicalCoverageReport struct {
@@ -71,6 +79,7 @@ func NewCoverageSnapshot(id, tenantID, ledgerID uuid.UUID, asOf time.Time, rows 
 			CustomerLiab:     strconv.FormatInt(r.Liabilities, 10),
 			CustomerReceiv:   strconv.FormatInt(r.Receivables, 10),
 			NegativeAccounts: r.NegativeAccounts,
+			CustomerClaims:   strconv.FormatInt(r.Claims, 10),
 		}
 	}
 	body, _ := json.Marshal(rep) // plain strings and numbers: cannot fail
@@ -85,14 +94,24 @@ func (s CoverageSnapshot) Rows() ([]CoverageRow, error) {
 	if err := json.Unmarshal([]byte(s.Report), &rep); err != nil {
 		return nil, fmt.Errorf("coverage snapshot %s: %w", s.ID, err)
 	}
+	if rep.Format != CoverageReportFormat && rep.Format != coverageReportFormatV1 {
+		return nil, fmt.Errorf("coverage snapshot %s: unknown report format %q", s.ID, rep.Format)
+	}
 	rows := make([]CoverageRow, len(rep.Data))
 	for i, r := range rep.Data {
 		var err error
 		rows[i] = CoverageRow{Asset: r.Asset, NegativeAccounts: r.NegativeAccounts}
-		for _, f := range []struct {
+		fields := []struct {
 			dst *int64
 			src string
-		}{{&rows[i].Assets, r.CustomerAssets}, {&rows[i].Liabilities, r.CustomerLiab}, {&rows[i].Receivables, r.CustomerReceiv}} {
+		}{{&rows[i].Assets, r.CustomerAssets}, {&rows[i].Liabilities, r.CustomerLiab}, {&rows[i].Receivables, r.CustomerReceiv}}
+		if rep.Format == CoverageReportFormat {
+			fields = append(fields, struct {
+				dst *int64
+				src string
+			}{&rows[i].Claims, r.CustomerClaims})
+		}
+		for _, f := range fields {
 			if *f.dst, err = strconv.ParseInt(f.src, 10, 64); err != nil {
 				return nil, fmt.Errorf("coverage snapshot %s: %w", s.ID, err)
 			}

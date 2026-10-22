@@ -154,6 +154,7 @@ type CreateAccountInput struct {
 	NormalBalance domain.NormalBalance
 	AllowNegative *bool             // nil: domain.DefaultAllowNegative(Type)
 	FundClass     *domain.FundClass // nil: domain.DefaultFundClass(Type)
+	Liquidity     *domain.Liquidity // nil: domain.LiquidityLiquid
 	Transit       bool              // ADR-019: a transit account, fixed at creation
 	Metadata      map[string]string
 }
@@ -178,6 +179,16 @@ func (s *Service) CreateAccount(ctx context.Context, tenantID uuid.UUID, in Crea
 	}
 	if in.FundClass != nil && !in.FundClass.Valid() {
 		return domain.Account{}, fmt.Errorf("%w: fund_class must be customer or own", ErrValidation)
+	}
+	liquidity := domain.LiquidityLiquid
+	if in.Liquidity != nil {
+		liquidity = *in.Liquidity
+	}
+	if !liquidity.Valid() {
+		return domain.Account{}, fmt.Errorf("%w: liquidity must be liquid or claim", ErrValidation)
+	}
+	if err := domain.CheckLiquidity(in.Type, liquidity); err != nil {
+		return domain.Account{}, fmt.Errorf("%w: %v", ErrValidation, err)
 	}
 	if err := domain.ValidateMetadata(in.Metadata); err != nil {
 		return domain.Account{}, err
@@ -205,6 +216,7 @@ func (s *Service) CreateAccount(ctx context.Context, tenantID uuid.UUID, in Crea
 		Status:        domain.AccountActive,
 		AllowNegative: allowNegative,
 		FundClass:     fundClass,
+		Liquidity:     liquidity,
 		Transit:       in.Transit,
 		Metadata:      in.Metadata,
 		CreatedAt:     s.now(),
@@ -228,6 +240,7 @@ type UpdateAccountInput struct {
 	Status        *string // active | frozen | closed
 	AllowNegative *bool
 	FundClass     *domain.FundClass // customer | own
+	Liquidity     *domain.Liquidity // liquid | claim (claim: assets only)
 }
 
 // UpdateAccount changes an account's status, overdraft policy and/or fund
@@ -239,8 +252,11 @@ type UpdateAccountInput struct {
 // Naturally idempotent: the request states the target values, so a retry
 // finds them already applied and is a no-op that emits nothing.
 func (s *Service) UpdateAccount(ctx context.Context, tenantID, id uuid.UUID, in UpdateAccountInput) (domain.Account, error) {
-	if in.Status == nil && in.AllowNegative == nil && in.FundClass == nil {
-		return domain.Account{}, fmt.Errorf("%w: at least one of status, allow_negative, fund_class is required", ErrValidation)
+	if in.Status == nil && in.AllowNegative == nil && in.FundClass == nil && in.Liquidity == nil {
+		return domain.Account{}, fmt.Errorf("%w: at least one of status, allow_negative, fund_class, liquidity is required", ErrValidation)
+	}
+	if in.Liquidity != nil && !in.Liquidity.Valid() {
+		return domain.Account{}, fmt.Errorf("%w: liquidity must be liquid or claim", ErrValidation)
 	}
 	if in.Status != nil && !domain.ValidAccountStatus(*in.Status) {
 		return domain.Account{}, fmt.Errorf("%w: status must be one of active|frozen|closed", ErrValidation)
@@ -252,6 +268,7 @@ func (s *Service) UpdateAccount(ctx context.Context, tenantID, id uuid.UUID, in 
 		Status:        in.Status,
 		AllowNegative: in.AllowNegative,
 		FundClass:     in.FundClass,
+		Liquidity:     in.Liquidity,
 	}, s.now())
 }
 

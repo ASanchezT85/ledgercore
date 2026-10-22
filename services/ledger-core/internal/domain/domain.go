@@ -130,6 +130,30 @@ const (
 // Valid reports whether c is customer or own.
 func (c FundClass) Valid() bool { return c == FundCustomer || c == FundOwn }
 
+// Liquidity says whether a customer asset can pay out now. A claim (say, a
+// receivable from a failed provider's estate) may take years to collect, so the
+// coverage report keeps it apart and never counts it as backing.
+type Liquidity string
+
+// Liquidity values.
+const (
+	LiquidityLiquid Liquidity = "liquid" // cash or a balance the operator can use now
+	LiquidityClaim  Liquidity = "claim"  // a claim that may take years to collect
+)
+
+// Valid reports whether l is liquid or claim.
+func (l Liquidity) Valid() bool { return l == LiquidityLiquid || l == LiquidityClaim }
+
+// CheckLiquidity refuses a claim on anything but an asset: liquidity says how
+// fast an asset pays out, and liabilities or income accounts have no such
+// meaning for the coverage report.
+func CheckLiquidity(t AccountType, l Liquidity) error {
+	if l == LiquidityClaim && t != AccountAsset {
+		return fmt.Errorf("%w: account type is %s", ErrLiquidityNotAsset, t)
+	}
+	return nil
+}
+
 // DefaultFundClass is the fund class of an account when the client does not
 // choose one: liabilities are customer, everything else is own. Conservative
 // for the coverage report — every obligation counts as owed to customers, and
@@ -175,6 +199,10 @@ type Account struct {
 	AllowNegative bool `json:"allow_negative"`
 	// FundClass says whether the account holds customer funds (see Coverage).
 	FundClass FundClass `json:"fund_class"`
+	// Liquidity says whether a customer asset is cash that can back what is
+	// owed now or a claim that may take years (see Coverage). Only assets may be
+	// claims.
+	Liquidity Liquidity `json:"liquidity"`
 	// Transit marks an account whose postings make up the transit of the
 	// movements that tag them (ADR-019). Set at creation, never changed.
 	Transit bool `json:"transit"`
@@ -490,11 +518,11 @@ type ChainBreak struct {
 // ---- Coverage ------------------------------------------------------------------
 
 // CoverageRow compares, for one asset of a ledger, the posted balance of the
-// customer-class asset accounts (the funds that back customer money) with the
-// posted balance of the customer-class liability accounts (what is owed to
-// customers). Both are signed by the account type, not by normal_balance: an
-// asset is worth debits - credits, a liability credits - debits, whatever
-// contra setup an account has. Drafts and holds do not count.
+// liquid customer-class asset accounts (the funds that back customer money)
+// with the posted balance of the customer-class liability accounts (what is
+// owed to customers). Both are signed by the account type, not by
+// normal_balance: an asset is worth debits - credits, a liability credits -
+// debits, whatever contra setup an account has. Drafts and holds do not count.
 //
 // Liabilities adds only the liability accounts with a positive balance: one in
 // the red (allow_negative) is a debt of that customer to the operator, not
@@ -502,12 +530,17 @@ type ChainBreak struct {
 // Receivables is the sum of those negative balances (as a positive number) and
 // NegativeAccounts how many there are. Assets are signed as they are: a
 // customer-class asset in the red still lowers the backing.
+//
+// Claims is the balance of the customer-class asset accounts marked claim
+// (see Liquidity): money that may take years to collect. It is reported apart
+// and never counts as backing.
 type CoverageRow struct {
 	Asset            string
 	Assets           int64
 	Liabilities      int64
 	Receivables      int64
 	NegativeAccounts int64
+	Claims           int64
 }
 
 // Covered reports whether the customer assets reach the customer liabilities.
@@ -561,6 +594,7 @@ var (
 	ErrParentHasActivity = errors.New("domain: parent account already has postings or active holds")
 	ErrAccountClosed     = errors.New("domain: a closed account cannot be changed")
 	ErrAccountNotEmpty   = errors.New("domain: only an empty account can be closed")
+	ErrLiquidityNotAsset = errors.New("domain: liquidity claim applies to asset accounts only")
 )
 
 // PathSeparator splits an account path into tree levels.
@@ -638,6 +672,7 @@ type AccountUpdate struct {
 	Status        *string
 	AllowNegative *bool
 	FundClass     *FundClass
+	Liquidity     *Liquidity
 }
 
 // Apply returns the account with u applied and whether anything changed.
@@ -667,8 +702,14 @@ func (a Account) Apply(u AccountUpdate, balances []Balance) (Account, bool, erro
 	if u.FundClass != nil {
 		next.FundClass = *u.FundClass
 	}
-	if next.Status == a.Status && next.AllowNegative == a.AllowNegative && next.FundClass == a.FundClass {
+	if u.Liquidity != nil {
+		next.Liquidity = *u.Liquidity
+	}
+	if next.Status == a.Status && next.AllowNegative == a.AllowNegative && next.FundClass == a.FundClass && next.Liquidity == a.Liquidity {
 		return a, false, nil
+	}
+	if err := CheckLiquidity(a.Type, next.Liquidity); err != nil {
+		return a, false, err
 	}
 	if !a.Postable {
 		// Movements only ever check the leaf they land on, so a parent's

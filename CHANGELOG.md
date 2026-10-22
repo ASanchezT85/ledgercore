@@ -144,6 +144,18 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Liquidity of customer assets** (ledger-core, roadmap 6.27). An asset account
+  can be `liquidity: claim` (`POST /v1/accounts`, `PATCH /v1/accounts/{id}`; the
+  event `ledger.account.updated` gains `liquidity` and `previous_liquidity`). A
+  claim is money that may take years to collect. `GET /v1/ledgers/{id}/coverage`
+  no longer counts it as backing and reports it apart as `customer_claims`, per
+  asset. Every account is `liquid` by default and before this change, so a ledger
+  without claims reports the same numbers. Only assets may be claims (400
+  otherwise). The `as_of` report uses the liquidity in force at that date, read
+  from the same audit rows as `fund_class`. New coverage snapshots are
+  `ledgercore.coverage.v2` (they carry `customer_claims`); stored `v1` snapshots
+  keep their bytes and their hash and read back with no claims. Migration `0028`.
+  See [metadata-y-cobertura.md](docs/metadata-y-cobertura.md).
 - **Metadata on reversals** (ledger-core, roadmap 6.14). `POST
   /v1/transactions/{id}/reverse` accepts `metadata`, checked like a transaction's
   (scalars, no personal data, the ledger's `transaction_keys` allowlist). It is

@@ -14,6 +14,8 @@ export type AccountType = "asset" | "liability" | "equity" | "revenue" | "expens
 export type AccountStatus = "active" | "frozen" | "closed";
 export type HoldStatus = "active" | "captured" | "released" | "expired";
 export type FundClass = "customer" | "own";
+/** `claim` assets may take years to collect; they never back customer liabilities. */
+export type Liquidity = "liquid" | "claim";
 /** Metadata as returned: every value is a string. */
 export type Metadata = Record<string, string>;
 /**
@@ -72,6 +74,8 @@ export interface CoverageRow {
   asset: string;
   exponent: number;
   customer_assets: string;
+  /** Customer asset accounts marked `claim`: reported apart, never backing. */
+  customer_claims: string;
   customer_liabilities: string;
   /** Negative balances of customer liability accounts, as a positive number; never netted into liabilities. */
   customer_receivables: string;
@@ -115,6 +119,7 @@ export interface Account {
   status: AccountStatus;
   allow_negative: boolean;
   fund_class: FundClass;
+  liquidity: Liquidity;
   /** A transit account (ADR-019); see `AccountCreateParams.transit`. */
   transit: boolean;
   /** False for a parent account (others live under its name): it rejects postings and holds. */
@@ -132,6 +137,8 @@ export interface AccountCreateParams {
   allow_negative?: boolean;
   /** Defaults to customer for liabilities, own otherwise. */
   fund_class?: FundClass;
+  /** Defaults to liquid. `claim` is for assets only. */
+  liquidity?: Liquidity;
   /** Marks a transit account (ADR-019). Set here and never changed afterwards. Defaults to false. */
   transit?: boolean;
   metadata?: MetadataInput;
@@ -145,6 +152,7 @@ export interface AccountUpdateParams {
   status?: AccountStatus;
   allow_negative?: boolean;
   fund_class?: FundClass;
+  liquidity?: Liquidity;
 }
 
 export interface Balance {

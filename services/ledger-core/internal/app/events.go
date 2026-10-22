@@ -143,6 +143,8 @@ type AccountUpdatedEvent struct {
 	PreviousAllowNegative bool      `json:"previous_allow_negative"`
 	FundClass             string    `json:"fund_class"`
 	PreviousFundClass     string    `json:"previous_fund_class"`
+	Liquidity             string    `json:"liquidity"`
+	PreviousLiquidity     string    `json:"previous_liquidity"`
 	UpdatedAt             time.Time `json:"updated_at"`
 }
 
@@ -158,6 +160,8 @@ func NewAccountUpdatedEvent(before, after domain.Account, updatedAt time.Time) A
 		PreviousAllowNegative: before.AllowNegative,
 		FundClass:             string(after.FundClass),
 		PreviousFundClass:     string(before.FundClass),
+		Liquidity:             string(after.Liquidity),
+		PreviousLiquidity:     string(before.Liquidity),
 		UpdatedAt:             updatedAt,
 	}
 }
