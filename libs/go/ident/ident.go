@@ -271,6 +271,11 @@ type AuthConfig struct {
 	// Environment is "sandbox" or "live"; empty reads LEDGERCORE_API_ENVIRONMENT
 	// and, if that is empty too, accepts credentials of either environment.
 	Environment string
+	// TrustedProxies are the IPs/CIDRs of the proxies in front of this service
+	// whose X-Forwarded-For is believed when resolving the client address for
+	// the credential's IP allow-list; empty reads LEDGERCORE_TRUSTED_PROXIES and,
+	// if that is empty too, trusts none (the TCP peer is the client).
+	TrustedProxies []string
 	// MaxSignedBodyBytes bounds the body buffered to hash it; zero uses
 	// httpx.MaxBodyBytes (1 MiB).
 	MaxSignedBodyBytes int64

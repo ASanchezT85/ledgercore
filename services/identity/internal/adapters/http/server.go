@@ -53,6 +53,7 @@ type Server struct {
 	auth       AuthPort // nil disables the console-user endpoints
 	trustXFF   bool
 
+	onboarding    OnboardingPort // nil disables signup and verification (7.4)
 	creds         CredentialPort // nil disables API credentials (ADR-023)
 	internalToken string         // X-Internal-Token of the service-to-service routes
 }
@@ -89,6 +90,9 @@ func (s *Server) Handler() http.Handler {
 	if s.auth != nil {
 		s.registerAuth(mux)
 	}
+	if s.auth != nil && s.onboarding != nil {
+		s.registerOnboarding(mux)
+	}
 	if s.creds != nil {
 		s.registerCredentials(mux)
 	}
@@ -112,6 +116,7 @@ func (s *Server) Handler() http.Handler {
 	h = httpx.Logger(h)
 	h = httpx.RequestID(h)
 	h = httpx.Recover(h)
+	h = httpx.SecurityHeaders(h)
 	return h
 }
 

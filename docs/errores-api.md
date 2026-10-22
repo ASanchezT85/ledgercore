@@ -39,6 +39,7 @@ al cliente sólo le llega `internal`.
 | `credential_expired` | 401 | La credencial pasó su `expires_at`. Se revela solo a quien firma bien (conoce el secreto). Rota o crea otra. |
 | `credential_revoked` | 401 | La credencial fue revocada. Se revela solo a quien firma bien. |
 | `environment_mismatch` | 403 | La credencial es de otro ambiente que el despliegue (`sandbox` contra producción o al revés). Las credenciales están selladas por ambiente. |
+| `ip_not_allowed` | 403 | La credencial tiene una lista de IPs permitidas en modo `enforce` y la petición llegó desde una IP fuera de ella. Se revela solo a quien firma bien. Agrega la IP de salida del cliente a la lista (consola → Developers) o pásala a `observe` mientras la ajustas. |
 | `legacy_credential_retired` | 401 | Las API keys antiguas `lk_…` (intercambio por token) llegaron a su fecha de retiro (2027-02-01) o el operador las apagó con `LEDGERCORE_LEGACY_API_KEYS=deny`. Crea una credencial llave + secreto y firma cada petición. |
 | `not_found` | 404 | El recurso no existe dentro del tenant. |
 | `conflict` | 409 | Conflicto de unicidad (slug/nombre duplicado) o de estado del ciclo de vida (postear una transacción revertida, reintentar una entrega no reintentable, cambiar una cuenta cerrada, cerrar una cuenta con saldo, holds o drafts pendientes). |

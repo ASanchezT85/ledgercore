@@ -96,21 +96,7 @@ func (s *SandboxService) Signup(ctx context.Context, email, companyName string) 
 	if err != nil {
 		return SandboxSignup{}, fmt.Errorf("app: generate tenant id: %w", err)
 	}
-	// Derive the slug from the company name plus a short unique suffix so
-	// two companies with the same name never collide. The suffix comes from
-	// the END of the UUIDv7: its first 48 bits are the millisecond timestamp,
-	// so a prefix repeats for hours and same-name signups would collide.
-	base := slugify(companyName)
-	if base == "" {
-		base = "sandbox"
-	}
-	hex := strings.ReplaceAll(tenantID.String(), "-", "")
-	suffix := hex[len(hex)-6:]
-	slug := base
-	if len(slug) > domain.MaxSlugLength-7 {
-		slug = strings.Trim(slug[:domain.MaxSlugLength-7], "-")
-	}
-	slug = slug + "-" + suffix
+	slug := tenantSlug(companyName, tenantID)
 
 	now := s.now()
 	expires := now.Add(SandboxTTL)
@@ -165,6 +151,23 @@ func (s *SandboxService) Signup(ctx context.Context, email, companyName string) 
 	slog.Info("sandbox tenant provisioned",
 		"tenant_id", tenant.ID, "slug", tenant.Slug, "expires_at", expires)
 	return SandboxSignup{Tenant: tenant, Key: key, Secret: secret}, nil
+}
+
+// tenantSlug derives a slug from the company name plus a short unique suffix
+// so two companies with the same name never collide. The suffix comes from the
+// END of the UUIDv7: its first 48 bits are the millisecond timestamp, so a
+// prefix repeats for hours and same-name signups would collide.
+func tenantSlug(name string, id uuid.UUID) string {
+	base := slugify(name)
+	if base == "" {
+		base = "sandbox"
+	}
+	hex := strings.ReplaceAll(id.String(), "-", "")
+	slug := base
+	if len(slug) > domain.MaxSlugLength-7 {
+		slug = strings.Trim(slug[:domain.MaxSlugLength-7], "-")
+	}
+	return slug + "-" + hex[len(hex)-6:]
 }
 
 // ---- Sweeper ------------------------------------------------------------------
