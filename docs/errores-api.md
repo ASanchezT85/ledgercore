@@ -66,7 +66,7 @@ al cliente sólo le llega `internal`.
 | `metadata_too_large` | 422 | Más de 50 claves de `metadata`, una clave vacía o de más de 64 bytes, o un valor de más de 500 bytes. |
 | `metadata_pii_detected` | 422 | Una clave o un valor de `metadata` parece un email, una tarjeta, un teléfono o un IBAN. El mensaje nunca repite el valor ([metadata-y-cobertura.md](metadata-y-cobertura.md)). |
 | `metadata_key_not_allowed` | 422 | La clave no está en la lista blanca del libro (`PUT /v1/ledgers/{id}/metadata-policy`). |
-| `rate_limited` | 429 | Se superó un límite de uso (p. ej. cupo diario de signups sandbox). |
+| `rate_limited` | 429 | Se superó un límite de uso: cupo diario de signups sandbox, ritmo por IP o por credencial, o demasiados fallos de autenticación desde una IP. Trae `Retry-After` (segundos). |
 | `internal` | 500 | Error inesperado; el detalle sólo está en los logs, correlacionable por `request_id`. |
 | `service_unavailable` | 503 | Dependencia caída (base de datos) o funcionalidad no configurada (admin token ausente). En una petición firmada también: identity no responde o no está configurado el `LEDGERCORE_INTERNAL_TOKEN` (la verificación falla cerrada; nunca se acepta sin verificar). Reintenta con backoff. |
 
