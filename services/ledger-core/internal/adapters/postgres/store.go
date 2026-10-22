@@ -3285,8 +3285,9 @@ func (s *Store) ChainEntryHash(ctx context.Context, tenantID, ledgerID uuid.UUID
 
 // ProviderAccountBalances returns the per-account/asset posted sums of every
 // asset- or liability-type account of the tenant, straight from
-// account_balances (never postings).
-func (s *Store) ProviderAccountBalances(ctx context.Context, tenantID uuid.UUID) ([]domain.ProviderAccountBalance, error) {
+// account_balances (never postings). A non-nil ledgerID keeps that ledger's
+// accounts only.
+func (s *Store) ProviderAccountBalances(ctx context.Context, tenantID, ledgerID uuid.UUID) ([]domain.ProviderAccountBalance, error) {
 	var out []domain.ProviderAccountBalance
 	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
@@ -3294,7 +3295,8 @@ func (s *Store) ProviderAccountBalances(ctx context.Context, tenantID uuid.UUID)
 			FROM account_balances b
 			JOIN accounts a ON a.id = b.account_id
 			WHERE a.type IN ('asset', 'liability')
-			ORDER BY a.path, b.asset`)
+			  AND ($1::uuid = '00000000-0000-0000-0000-000000000000' OR a.ledger_id = $1)
+			ORDER BY a.path, b.asset`, ledgerID)
 		if err != nil {
 			return err
 		}
@@ -3308,6 +3310,57 @@ func (s *Store) ProviderAccountBalances(ctx context.Context, tenantID uuid.UUID)
 			}
 			r.Type = domain.AccountType(typ)
 			out = append(out, r)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// FXConversionNets sums the posted debits - credits of the ledger's
+// conversion accounts per asset, from account_balances.
+func (s *Store) FXConversionNets(ctx context.Context, tenantID, ledgerID uuid.UUID) ([]domain.AssetNet, error) {
+	var out []domain.AssetNet
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT b.asset, SUM(b.posted_debits - b.posted_credits)::bigint
+			FROM account_balances b
+			WHERE b.account_id IN (SELECT fx_account_id FROM posting_groups
+			                       WHERE ledger_id = $1 AND fx_account_id IS NOT NULL)
+			GROUP BY b.asset ORDER BY b.asset`, ledgerID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var n domain.AssetNet
+			if err := rows.Scan(&n.Asset, &n.Net); err != nil {
+				return err
+			}
+			out = append(out, n)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// IntercompanyDueAccounts lists the due accounts, both sides, of the tenant's
+// ledger transfers.
+func (s *Store) IntercompanyDueAccounts(ctx context.Context, tenantID uuid.UUID) ([]uuid.UUID, error) {
+	var out []uuid.UUID
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT source_due_account_id FROM ledger_transfers
+			UNION SELECT target_due_account_id FROM ledger_transfers`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id uuid.UUID
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			out = append(out, id)
 		}
 		return rows.Err()
 	})

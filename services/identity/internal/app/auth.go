@@ -16,6 +16,7 @@ import (
 
 	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/services/identity/internal/domain"
+	"github.com/ASanchezT85/ledgercore/services/identity/internal/geoip"
 	"github.com/ASanchezT85/ledgercore/services/identity/internal/keycrypt"
 )
 
@@ -108,6 +109,7 @@ type AuthService struct {
 	console  string              // base URL of the console, for links in emails
 	accounts AccountReader       // nil: every tenant counts as approved (tests, legacy wiring)
 	advancer AccountAdvancer     // told when an authenticator is confirmed
+	geo      geoip.Resolver // nil: no country on login signals
 	now      func() time.Time
 	async    func(func()) // runs mail sends that must not be timed; tests run it inline
 }
@@ -127,6 +129,13 @@ func NewAuthService(repo AuthRepository, tenants TenantRepository, issuer *Token
 // WithSecondFactor installs the 7.3 policy.
 func (a *AuthService) WithSecondFactor(sf SecondFactor) *AuthService {
 	a.second = sf
+	return a
+}
+
+// WithGeo lets login signals carry the client's country (roadmap 7.8); the
+// lookup is local and answers "unknown" on any doubt.
+func (a *AuthService) WithGeo(r geoip.Resolver) *AuthService {
+	a.geo = r
 	return a
 }
 
@@ -252,6 +261,11 @@ func (a *AuthService) Login(ctx context.Context, email, password, ip string) (Lo
 	if state == domain.SessionActive {
 		if err := a.repo.ClearAccountThrottle(ctx, accountKey); err != nil {
 			slog.Warn("clear account throttle", "error", err)
+		}
+	}
+	if a.geo != nil {
+		if c, ok := a.geo.Country(ip); ok {
+			slog.Info("login", "user", user.ID, "country", c)
 		}
 	}
 	return LoginResult{Cookie: cookie, Session: s, User: user}, nil
