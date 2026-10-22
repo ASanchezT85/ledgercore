@@ -198,6 +198,9 @@ type Store interface {
 	// ProviderAccountBalances returns the account/asset aggregates of every
 	// asset- or liability-type account, read from account_balances.
 	ProviderAccountBalances(ctx context.Context, tenantID, ledgerID uuid.UUID) ([]domain.ProviderAccountBalance, error)
+	// FXConversionNets sums, per asset, the posted debits - credits of the
+	// ledger's conversion accounts (those its fx posting groups cite).
+	FXConversionNets(ctx context.Context, tenantID, ledgerID uuid.UUID) ([]domain.AssetNet, error)
 	// IntercompanyDueAccounts lists the due accounts of every ledger transfer
 	// of the tenant.
 	IntercompanyDueAccounts(ctx context.Context, tenantID uuid.UUID) ([]uuid.UUID, error)

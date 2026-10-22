@@ -27,6 +27,7 @@ import (
 	"github.com/ASanchezT85/ledgercore/services/identity/internal/adapters/outbox"
 	"github.com/ASanchezT85/ledgercore/services/identity/internal/adapters/postgres"
 	"github.com/ASanchezT85/ledgercore/services/identity/internal/app"
+	"github.com/ASanchezT85/ledgercore/services/identity/internal/geoip"
 	"github.com/ASanchezT85/ledgercore/services/identity/internal/keycrypt"
 )
 
@@ -51,6 +52,7 @@ type config struct {
 	consoleURL     string // LEDGERCORE_CONSOLE_URL: base of the links in invitation/reset emails
 	trustXFF       bool   // LEDGERCORE_TRUST_FORWARDED_FOR: lockout reads the client IP from X-Forwarded-For
 	onboarding     bool   // LEDGERCORE_ONBOARDING: public account signup with email/phone verification (7.4)
+	geoipDB        string // LEDGERCORE_GEOIP_DB: path of the IPinfo Lite MMDB (empty or unreadable: country lookup off)
 	integrationEnv string // LEDGERCORE_INTEGRATION_ENV: the environment whose integration secrets fall back to LEDGERCORE_<PROVIDER>_<KEY> (live by default)
 }
 
@@ -102,6 +104,7 @@ func loadConfig() (config, error) {
 		trustXFF:       os.Getenv("LEDGERCORE_TRUST_FORWARDED_FOR") == "true",
 		onboarding:     os.Getenv("LEDGERCORE_ONBOARDING") == "true",
 		integrationEnv: envOr("LEDGERCORE_INTEGRATION_ENV", "live"),
+		geoipDB:        os.Getenv("LEDGERCORE_GEOIP_DB"),
 	}, nil
 }
 
@@ -219,7 +222,8 @@ func run() error {
 	// Console users. Mail goes to the log until the SMTP transport (7.9).
 	authSvc := app.NewAuthService(store, store, issuer, app.LogMailer{}, cfg.consoleURL).
 		WithTwoFactor(store, masterCipher). // TOTP is mandatory for every console user (7.3)
-		WithAccounts(store, onboarding)
+		WithAccounts(store, onboarding).
+		WithGeo(geoip.Load(cfg.geoipDB))
 	slog.Warn("no SMTP transport yet: invitation and password-reset links are written to this service's log", "console_url", cfg.consoleURL)
 
 	// Sandbox self-service: an UNAUTHENTICATED public signup endpoint plus a

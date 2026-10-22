@@ -20,6 +20,30 @@ breaking change; each one is listed here explicitly.
   trap is gone. Migration 0043 backfilled existing accounts once from their
   names. The `fund_class` default (liabilities born `customer`) is kept and
   documented as the trap it is: create a non-customer liability `own`.
+
+- **Country by IP, offline** (identity, roadmap 7.8). `internal/geoip` reads an
+  IPinfo Lite MMDB from `LEDGERCORE_GEOIP_DB` (no call per request, cached,
+  "unknown" for private, unlisted or malformed addresses and when the file is
+  missing or unreadable). Login signals now carry the country.
+  `scripts/geoip-refresh.sh` downloads the file with the `ipinfo` token;
+  `*.mmdb` is git-ignored. Trusted-device 2FA and the per-tenant country
+  policy build on this resolver.
+
+- **Custody screen: positions per ledger and FX position** (console, roadmap
+  6.8). `/providers` shows the provider positions of the selected ledger with
+  a switch to the consolidated view of every ledger of the tenant (6.23), and
+  an FX position card (6.16) that values the conversion accounts and customer
+  funds in a reporting asset with the quote ids the user enters.
+
+- **FX position report and valuation in a reporting asset** (ledger-core,
+  roadmap 6.16). `GET /v1/ledgers/{id}/fx-position` reports, per asset, the net
+  of the ledger's conversion accounts (the open position) next to the customer
+  funds and liabilities of `/coverage`. With `reporting_asset` and the
+  `quote_id` of one or more FX quotes it also values each row and a `total` in
+  that asset (half-even rounding, a quote usable in either direction); assets
+  no quote reaches are in `unvalued`. Derived: it books nothing and sources no
+  rates.
+
 - **Provider positions per ledger and consolidated trial balance** (ledger-core,
   roadmap 6.23). `GET /v1/provider-positions` accepts `ledger_id` (404 when the
   ledger does not exist); without it the position is consolidated over every

@@ -345,6 +345,32 @@ func (h *handler) coverage(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, v)
 }
 
+func (h *handler) fxPosition(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var quotes []uuid.UUID
+	for _, v := range r.URL.Query()["quote_id"] {
+		q, err := uuid.Parse(v)
+		if err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "quote_id must be a UUID")
+			return
+		}
+		quotes = append(quotes, q)
+	}
+	rep, err := h.svc.FXPosition(r.Context(), tenantID, id, r.URL.Query().Get("reporting_asset"), quotes)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newFXPositionView(rep))
+}
+
 type createCoverageSnapshotRequest struct {
 	AsOf time.Time `json:"as_of"`
 }

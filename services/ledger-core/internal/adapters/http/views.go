@@ -192,6 +192,63 @@ func newCoverageView(ledgerID uuid.UUID, rows []domain.CoverageRow) coverageView
 	return v
 }
 
+type fxValueView struct {
+	ConversionNet       string     `json:"conversion_net"`
+	CustomerAssets      string     `json:"customer_assets"`
+	CustomerLiabilities string     `json:"customer_liabilities"`
+	QuoteID             *uuid.UUID `json:"quote_id,omitempty"` // absent for the reporting asset
+}
+
+type fxPositionRowView struct {
+	Asset               string       `json:"asset"`
+	Exponent            int          `json:"exponent"`
+	ConversionNet       string       `json:"conversion_net"`
+	CustomerAssets      string       `json:"customer_assets"`
+	CustomerLiabilities string       `json:"customer_liabilities"`
+	Value               *fxValueView `json:"value,omitempty"`
+}
+
+type fxPositionView struct {
+	LedgerID       uuid.UUID           `json:"ledger_id"`
+	ReportingAsset string              `json:"reporting_asset,omitempty"`
+	Data           []fxPositionRowView `json:"data"`
+	Total          *fxValueView        `json:"total,omitempty"`
+	Unvalued       []string            `json:"unvalued,omitempty"`
+	Quotes         []fxQuoteView       `json:"quotes,omitempty"`
+}
+
+func newFXValueView(v *domain.FXValue) *fxValueView {
+	if v == nil {
+		return nil
+	}
+	return &fxValueView{
+		ConversionNet:       strconv.FormatInt(v.ConversionNet, 10),
+		CustomerAssets:      strconv.FormatInt(v.CustomerAssets, 10),
+		CustomerLiabilities: strconv.FormatInt(v.CustomerLiabilities, 10),
+		QuoteID:             v.QuoteID,
+	}
+}
+
+func newFXPositionView(rep domain.FXPositionReport) fxPositionView {
+	v := fxPositionView{
+		LedgerID: rep.LedgerID, ReportingAsset: rep.ReportingAsset, Unvalued: rep.Unvalued,
+		Data: make([]fxPositionRowView, len(rep.Rows)), Total: newFXValueView(rep.Total),
+	}
+	for i, r := range rep.Rows {
+		v.Data[i] = fxPositionRowView{
+			Asset: r.Asset, Exponent: domain.AssetExponent(r.Asset),
+			ConversionNet:       strconv.FormatInt(r.ConversionNet, 10),
+			CustomerAssets:      strconv.FormatInt(r.CustomerAssets, 10),
+			CustomerLiabilities: strconv.FormatInt(r.CustomerLiabilities, 10),
+			Value:               newFXValueView(r.Value),
+		}
+	}
+	for _, q := range rep.Quotes {
+		v.Quotes = append(v.Quotes, newFXQuoteView(q))
+	}
+	return v
+}
+
 // coverageSnapshotView is a stored coverage report: the same rows /coverage
 // returns plus the snapshot's identity and hash (sha256 of the canonical
 // report, hex).

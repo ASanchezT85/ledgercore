@@ -588,6 +588,51 @@
               }
             },
             {
+              "name": "FX position and valuation in a reporting asset",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1/ledgers/:id/fx-position",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1",
+                    "ledgers",
+                    ":id",
+                    "fx-position"
+                  ],
+                  "query": [
+                    {
+                      "key": "reporting_asset",
+                      "value": "",
+                      "disabled": true,
+                      "description": "Asset to value in; required when `quote_id` is given."
+                    },
+                    {
+                      "key": "quote_id",
+                      "value": "",
+                      "disabled": true,
+                      "description": "An FX quote to value with. Repeat the parameter (up to 20)."
+                    }
+                  ],
+                  "variable": [
+                    {
+                      "key": "id",
+                      "value": ""
+                    }
+                  ]
+                },
+                "description": "Per asset of the ledger: `conversion_net`, the posted balance\n(debits - credits) of the conversion accounts its FX posting groups\ncite (the open position: negative is a short, positive a long), and the\n`customer_assets` and `customer_liabilities` of `GET\n/v1/ledgers/{id}/coverage`. All amounts are minor units of the row's\nasset; the report is as of now.\n\n**Valuation.** With `reporting_asset` and one or more `quote_id` (FX\nquotes of the tenant, see `POST /v1/fx-quotes`), each row also carries\n`value`: the three amounts converted to the reporting asset with the\nquote that prices that pair, in either direction, rounded half to even.\n`value.quote_id` names the quote used and is absent for the reporting\nasset itself. `total` sums the valued rows, so \"customer funds in USD\"\nis `total.customer_assets`. An asset that no given quote reaches is in\n`unvalued` and left out of the total. Two quotes for the same pair are\na 400. A quote is used whatever its `expires_at`: the client chose it,\nand `quotes` echoes them so the report says which rates it used.\n\nIt is a derived report: it books nothing and sources no rates."
+              }
+            },
+            {
               "name": "Customer-funds coverage per asset",
               "request": {
                 "method": "GET",
