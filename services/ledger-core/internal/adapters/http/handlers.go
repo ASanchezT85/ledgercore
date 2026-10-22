@@ -918,6 +918,9 @@ type reverseTransactionRequest struct {
 	FrozenOverride *frozenOverrideBody `json:"frozen_override"`
 	Metadata       metadataBody        `json:"metadata"`
 	Movement       *domain.MovementRef `json:"movement"`
+	// Amount and AccountOverrides narrow the reversal (6.12).
+	Amount           *moneyBody              `json:"amount"`
+	AccountOverrides map[uuid.UUID]uuid.UUID `json:"account_overrides"`
 }
 
 func (h *handler) reverseTransaction(w http.ResponseWriter, r *http.Request) {
@@ -949,12 +952,22 @@ func (h *handler) reverseTransaction(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
+	scope := domain.ReversalScope{AccountOverrides: req.AccountOverrides}
+	if req.Amount != nil {
+		amount, err := req.Amount.toAmount()
+		if err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "amount.amount must be a string-encoded integer")
+			return
+		}
+		scope.Amount = &amount
+	}
 	t, replayed, err := h.svc.ReverseTransaction(r.Context(), tenantID, id, app.ReverseTransactionInput{
 		IdempotencyKey: req.IdempotencyKey,
 		Reason:         req.Reason,
 		FrozenOverride: override,
 		Metadata:       md,
 		Movement:       req.Movement,
+		Scope:          scope,
 	})
 	if err != nil {
 		writeErr(w, r, err)
