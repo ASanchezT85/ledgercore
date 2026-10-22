@@ -63,6 +63,9 @@ func (fakeStore) UpdateAccount(context.Context, uuid.UUID, uuid.UUID, domain.Acc
 func (fakeStore) FreezeSubtree(context.Context, uuid.UUID, uuid.UUID, domain.FreezeChange, time.Time) ([]domain.Account, error) {
 	return nil, nil
 }
+func (fakeStore) ProviderCustody(context.Context, uuid.UUID, uuid.UUID, string) (domain.Account, error) {
+	return domain.Account{}, nil
+}
 func (fakeStore) FreezeProvider(context.Context, uuid.UUID, uuid.UUID, string, domain.FreezeChange, time.Time) ([]domain.Account, error) {
 	return nil, nil
 }

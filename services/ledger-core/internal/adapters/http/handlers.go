@@ -983,6 +983,25 @@ type createHoldRequest struct {
 }
 
 func (h *handler) createHold(w http.ResponseWriter, r *http.Request) {
+	h.holdOn(w, r, nil)
+}
+
+// createProviderHold serves POST /v1/ledgers/{id}/providers/{provider}/holds:
+// the same hold, on the provider's custody account (6.4).
+func (h *handler) createProviderHold(w http.ResponseWriter, r *http.Request) {
+	ledgerID, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	provider := r.PathValue("provider")
+	h.holdOn(w, r, func(ctx context.Context, tenantID uuid.UUID, in app.CreateHoldInput) (domain.Hold, bool, error) {
+		return h.svc.CreateProviderHold(ctx, tenantID, ledgerID, provider, in)
+	})
+}
+
+// holdOn decodes a hold request and creates it with create, or with CreateHold
+// when create is nil. The provider route has no account_id or ledger_id.
+func (h *handler) holdOn(w http.ResponseWriter, r *http.Request, create func(context.Context, uuid.UUID, app.CreateHoldInput) (domain.Hold, bool, error)) {
 	tenantID, ok := h.tenant(w, r)
 	if !ok {
 		return
@@ -991,6 +1010,13 @@ func (h *handler) createHold(w http.ResponseWriter, r *http.Request) {
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, err.Error())
 		return
+	}
+	if create != nil && (req.AccountID != uuid.Nil || req.LedgerID != nil) {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "account_id and ledger_id are set by the route; leave them out")
+		return
+	}
+	if create == nil {
+		create = h.svc.CreateHold
 	}
 	amount, err := req.Amount.toAmount()
 	if err != nil {
@@ -1013,7 +1039,7 @@ func (h *handler) createHold(w http.ResponseWriter, r *http.Request) {
 	if req.LedgerID != nil {
 		in.LedgerID = *req.LedgerID
 	}
-	hold, replayed, err := h.svc.CreateHold(r.Context(), tenantID, in)
+	hold, replayed, err := create(r.Context(), tenantID, in)
 	if err != nil {
 		writeErr(w, r, err)
 		return

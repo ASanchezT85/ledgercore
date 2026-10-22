@@ -663,6 +663,25 @@ func IsDescendantPath(parent, child string) bool {
 	return parent != "" && strings.HasPrefix(child, parent+PathSeparator)
 }
 
+// Leaves drops every account that has a descendant in accts: only leaves are
+// postable.
+func Leaves(accts []Account) []Account {
+	var out []Account
+	for _, a := range accts {
+		leaf := true
+		for _, b := range accts {
+			if IsDescendantPath(a.Path, b.Path) {
+				leaf = false
+				break
+			}
+		}
+		if leaf {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
 // CheckPostable rejects postings and holds on an aggregate (parent) account.
 func (a Account) CheckPostable() error {
 	if !a.Postable {
