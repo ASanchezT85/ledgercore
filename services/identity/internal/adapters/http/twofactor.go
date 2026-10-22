@@ -46,6 +46,7 @@ func (s *Server) handleTwoFactorStatus(w http.ResponseWriter, r *http.Request, a
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"state":                    au.Session.State,
+		"csrf_token":               au.Session.CSRFSecret, // a reloaded page has lost the one login returned
 		"user":                     toUserResponse(au.User),
 		"enabled":                  st.Enabled,
 		"recovery_codes_remaining": st.RecoveryCodesRemaining,

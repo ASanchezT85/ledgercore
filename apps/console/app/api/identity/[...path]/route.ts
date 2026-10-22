@@ -26,6 +26,9 @@ const ROUTES: { pattern: RegExp; methods: string[] }[] = [
   { pattern: /^api-credentials$/, methods: ["GET", "POST"] },
   { pattern: /^api-credentials\/[0-9a-f-]{36}\/rotate$/i, methods: ["POST"] },
   { pattern: /^api-credentials\/[0-9a-f-]{36}$/i, methods: ["DELETE"] },
+  { pattern: /^users\/[0-9a-f-]{36}\/2fa$/i, methods: ["DELETE"] },
+  { pattern: /^auth\/2fa$/, methods: ["GET"] },
+  { pattern: /^auth\/2fa\/(enrollment|enrollment\/confirm|verify|recovery-codes)$/, methods: ["POST"] },
 ];
 
 const SESSION_COOKIE = "lc_session";
