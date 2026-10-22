@@ -9,6 +9,14 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Country by IP, offline** (identity, roadmap 7.8). `internal/geoip` reads an
+  IPinfo Lite MMDB from `LEDGERCORE_GEOIP_DB` (no call per request, cached,
+  "unknown" for private, unlisted or malformed addresses and when the file is
+  missing or unreadable). Login signals now carry the country.
+  `scripts/geoip-refresh.sh` downloads the file with the `ipinfo` token;
+  `*.mmdb` is git-ignored. Trusted-device 2FA and the per-tenant country
+  policy build on this resolver.
+
 - **Custody screen: positions per ledger and FX position** (console, roadmap
   6.8). `/providers` shows the provider positions of the selected ledger with
   a switch to the consolidated view of every ledger of the tenant (6.23), and
