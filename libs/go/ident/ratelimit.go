@@ -7,7 +7,6 @@ import (
 	"context"
 	"log/slog"
 	"math"
-	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -251,16 +250,6 @@ type outcomeKey struct{}
 func outcomeFrom(ctx context.Context) *authOutcome {
 	st, _ := ctx.Value(outcomeKey{}).(*authOutcome)
 	return st
-}
-
-// limitClientAddr is the address the limits key on: the TCP peer.
-// ponytail: the 7.7 resolver (ClientIP, trusted proxies) replaces this once it is on main.
-func limitClientAddr(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 // writeRateLimited answers 429 with the platform error shape and Retry-After.

@@ -452,7 +452,7 @@ func RequireAuthConfig(cfg AuthConfig) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		}))
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			addr := addrKey(limitClientAddr(r))
+			addr := addrKey(ClientIP(r, signed.trustedProxy))
 			if allowed, wait := lim.ip.take(addr); !allowed {
 				writeRateLimited(w, r, wait)
 				return
