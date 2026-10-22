@@ -645,7 +645,7 @@ exception.
 pays, and the ledger checks that provider can: `POST
 /v1/ledgers/{id}/providers/{provider}/holds` is `POST /v1/holds` on
 `custody(P)`, the one leaf `asset` account of the ledger that identifies `P`
-(`domain.ProviderOf`) with `fund_class: customer` and `liquidity: liquid`, the
+(`accounts.provider`, 6.6) with `fund_class: customer` and `liquidity: liquid`, the
 accounts the exposure view counts as custody (ADR-020 §3). It adds no rule of
 its own: the hold's availability check (posted net minus active holds, under the
 balance row `FOR UPDATE`, whatever `allow_negative`) is what stops two
@@ -1006,6 +1006,30 @@ the tenant transaction that wrote the correction.
 
 **Tests:** `TestCorrectedDiscrepanciesCloseThemselves`,
 `TestMovementTransitResidualOpensAndResolves`.
+
+## I-16 · A convention is a stored attribute, not a name
+
+What the ledger does with an account because of the provider it is with
+(custody, receivable, payable, the provider freeze, the exposure views, the
+backing check) is decided by `accounts.provider`, and a holder's frozen claim
+by `accounts.claim_provider` (6.6). Neither is read from the path or from
+`metadata` after creation. A client that sends no `provider` gets the one the
+name implies (`domain.ProviderOf`), except a transit account, which gets none
+and cannot name one; `provider: ""` says none whatever the name. The attribute
+is set at creation and never changes; the two columns are never both set
+(`accounts_claim_not_provider_check`). Migration 0043 filled them once for the
+accounts that existed, from the names they had.
+
+`fund_class` stays as an explicit attribute with a conservative default
+(liabilities `customer`): a liability that is not owed to customers must be
+created `own`, or `/coverage` counts it against the backing (see `FundClass` in
+the OpenAPI).
+
+**Enforced by:** DB (`accounts_provider_check`, `accounts_claim_provider_check`,
+`accounts_claim_not_provider_check`) and App (`CreateAccount`).
+
+**Tests:** `TestAccountProviderIsAnAttribute`, the exposure, freeze and
+provider-hold integration tests.
 
 ## What is deliberately *not* an invariant
 

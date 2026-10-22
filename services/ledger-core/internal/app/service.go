@@ -167,7 +167,11 @@ type CreateAccountInput struct {
 	Liquidity     *domain.Liquidity // nil: domain.LiquidityLiquid
 	Transit       bool              // ADR-019: a transit account, fixed at creation
 	Suspense      bool              // 6.19: parks unidentified money
-	Metadata      map[string]string
+	// Provider (6.6) names the counterparty the account is with. nil: inferred
+	// from the name (domain.ProviderOf) unless the account is transit; "" says
+	// none, whatever the name.
+	Provider *string
+	Metadata map[string]string
 }
 
 // CreateAccount creates an account inside an existing ledger. The account
@@ -216,12 +220,28 @@ func (s *Service) CreateAccount(ctx context.Context, tenantID uuid.UUID, in Crea
 	if in.FundClass != nil {
 		fundClass = *in.FundClass
 	}
+	provider := ""
+	switch {
+	case in.Provider != nil:
+		provider = strings.ToLower(strings.TrimSpace(*in.Provider))
+		if provider != "" && in.Transit {
+			return domain.Account{}, fmt.Errorf("%w: a transit account cannot name a provider", ErrValidation)
+		}
+	case !in.Transit:
+		provider, _ = domain.ProviderOf(in.Name, in.Metadata)
+	}
+	claimProvider := ""
+	if provider == "" && !in.Transit {
+		claimProvider, _ = domain.ClaimProviderOf(in.Name)
+	}
 	a := domain.Account{
 		ID:            id,
 		TenantID:      tenantID,
 		LedgerID:      in.LedgerID,
 		Name:          in.Name,
 		Path:          in.Name,
+		Provider:      provider,
+		ClaimProvider: claimProvider,
 		Type:          in.Type,
 		NormalBalance: in.NormalBalance,
 		Status:        domain.AccountActive,
@@ -1115,8 +1135,8 @@ func (s *Service) ProviderPositions(ctx context.Context, tenantID uuid.UUID) ([]
 	providers := make(map[string][]string) // provider -> ordered asset keys
 	var order []string
 	for _, r := range rows {
-		provider, ok := domain.ProviderOf(r.Path, r.Metadata)
-		if !ok {
+		provider := r.Provider
+		if provider == "" {
 			continue
 		}
 		k := key{provider, r.Asset}

@@ -14,11 +14,13 @@ import (
 
 // TraceAccount is what the by_provider fold needs to know about an account.
 type TraceAccount struct {
-	Path      string
-	Metadata  map[string]string
-	Type      AccountType
-	FundClass FundClass
-	Transit   bool
+	Path          string
+	Metadata      map[string]string
+	Provider      string // accounts.provider
+	ClaimProvider string // accounts.claim_provider
+	Type          AccountType
+	FundClass     FundClass
+	Transit       bool
 }
 
 // TracePosting is one posting of a posted (or later reversed) transaction.
@@ -56,7 +58,8 @@ func ProviderClaimPath(holder, provider string) string {
 	return "liabilities:holder:" + holder + ":provider_claim:" + provider
 }
 
-// ClaimProviderOf extracts p from a path with a provider_claim:<p> segment.
+// ClaimProviderOf infers p from a path with a provider_claim:<p> segment: the
+// default for accounts.claim_provider, like ProviderOf (6.6).
 func ClaimProviderOf(path string) (string, bool) {
 	segs := strings.FieldsFunc(path, func(r rune) bool { return r == ':' || r == '/' })
 	for i := 0; i+1 < len(segs); i++ {
@@ -84,7 +87,7 @@ func roleOf(a TraceAccount, movement uuid.UUID) traceRole {
 	if a.FundClass != FundCustomer {
 		return traceRole{}
 	}
-	p, isProvider := ProviderOf(a.Path, a.Metadata)
+	p, isProvider := a.Provider, a.Provider != ""
 	switch {
 	case a.Type == AccountAsset && isProvider:
 		return traceRole{provider: p}
@@ -92,7 +95,7 @@ func roleOf(a TraceAccount, movement uuid.UUID) traceRole {
 		return traceRole{bucket: transitBucket + movement.String(), isBucket: true}
 	case a.Type == AccountLiability && !isProvider:
 		h, _ := HolderOf(a.Path, a.Metadata)
-		if p, ok := ClaimProviderOf(a.Path); ok {
+		if p := a.ClaimProvider; p != "" {
 			return traceRole{bucket: h + claimBucket + p, isBucket: true}
 		}
 		return traceRole{bucket: h, isBucket: true}

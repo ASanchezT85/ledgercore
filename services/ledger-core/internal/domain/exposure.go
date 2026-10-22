@@ -61,6 +61,7 @@ func HolderOf(path string, metadata map[string]string) (string, bool) {
 type ExposureAccount struct {
 	Path          string
 	Metadata      map[string]string
+	Provider      string // accounts.provider, empty when none
 	Type          AccountType
 	FundClass     FundClass
 	Liquidity     Liquidity
@@ -150,7 +151,7 @@ func ProviderExposures(accts []ExposureAccount) []ProviderExposure {
 	type key struct{ provider, asset string }
 	rows := map[key]*ProviderExposure{}
 	for _, a := range accts {
-		p, ok := ProviderOf(a.Path, a.Metadata)
+		p, ok := a.Provider, a.Provider != ""
 		if !ok {
 			continue
 		}
@@ -235,7 +236,7 @@ func PoolMatrix(accts []ExposureAccount, prov []ProviderExposure) []HolderExposu
 		if a.Type != AccountLiability || a.FundClass != FundCustomer {
 			continue
 		}
-		if _, isProvider := ProviderOf(a.Path, a.Metadata); isProvider {
+		if a.Provider != "" {
 			continue
 		}
 		if net := a.PostedCredits - a.PostedDebits; net > 0 {

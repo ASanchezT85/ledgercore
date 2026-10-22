@@ -9,7 +9,8 @@ import (
 )
 
 func asset(path string, fc FundClass, liq Liquidity, units int64) ExposureAccount {
-	return ExposureAccount{Path: path, Type: AccountAsset, FundClass: fc, Liquidity: liq, Asset: "MXN", PostedDebits: units}
+	p, _ := ProviderOf(path, nil)
+	return ExposureAccount{Path: path, Provider: p, Type: AccountAsset, FundClass: fc, Liquidity: liq, Asset: "MXN", PostedDebits: units}
 }
 
 func wallet(path string, units int64) ExposureAccount {
@@ -41,10 +42,10 @@ func TestProviderExposures(t *testing.T) {
 		asset("assets:provider:bank_x:custody", FundCustomer, LiquidityLiquid, 600),
 		asset("assets:provider:bank_x:fees", FundOwn, LiquidityLiquid, 40),
 		asset("assets:provider:bank_x:estate", FundCustomer, LiquidityClaim, 25),
-		{Path: "liabilities:provider:bank_x:payable", Type: AccountLiability, FundClass: FundOwn, Asset: "MXN", PostedCredits: 7},
+		{Path: "liabilities:provider:bank_x:payable", Provider: "bank_x", Type: AccountLiability, FundClass: FundOwn, Asset: "MXN", PostedCredits: 7},
 		asset("assets:provider:psp_z:custody", FundCustomer, LiquidityLiquid, 300),
 		asset("assets:cash", FundOwn, LiquidityLiquid, 999), // names no provider
-		{Path: "revenue:provider:bank_x:fees", Type: AccountRevenue, Asset: "MXN", PostedCredits: 5},
+		{Path: "revenue:provider:bank_x:fees", Provider: "bank_x", Type: AccountRevenue, Asset: "MXN", PostedCredits: 5},
 	}
 	want := []ProviderExposure{
 		{Provider: "bank_x", Asset: "MXN", Custody: 600, Claims: 25, Own: 40, Payable: 7},

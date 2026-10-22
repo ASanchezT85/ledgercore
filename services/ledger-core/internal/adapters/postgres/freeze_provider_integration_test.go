@@ -67,7 +67,7 @@ func TestFreezeProviderScopeAndWalletsStayActive(t *testing.T) {
 	tagged := domain.Account{
 		ID: uuid.New(), TenantID: f.tenantID, LedgerID: f.ledger.ID, Name: "assets:settlement:z", Path: "assets:settlement:z",
 		Type: domain.AccountAsset, NormalBalance: domain.NormalDebit, Status: domain.AccountActive,
-		AllowNegative: true, Metadata: map[string]string{"provider": "PSP_Z"}, CreatedAt: time.Now().UTC(),
+		AllowNegative: true, Provider: "psp_z", CreatedAt: time.Now().UTC(),
 	}
 	if _, err := s.CreateAccount(context.Background(), tagged); err != nil {
 		t.Fatalf("create tagged: %v", err)

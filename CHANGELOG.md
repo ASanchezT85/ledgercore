@@ -9,6 +9,17 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Provider conventions as data** (ledger-core, roadmap 6.6, I-16). Accounts
+  carry a stored `provider` (and `claim_provider` for a holder's frozen claim)
+  instead of the code reading it from the name: `/provider-positions`,
+  `/exposure`, the provider freeze and holds, the backing sweeper
+  (`provider_ledgers()`) and the by_provider fold all read the attribute.
+  `POST /v1/accounts` takes `provider` (a lower-cased string; `""` for none; a
+  transit account cannot name one) and still infers it from the name when it is
+  omitted, except for a transit account, so the transit-versus-`provider`-segment
+  trap is gone. Migration 0043 backfilled existing accounts once from their
+  names. The `fund_class` default (liabilities born `customer`) is kept and
+  documented as the trap it is: create a non-customer liability `own`.
 - **Period close checklist** (ledger-core + reconciliation, roadmap 6.19,
   ADR-029). `GET /v1/periods/{id}/close-checklist` lists what is still open
   for a period, each line with its count, the date and age of the oldest and

@@ -240,9 +240,10 @@ func TestProviderAccountBalances(t *testing.T) {
 	now := time.Now().UTC()
 
 	mk := func(name string, typ domain.AccountType, nb domain.NormalBalance, metadata map[string]string) domain.Account {
+		provider, _ := domain.ProviderOf(name, metadata)
 		a := domain.Account{
 			ID: uuid.New(), TenantID: f.tenantID, LedgerID: f.ledger.ID,
-			Name: name, Path: name, Type: typ, NormalBalance: nb,
+			Name: name, Path: name, Provider: provider, Type: typ, NormalBalance: nb,
 			Status: "active", Metadata: metadata, CreatedAt: now,
 		}
 		if _, err := s.CreateAccount(ctx, a); err != nil {
@@ -285,8 +286,8 @@ func TestProviderAccountBalances(t *testing.T) {
 	type key struct{ provider, asset string }
 	nets := map[key]int64{}
 	for _, r := range rows {
-		provider, ok := domain.ProviderOf(r.Path, r.Metadata)
-		if !ok {
+		provider := r.Provider
+		if provider == "" {
 			continue
 		}
 		nets[key{provider, r.Asset}] += r.PostedDebits - r.PostedCredits

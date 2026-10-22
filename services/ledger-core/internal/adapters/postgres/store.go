@@ -519,10 +519,10 @@ func insertAccountTx(ctx context.Context, tx pgx.Tx, a domain.Account) (domain.A
 		}
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO accounts (id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, fund_class, liquidity, transit, suspense, metadata, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+		INSERT INTO accounts (id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, fund_class, liquidity, transit, suspense, metadata, created_at, provider, claim_provider)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NULLIF($16, ''), NULLIF($17, ''))`,
 		a.ID, a.TenantID, a.LedgerID, a.Name, a.Path, string(a.Type), string(a.NormalBalance),
-		a.Status, a.AllowNegative, string(fundClass), string(liquidity), a.Transit, a.Suspense, meta(a.Metadata), a.CreatedAt); err != nil {
+		a.Status, a.AllowNegative, string(fundClass), string(liquidity), a.Transit, a.Suspense, meta(a.Metadata), a.CreatedAt, a.Provider, a.ClaimProvider); err != nil {
 		return domain.Account{}, err
 	}
 	return getAccountTx(ctx, tx, a.ID)
@@ -534,6 +534,7 @@ func insertAccountTx(ctx context.Context, tx pgx.Tx, a domain.Account) (domain.A
 // "C" collation (';' is the byte after ':'), served by
 // accounts_ledger_path_c_idx.
 const accountColumns = `id, tenant_id, ledger_id, name, path, type, normal_balance, status, allow_negative, fund_class, liquidity, transit, suspense, metadata, created_at,
+	COALESCE(provider, ''), COALESCE(claim_provider, ''),
 	COALESCE(freeze_mode, ''), COALESCE(freeze_reason, ''), COALESCE(freeze_case_ref, ''),
 	NOT EXISTS (SELECT 1 FROM accounts c WHERE c.ledger_id = accounts.ledger_id
 		AND c.path COLLATE "C" >= accounts.path || ':' AND c.path COLLATE "C" < accounts.path || ';') AS postable`
@@ -541,7 +542,7 @@ const accountColumns = `id, tenant_id, ledger_id, name, path, type, normal_balan
 func scanAccount(row pgx.Row) (domain.Account, error) {
 	var a domain.Account
 	var typ, nb, fc, lq, fm string
-	err := row.Scan(&a.ID, &a.TenantID, &a.LedgerID, &a.Name, &a.Path, &typ, &nb, &a.Status, &a.AllowNegative, &fc, &lq, &a.Transit, &a.Suspense, &a.Metadata, &a.CreatedAt, &fm, &a.FreezeReason, &a.FreezeCaseRef, &a.Postable)
+	err := row.Scan(&a.ID, &a.TenantID, &a.LedgerID, &a.Name, &a.Path, &typ, &nb, &a.Status, &a.AllowNegative, &fc, &lq, &a.Transit, &a.Suspense, &a.Metadata, &a.CreatedAt, &a.Provider, &a.ClaimProvider, &fm, &a.FreezeReason, &a.FreezeCaseRef, &a.Postable)
 	a.Type = domain.AccountType(typ)
 	a.NormalBalance = domain.NormalBalance(nb)
 	a.FundClass = domain.FundClass(fc)
@@ -727,7 +728,7 @@ func (s *Store) FreezeSubtree(ctx context.Context, tenantID, id uuid.UUID, c dom
 }
 
 // FreezeProvider freezes (or unfreezes) every asset and liability account of
-// the ledger that identifies provider P (domain.ProviderOf: custody,
+// the ledger that identifies provider P (accounts.provider: custody,
 // receivable, payable) in ONE transaction, with the locks and the audit trail
 // of FreezeSubtree. The holders' wallets do not carry P's name and stay as they
 // are (6.26, ADR-020 §4). An unknown provider is not found.
@@ -771,7 +772,7 @@ func (s *Store) FreezeProvider(ctx context.Context, tenantID, ledgerID uuid.UUID
 				rows.Close()
 				return err
 			}
-			if p, ok := domain.ProviderOf(a.Path, a.Metadata); ok && p == provider {
+			if a.Provider == provider {
 				ids = append(ids, a.ID)
 			}
 		}
@@ -826,10 +827,8 @@ func moveProviderClaimsTx(ctx context.Context, tx pgx.Tx, tenantID, ledgerID uui
 			rows.Close()
 			return nil, err
 		}
-		_, isProvider := domain.ProviderOf(a.Path, a.Metadata)
-		_, isClaim := domain.ClaimProviderOf(a.Path)
 		h, named := domain.HolderOf(a.Path, a.Metadata)
-		if a.Postable && named && !isProvider && !isClaim {
+		if a.Postable && named && a.Provider == "" && a.ClaimProvider == "" {
 			wallets[h] = append(wallets[h], a)
 		}
 	}
@@ -907,11 +906,11 @@ func providerClaimAccountTx(ctx context.Context, tx pgx.Tx, tenantID, ledgerID u
 	}
 	return insertAccountTx(ctx, tx, domain.Account{ID: uuid.New(), TenantID: tenantID, LedgerID: ledgerID, Name: path, Path: path,
 		Type: domain.AccountLiability, NormalBalance: domain.NormalCredit, Status: "active",
-		FundClass: domain.FundCustomer, CreatedAt: now})
+		FundClass: domain.FundCustomer, ClaimProvider: provider, CreatedAt: now})
 }
 
 // ProviderCustody returns the one account that is P's custody in the ledger: a
-// leaf asset account that identifies P (domain.ProviderOf), is customer-class
+// leaf asset account that identifies P (accounts.provider), is customer-class
 // and liquid, the same accounts ProviderExposures counts as custody (6.4). It is
 // ErrNotFound with none and ErrInvalidState with several. Status is not
 // filtered: a frozen custody is refused later, by the hold itself.
@@ -930,7 +929,7 @@ func (s *Store) ProviderCustody(ctx context.Context, tenantID, ledgerID uuid.UUI
 			if err != nil {
 				return err
 			}
-			if p, ok := domain.ProviderOf(a.Path, a.Metadata); ok && p == provider &&
+			if a.Provider == provider &&
 				a.FundClass == domain.FundCustomer && a.Liquidity == domain.LiquidityLiquid {
 				cands = append(cands, a)
 			}
@@ -3241,7 +3240,7 @@ func (s *Store) ProviderAccountBalances(ctx context.Context, tenantID uuid.UUID)
 	var out []domain.ProviderAccountBalance
 	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT a.id, a.path, a.type, a.metadata, b.asset, b.posted_debits, b.posted_credits
+			SELECT a.id, a.path, a.type, a.metadata, COALESCE(a.provider, ''), b.asset, b.posted_debits, b.posted_credits
 			FROM account_balances b
 			JOIN accounts a ON a.id = b.account_id
 			WHERE a.type IN ('asset', 'liability')
@@ -3253,7 +3252,7 @@ func (s *Store) ProviderAccountBalances(ctx context.Context, tenantID uuid.UUID)
 		for rows.Next() {
 			var r domain.ProviderAccountBalance
 			var typ string
-			if err := rows.Scan(&r.AccountID, &r.Path, &typ, &r.Metadata,
+			if err := rows.Scan(&r.AccountID, &r.Path, &typ, &r.Metadata, &r.Provider,
 				&r.Asset, &r.PostedDebits, &r.PostedCredits); err != nil {
 				return err
 			}
@@ -3290,7 +3289,7 @@ const coverageSums = `
 
 // coverageNow reads the running account_balances and today's fund_class.
 const coverageNowCTE = `
-	WITH accts AS (SELECT id, type, fund_class, liquidity, path, metadata FROM accounts WHERE ledger_id = $1),
+	WITH accts AS (SELECT id, type, fund_class, liquidity, path, metadata, provider FROM accounts WHERE ledger_id = $1),
 	     bal AS (SELECT account_id, asset, posted_debits, posted_credits FROM account_balances)`
 
 const coverageNow = coverageNowCTE + coverageSums
@@ -3304,7 +3303,7 @@ const coverageNow = coverageNowCTE + coverageSums
 // are skipped.
 const coverageAsOfCTE = `
 	WITH accts AS (
-	         SELECT a.id, a.type, a.path, a.metadata, COALESCE((
+	         SELECT a.id, a.type, a.path, a.metadata, a.provider, COALESCE((
 	                    SELECT l.before->>'fund_class' FROM audit_log l
 	                    WHERE l.tenant_id = a.tenant_id AND l.resource_type = 'account'
 	                      AND l.resource_id = a.id::text AND l.action = 'account.update'
@@ -3333,7 +3332,7 @@ const coverageAsOf = coverageAsOfCTE + coverageSums
 // provider or the holder. It sees the same fund_class and liquidity /coverage
 // does, so the exposure views never disagree with it.
 const exposureAccounts = `
-	SELECT a.path, a.metadata, a.type, a.fund_class, a.liquidity, b.asset, b.posted_debits, b.posted_credits
+	SELECT a.path, a.metadata, COALESCE(a.provider, ''), a.type, a.fund_class, a.liquidity, b.asset, b.posted_debits, b.posted_credits
 	FROM bal b JOIN accts a ON a.id = b.account_id
 	WHERE a.type IN ('asset', 'liability')
 	ORDER BY a.path, b.asset`
@@ -3369,7 +3368,7 @@ func (s *Store) ProviderExposureData(ctx context.Context, tenantID, ledgerID uui
 		for rows.Next() {
 			var a domain.ExposureAccount
 			var typ, fc, liq string
-			if err := rows.Scan(&a.Path, &a.Metadata, &typ, &fc, &liq, &a.Asset, &a.PostedDebits, &a.PostedCredits); err != nil {
+			if err := rows.Scan(&a.Path, &a.Metadata, &a.Provider, &typ, &fc, &liq, &a.Asset, &a.PostedDebits, &a.PostedCredits); err != nil {
 				return err
 			}
 			a.Type, a.FundClass, a.Liquidity = domain.AccountType(typ), domain.FundClass(fc), domain.Liquidity(liq)
@@ -3401,7 +3400,7 @@ func providerTraceTx(ctx context.Context, tx pgx.Tx, ledgerID uuid.UUID, asOf *t
 	accts := map[uuid.UUID]domain.TraceAccount{}
 	var postings []domain.TracePosting
 	err := func() error {
-		rows, err := tx.Query(ctx, `SELECT id, path, metadata, type, fund_class, transit FROM accounts WHERE ledger_id = $1`, ledgerID)
+		rows, err := tx.Query(ctx, `SELECT id, path, metadata, COALESCE(provider, ''), COALESCE(claim_provider, ''), type, fund_class, transit FROM accounts WHERE ledger_id = $1`, ledgerID)
 		if err != nil {
 			return err
 		}
@@ -3409,7 +3408,7 @@ func providerTraceTx(ctx context.Context, tx pgx.Tx, ledgerID uuid.UUID, asOf *t
 			var id uuid.UUID
 			var a domain.TraceAccount
 			var typ, fc string
-			if err := rows.Scan(&id, &a.Path, &a.Metadata, &typ, &fc, &a.Transit); err != nil {
+			if err := rows.Scan(&id, &a.Path, &a.Metadata, &a.Provider, &a.ClaimProvider, &typ, &fc, &a.Transit); err != nil {
 				rows.Close()
 				return err
 			}
