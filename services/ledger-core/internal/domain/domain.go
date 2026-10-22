@@ -104,6 +104,34 @@ const (
 	AccountClosed = "closed"
 )
 
+// FreezeMode says which postings a frozen account still refuses (6.17). It is
+// read against the direction of each posting, not against the account's
+// normal balance: on a credit-normal wallet `debits` blocks the money going
+// out and `credits` the money coming in.
+type FreezeMode string
+
+// Freeze modes.
+const (
+	FreezeAll     FreezeMode = "all"     // no posting at all
+	FreezeDebits  FreezeMode = "debits"  // DEBIT postings refused, CREDIT ones accepted
+	FreezeCredits FreezeMode = "credits" // CREDIT postings refused, DEBIT ones accepted
+)
+
+// Valid reports whether m is a known freeze mode.
+func (m FreezeMode) Valid() bool { return m == FreezeAll || m == FreezeDebits || m == FreezeCredits }
+
+// Blocks reports whether a frozen account in mode m refuses a posting in
+// direction d. The empty mode (a frozen row that predates modes) is all.
+func (m FreezeMode) Blocks(d Direction) bool {
+	switch m {
+	case FreezeDebits:
+		return d == DirectionDebit
+	case FreezeCredits:
+		return d == DirectionCredit
+	}
+	return true
+}
+
 // ValidAccountStatus reports whether s is one of the known account statuses.
 func ValidAccountStatus(s string) bool {
 	return s == AccountActive || s == AccountFrozen || s == AccountClosed
@@ -206,6 +234,12 @@ type Account struct {
 	// Transit marks an account whose postings make up the transit of the
 	// movements that tag them (ADR-019). Set at creation, never changed.
 	Transit bool `json:"transit"`
+	// FreezeMode, FreezeReason and FreezeCaseRef describe the freeze in force;
+	// all three are empty unless Status is frozen. A freeze made with a bare
+	// PATCH has mode all and no reason.
+	FreezeMode    FreezeMode `json:"freeze_mode,omitempty"`
+	FreezeReason  string     `json:"freeze_reason,omitempty"`
+	FreezeCaseRef string     `json:"freeze_case_ref,omitempty"`
 	// Postable is derived, never stored: false when another account of the
 	// ledger lives under this one's path (see IsDescendantPath). Such an
 	// aggregate account cannot receive postings or holds.
@@ -657,19 +691,63 @@ func AggregateBalances(rows []Balance) []Balance {
 	return out
 }
 
-// CheckActive rejects any movement on a frozen or closed account.
-func (a Account) CheckActive() error {
-	return a.CheckMovable(false)
+// CheckActive rejects a posting in direction d on a frozen account whose mode
+// blocks it, and any posting on a closed one.
+func (a Account) CheckActive(d Direction) error {
+	return a.CheckMovable(false, d)
 }
 
 // CheckMovable is CheckActive with the frozen-account override: when
-// frozenOverride is set a frozen account accepts the movement, a closed one
-// never does.
-func (a Account) CheckMovable(frozenOverride bool) error {
-	if a.Status == AccountActive || (frozenOverride && a.Status == AccountFrozen) {
+// frozenOverride is set a frozen account accepts the movement whatever its
+// mode, a closed one never does.
+func (a Account) CheckMovable(frozenOverride bool, d Direction) error {
+	switch {
+	case a.Status == AccountActive:
 		return nil
+	case a.Status == AccountFrozen && (frozenOverride || !a.FreezeMode.Blocks(d)):
+		return nil
+	case a.Status == AccountFrozen && a.FreezeMode != "" && a.FreezeMode != FreezeAll:
+		return fmt.Errorf("%w: account %s is frozen for %s", ErrAccountInactive, a.ID, a.FreezeMode)
 	}
 	return fmt.Errorf("%w: account %s is %s", ErrAccountInactive, a.ID, a.Status)
+}
+
+// ReservingDirection is the direction of the postings that spend what a hold
+// reserves: debits on a credit-normal account (a wallet), credits on a
+// debit-normal one. A hold is refused whenever the freeze refuses it.
+func (a Account) ReservingDirection() Direction {
+	if a.NormalBalance == NormalCredit {
+		return DirectionDebit
+	}
+	return DirectionCredit
+}
+
+// FreezeChange is one freeze or unfreeze applied to a whole subtree.
+type FreezeChange struct {
+	Unfreeze bool
+	Mode     FreezeMode // freeze only
+	Reason   string
+	CaseRef  string
+}
+
+// Freeze returns the account frozen under c (or active again, for an
+// unfreeze) and whether anything changed. A closed account is final and is
+// left as it is. A freeze that finds the account frozen with the same mode,
+// reason and case reference changes nothing, so a retry is a no-op; with a
+// different mode or reason it replaces them.
+func (a Account) Freeze(c FreezeChange) (Account, bool) {
+	if a.Status == AccountClosed {
+		return a, false
+	}
+	next := a
+	if c.Unfreeze {
+		next.Status, next.FreezeMode, next.FreezeReason, next.FreezeCaseRef = AccountActive, "", "", ""
+	} else {
+		next.Status, next.FreezeMode, next.FreezeReason, next.FreezeCaseRef = AccountFrozen, c.Mode, c.Reason, c.CaseRef
+	}
+	changed := next.Status != a.Status || next.FreezeMode != a.FreezeMode ||
+		next.FreezeReason != a.FreezeReason || next.FreezeCaseRef != a.FreezeCaseRef
+	return next, changed
 }
 
 // AccountUpdate is a partial change to an account's controls. A nil field is
@@ -710,6 +788,14 @@ func (a Account) Apply(u AccountUpdate, balances []Balance) (Account, bool, erro
 	}
 	if u.Liquidity != nil {
 		next.Liquidity = *u.Liquidity
+	}
+	if next.Status != a.Status {
+		// A bare status change is a freeze of everything with no reason, or
+		// the end of any freeze; modes and reasons come from Freeze.
+		next.FreezeMode, next.FreezeReason, next.FreezeCaseRef = "", "", ""
+		if next.Status == AccountFrozen {
+			next.FreezeMode = FreezeAll
+		}
 	}
 	if next.Status == a.Status && next.AllowNegative == a.AllowNegative && next.FundClass == a.FundClass && next.Liquidity == a.Liquidity {
 		return a, false, nil

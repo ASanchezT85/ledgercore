@@ -195,10 +195,17 @@ type accountView struct {
 	Postable      bool              `json:"postable"`
 	Metadata      map[string]string `json:"metadata"`
 	CreatedAt     time.Time         `json:"created_at"`
+	// The freeze in force (6.17); absent unless the account is frozen.
+	FreezeMode    string `json:"freeze_mode,omitempty"`
+	FreezeReason  string `json:"freeze_reason,omitempty"`
+	FreezeCaseRef string `json:"freeze_case_ref,omitempty"`
 }
 
 func newAccountView(a domain.Account) accountView {
 	return accountView{
+		FreezeMode:    string(a.FreezeMode),
+		FreezeReason:  a.FreezeReason,
+		FreezeCaseRef: a.FreezeCaseRef,
 		ID:            a.ID,
 		LedgerID:      a.LedgerID,
 		Name:          a.Name,

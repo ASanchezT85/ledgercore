@@ -28,7 +28,7 @@ func TestDefaultAllowNegative(t *testing.T) {
 
 func TestCheckActive(t *testing.T) {
 	for status, wantErr := range map[string]bool{AccountActive: false, AccountFrozen: true, AccountClosed: true} {
-		err := Account{ID: uuid.New(), Status: status}.CheckActive()
+		err := Account{ID: uuid.New(), Status: status}.CheckActive(DirectionDebit)
 		if got := errors.Is(err, ErrAccountInactive); got != wantErr {
 			t.Errorf("status %s: CheckActive() = %v, want inactive=%v", status, err, wantErr)
 		}
@@ -37,7 +37,7 @@ func TestCheckActive(t *testing.T) {
 
 func TestCheckMovableFrozenOverride(t *testing.T) {
 	for status, wantErr := range map[string]bool{AccountActive: false, AccountFrozen: false, AccountClosed: true} {
-		err := Account{ID: uuid.New(), Status: status}.CheckMovable(true)
+		err := Account{ID: uuid.New(), Status: status}.CheckMovable(true, DirectionDebit)
 		if got := errors.Is(err, ErrAccountInactive); got != wantErr {
 			t.Errorf("status %s with override: CheckMovable() = %v, want inactive=%v", status, err, wantErr)
 		}

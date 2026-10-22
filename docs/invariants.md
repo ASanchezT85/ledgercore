@@ -526,10 +526,38 @@ Every change emits `ledger.account.updated`.
 `TestFreezeAndPostingsSerializeOnTheAccountRow`, `TestCheckMovableFrozenOverride`,
 `TestFrozenOverrideRecordsPaymentOnFrozenAccount`,
 `TestFrozenOverrideNeverReachesClosedAccounts`,
-`TestFrozenOverrideReversesOntoFrozenAccount`, `TestFrozenOverrideScopeAndReason`.
+`TestFrozenOverrideReversesOntoFrozenAccount`, `TestFrozenOverrideScopeAndReason`,
+`TestCheckMovableByFreezeMode`, `TestFreezeSubtreeModes`, `TestFreezeSubtreeIsAtomic`,
+`TestFreezeSubtreeAuditAndEvents`, `TestFreezeSubtreeScope`, `TestFreezeModesAndHolds`,
+`TestFreezeModesWithFrozenOverride`, `TestFreezeRequestValidation`.
 
 > Capture and release of an existing hold stay allowed on a frozen account,
 > since neither moves money.
+
+**Freezing a holder (6.17).** A parent account cannot be changed with PATCH, so
+freezing a holder one leaf at a time left a window between the first call and
+the last. `POST /v1/accounts/{id}/freeze` freezes the account **and every
+account under its path** in one database transaction: the ledger `FOR KEY SHARE`
+(a leaf created meanwhile waits), then the account rows `FOR UPDATE` in id order,
+the lock order every movement uses. No movement commits between the first leaf
+and the last, and none commits on any leaf once the call has returned.
+`POST /v1/accounts/{id}/unfreeze` is the inverse.
+
+The call carries a `mode`, read against the **direction of each posting**, not
+against the account's normal balance: `all` (the default; no posting), `debits`
+(DEBIT postings are refused, CREDIT ones accepted — on a wallet, the money going
+out is blocked and a deposit still lands) and `credits` (the opposite). A hold
+reserves money that a later debit spends on a credit-normal account, so it
+follows `debits` there. `reason` (1 to 1024 characters) is required and
+`case_ref` (up to 128) is optional; both are stored on the frozen accounts
+(`freeze_mode`, `freeze_reason`, `freeze_case_ref` in `Account`), written to the
+audit log (`account.freeze` / `account.unfreeze`, one row per account that
+changed) and sent in `ledger.account.updated`. Closed accounts are skipped. A
+retry of the same freeze changes nothing; another mode or reason replaces them.
+`frozen_override` relaxes a freeze of any mode, and its audit row lists only the
+frozen accounts it actually relaxed (a deposit into a `debits` freeze relaxes
+nothing). A bare `PATCH status: frozen` on a leaf keeps working: mode `all`, no
+reason.
 
 **Frozen override.** Some facts must be recorded on a frozen account whatever
 the customer does: a payout the bank already paid, a chargeback the PSP already
