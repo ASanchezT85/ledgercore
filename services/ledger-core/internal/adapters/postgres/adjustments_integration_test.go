@@ -267,10 +267,17 @@ func TestAdjustmentRequestLifecycleAndDatabaseGuards(t *testing.T) {
 		t.Fatalf("approve a rejected request: err = %v, want ErrAdjustmentState", err)
 	}
 
-	// An approved request whose period hard-closes meanwhile does not execute;
-	// it stays approved and can be cancelled.
+	// An approved request whose period hard-closes meanwhile (a forced close:
+	// 6.19 refuses an unforced one) does not execute; it stays approved and
+	// can be cancelled.
 	stale := approveTwice(t, s, create("mc-stale"))
-	transition(t, s, f, last, domain.PeriodHardClosed)
+	if _, _, err := s.TransitionPeriod(ctx, f.tenantID, last.ID, domain.PeriodTransition{To: domain.PeriodHardClosed}, now); !errors.Is(err, domain.ErrPeriodPendingAdjustments) {
+		t.Fatalf("hard close with an approved request: err = %v, want ErrPeriodPendingAdjustments", err)
+	}
+	if _, _, err := s.TransitionPeriod(ctx, f.tenantID, last.ID,
+		domain.PeriodTransition{To: domain.PeriodHardClosed, Force: true, Reason: "test"}, now); err != nil {
+		t.Fatalf("forced hard close: %v", err)
+	}
 	if _, _, err := s.ExecuteAdjustmentRequest(ctx, f.tenantID, stale.ID, now); !errors.Is(err, domain.ErrPeriodClosed) {
 		t.Fatalf("execute into a hard_closed period: err = %v, want ErrPeriodClosed", err)
 	}

@@ -38,7 +38,7 @@ func TestCloseChecklist(t *testing.T) {
 		"external_ref,amount,asset,occurred_at\n"+
 			"BX-1,30.00,USD,2026-10-20T10:00:00Z\n"+
 			"BX-2,10.00,USD,2026-10-18T10:00:00Z\n"+
-			"BX-3,5.00,USD,2026-10-25T10:00:00Z\n")); err != nil || i.Status != domain.ImportProcessed {
+			"BX-3,5.00,USD,2026-10-21T10:00:00Z\n")); err != nil || i.Status != domain.ImportProcessed {
 		t.Fatalf("import: %v %+v", err, i)
 	}
 	if _, err := svc.CreateSettlementBatch(ctx, tenantID, domain.SettlementBatch{SourceID: src.ID, BatchRef: "B-1",
