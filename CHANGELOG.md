@@ -77,6 +77,16 @@ breaking change; each one is listed here explicitly.
   Both fields are new in the response, OpenAPI and the TypeScript SDK types;
   `docs/metadata-y-cobertura.md` has the rule.
 
+### Deprecated
+
+- **`POST /v1/auth/token` and the `lk_…` API keys** are retired on
+  **2027-02-01** (roadmap 7.6). Until then they work exactly as before, and the
+  token exchange answers with `Deprecation: true` and
+  `Sunset: Mon, 01 Feb 2027 00:00:00 GMT` and logs a `deprecated api key used`
+  warning. From that date, or earlier with `LEDGERCORE_LEGACY_API_KEYS=deny`, the
+  exchange answers `401 legacy_credential_retired`. Migrate to an API
+  credential (key + secret) and sign each request.
+
 ### Changed
 
 - **`rebuild-balances -apply` refuses on a broken journal chain** (ledger-core).
@@ -91,6 +101,28 @@ breaking change; each one is listed here explicitly.
   `first_break`. A healthy chain applies as before.
 
 ### Added
+
+- **API credentials: key + secret, and a signature on every request — identity
+  side** (roadmap 7.6, [ADR-023](docs/adr/ADR-023-signed-requests-with-api-credentials.md)).
+  An `api_key` (public, `ak_<env>_…`) and an `api_secret` (`as_<env>_…`, shown
+  once; stored **encrypted** with `LEDGERCORE_MASTER_KEY`, because the server
+  has to recompute the HMAC). Created by an owner or admin from a console
+  session (`POST /v1/api-credentials`) or with the admin token
+  (`POST /v1/tenants/{id}/api-credentials`); `scopes` is required (nothing is
+  granted by default), the term is 180 days by default (365 at most), sealed to
+  one environment, with `allowed_cidrs` reserved for the IP allow-list (7.7, not
+  enforced yet). `POST /v1/api-credentials/{id}/rotate` issues a successor and
+  keeps the old pair valid for an overlap window (24 h by default, 7 days at
+  most); `DELETE` revokes immediately. Identity verifies the signature for the
+  other services at `POST /internal/v1/signatures/verify` (guarded by
+  `LEDGERCORE_INTERNAL_TOKEN`, not published by the gateway): HMAC-SHA256 over
+  method, host, path, **query**, key id, timestamp, nonce, `Idempotency-Key` and
+  the body hash, ±300 s window, one-use nonces kept 600 s (the primary key of
+  `signature_nonces` is the replay guard, so it holds across replicas), revoked
+  / expired / wrong-environment states revealed only to a valid signer. The
+  scheme lives in `libs/go/reqsig`; the normative test vectors are in
+  `contracts/test-vectors/request-signatures.json`. The other services start
+  accepting signed requests in the next release step.
 
 - **`hold_id` on `POST /v1/posting-events`** (roadmap 6.1). An event can settle
   an active hold, as `hold_id` does on `POST /v1/transactions`: the rule's
