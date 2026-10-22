@@ -9,6 +9,17 @@ breaking change; each one is listed here explicitly.
 
 ### Security (7.10)
 
+- **Rate limits per address and per credential in the shared middleware** (7.10
+  step 4). Every request counts against its client address (50/s, burst 100) and,
+  once authenticated, against its principal (100/s, burst 200); an address that
+  fails authentication more than 10 times gets `429 rate_limited` with
+  `Retry-After` before its credential is even looked at (10 more per minute).
+  A scope denial and an identity outage do not count as failures. Tunable with
+  `LEDGERCORE_RATE_LIMIT_IP` / `LEDGERCORE_RATE_LIMIT_KEY` (`rate/burst` or
+  `off`); each replica counts on its own. Dev mode (`AUTH_DISABLED`) is exempt. The address is the one
+  the 7.7 resolver gives (`LEDGERCORE_TRUSTED_PROXIES`): behind a gateway without
+  it every caller shares the gateway's address and one bucket.
+
 - **Webhook endpoints are checked at creation and at connect time** (7.10 step 3).
   A subscription URL with credentials, `localhost`, an internal name or a
   private, loopback, link-local, CGNAT or reserved IP (also wrapped in IPv6:
