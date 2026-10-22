@@ -134,6 +134,8 @@ services:
       LEDGERCORE_DATABASE_URL: "postgres://ledgercore_ledger_rt:${LEDGERCORE_LEDGER_RT_PASSWORD:-ledgercore_ledger_rt_dev}@postgres:5432/ledgercore?search_path=ledger"
       LEDGERCORE_NATS_URL: "nats://nats:4222"
       LEDGERCORE_JWKS_URL: "http://identity:8082/.well-known/jwks.json"
+      # ADR-023: how this service authenticates to identity to verify request signatures.
+      LEDGERCORE_INTERNAL_TOKEN: "${LEDGERCORE_INTERNAL_TOKEN:-dev-internal-token}"
       # Migrations run in the `migrate` one-shot as the owner role; runtime
       # never applies DDL.
       LEDGERCORE_AUTO_MIGRATE: "false"
@@ -166,8 +168,6 @@ services:
       LEDGERCORE_DATABASE_URL: "postgres://ledgercore_identity_rt:${LEDGERCORE_IDENTITY_RT_PASSWORD:-ledgercore_identity_rt_dev}@postgres:5432/ledgercore?search_path=identity"
       LEDGERCORE_NATS_URL: "nats://nats:4222"
       LEDGERCORE_JWKS_URL: "http://identity:8082/.well-known/jwks.json"
-      # ADR-023: how this service authenticates to identity to verify request signatures.
-      LEDGERCORE_INTERNAL_TOKEN: "${LEDGERCORE_INTERNAL_TOKEN:-dev-internal-token}"
       LEDGERCORE_AUTO_MIGRATE: "false"
       LEDGERCORE_AUTH_DISABLED: "true"
       # Bootstrap token for system-level endpoints (create tenants/API keys).
