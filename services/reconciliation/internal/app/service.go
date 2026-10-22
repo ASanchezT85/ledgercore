@@ -107,6 +107,9 @@ type TxStore interface {
 	// UnresolvedBackingBreaks locks the unresolved provider_backing_break
 	// exceptions of a ledger.
 	UnresolvedBackingBreaks(ctx context.Context, ledgerID uuid.UUID) ([]domain.Discrepancy, error)
+	// UnresolvedIntercompanyBreaks locks the tenant's unresolved
+	// intercompany_break exceptions.
+	UnresolvedIntercompanyBreaks(ctx context.Context) ([]domain.Discrepancy, error)
 	ListDiscrepancies(ctx context.Context, f domain.DiscrepancyFilter, limit int, cursor httpx.Cursor) ([]domain.Discrepancy, error)
 	// GetDiscrepancy locks the row (FOR UPDATE) until the transaction ends.
 	GetDiscrepancy(ctx context.Context, id uuid.UUID) (domain.Discrepancy, error)
@@ -869,6 +872,99 @@ func (s *Service) RecordProviderBackingChecked(ctx context.Context, tenantID uui
 		return nil
 	})
 	return closed, err
+}
+
+// IntercompanySourceName is the system source that owns the intercompany
+// exceptions, one per tenant.
+const IntercompanySourceName = "ledger:intercompany"
+
+// IntercompanyBreak is one transfer whose due accounts do not eliminate for an
+// asset; Amount is the net of both due accounts (debits minus credits).
+type IntercompanyBreak struct {
+	TransferID     uuid.UUID
+	SourceLedgerID uuid.UUID
+	TargetLedgerID uuid.UUID
+	Asset          string
+	Amount         string
+}
+
+// IntercompanyChecked is one ledger.intercompany.checked event: a pass of the
+// intercompany check over a tenant and the breaks it found.
+type IntercompanyChecked struct {
+	Breaks    []IntercompanyBreak
+	CheckedAt time.Time
+}
+
+// RecordIntercompanyChecked applies one pass of the intercompany check (ADR-015,
+// roadmap 6.22), in one transaction: a break without an unresolved exception
+// opens a critical intercompany_break on the tenant's system source (the
+// check repeats a break while it lasts, so a known one opens nothing), and an
+// unresolved exception whose break the check no longer lists closes as
+// auto_resolved (I-15). The ledger sends the event on every pass, healthy or
+// not, so a ledger that is down closes nothing. Returns how many it opened and
+// closed.
+func (s *Service) RecordIntercompanyChecked(ctx context.Context, tenantID uuid.UUID, c IntercompanyChecked) (opened, closed int, err error) {
+	still := map[string]IntercompanyBreak{}
+	for _, b := range c.Breaks {
+		if b.TransferID == uuid.Nil || b.Asset == "" {
+			return 0, 0, invalid("transfer_id and asset are required")
+		}
+		still[intercompanyKey(b)] = b
+	}
+	err = s.store.Within(ctx, tenantID, func(tx TxStore) error {
+		open, err := tx.UnresolvedIntercompanyBreaks(ctx)
+		if err != nil {
+			return err
+		}
+		known := map[string]bool{}
+		for _, d := range open {
+			key, _ := d.Details["key"].(string)
+			if _, ok := still[key]; ok {
+				known[key] = true
+				continue
+			}
+			if err := autoResolve(ctx, tx, tenantID, d, map[string]any{"type": "intercompany_check", "checked_at": c.CheckedAt},
+				"the intercompany check no longer finds the break"); err != nil {
+				return err
+			}
+			closed++
+		}
+		if len(known) == len(still) {
+			return nil
+		}
+		src, err := tx.EnsureSource(ctx, domain.Source{ID: newID(), TenantID: tenantID, Name: IntercompanySourceName,
+			Kind: domain.SourceManual, CreatedAt: time.Now().UTC()})
+		if err != nil {
+			return err
+		}
+		for _, b := range c.Breaks {
+			key := intercompanyKey(b)
+			if known[key] {
+				continue
+			}
+			known[key] = true // a pass lists a break once; guard against a repeat within it
+			detail := fmt.Sprintf("transfer %s does not eliminate in %s: its due accounts net %s (ledgers %s and %s)",
+				b.TransferID, b.Asset, b.Amount, b.SourceLedgerID, b.TargetLedgerID)
+			d := newDiscrepancy(tenantID, src.ID, nil, domain.KindIntercompanyBreak, map[string]any{
+				"key": key, "transfer_id": b.TransferID.String(), "source_ledger_id": b.SourceLedgerID.String(),
+				"target_ledger_id": b.TargetLedgerID.String(), "asset": b.Asset, "amount": b.Amount,
+				"detected_at": c.CheckedAt, "detail": detail,
+			})
+			if err := tx.InsertDiscrepancy(ctx, d); err != nil {
+				return err
+			}
+			opened++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	return opened, closed, nil
+}
+
+func intercompanyKey(b IntercompanyBreak) string {
+	return b.TransferID.String() + "|" + b.Asset
 }
 
 func backingKey(ledgerID uuid.UUID, b ProviderBackingBreak) string {

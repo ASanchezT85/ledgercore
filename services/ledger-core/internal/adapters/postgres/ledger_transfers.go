@@ -15,6 +15,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ASanchezT85/ledgercore/libs/go/events"
+	"github.com/ASanchezT85/ledgercore/libs/go/money"
 	"github.com/ASanchezT85/ledgercore/libs/go/pgxutil"
 
 	"github.com/ASanchezT85/ledgercore/services/ledger-core/internal/app"
@@ -201,4 +203,97 @@ func (s *Store) GetLedgerTransfer(ctx context.Context, tenantID, id uuid.UUID) (
 		return err
 	})
 	return out, err
+}
+
+// ReverseLedgerTransfer reverses both sides of a transfer in one database
+// transaction (6.22), source first, each through reverseTx like a single
+// reversal: the reverses links, the 6.12 scope and the frozen-override and
+// period rules are the same. The sides' reversal keys are "<key>/source" and
+// "<key>/target", so a retry replays them. The deferred check_ledger_transfer
+// judges the elimination of the result at COMMIT.
+func (s *Store) ReverseLedgerTransfer(ctx context.Context, tenantID, id uuid.UUID, idempotencyKey, reason, frozenOverride string, metadata map[string]string, amount *money.Amount, now time.Time) (domain.LedgerTransferReversal, bool, error) {
+	if idempotencyKey == "" {
+		if amount != nil {
+			return domain.LedgerTransferReversal{}, false, fmt.Errorf("%w: a partial reversal needs an idempotency_key", app.ErrValidation)
+		}
+		idempotencyKey = domain.ReversalReferencePrefix + id.String()
+	}
+	var out domain.LedgerTransferReversal
+	var replayed bool
+	run := func() error {
+		return pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+			t, _, ok, err := loadTransferTx(ctx, tx, `id = $1`, id)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return fmt.Errorf("transfer %s: %w", id, app.ErrNotFound)
+			}
+			srcScope, dstScope, err := domain.PairReversalScopes(t.Source.Transaction, t.Target.Transaction, amount)
+			if err != nil {
+				return fmt.Errorf("%w: %v", app.ErrValidation, err)
+			}
+			out = domain.LedgerTransferReversal{TransferID: id}
+			var srcReplay, dstReplay bool
+			if err := reverseTx(ctx, tx, t.Source.Transaction.ID, idempotencyKey+"/source", reason, frozenOverride, metadata, nil, srcScope, now, &out.Source, &srcReplay); err != nil {
+				return err
+			}
+			if err := reverseTx(ctx, tx, t.Target.Transaction.ID, idempotencyKey+"/target", reason, frozenOverride, metadata, nil, dstScope, now, &out.Target, &dstReplay); err != nil {
+				return err
+			}
+			replayed = srcReplay && dstReplay
+			return nil
+		})
+	}
+	err := run()
+	if err != nil && isUniqueViolation(err) {
+		// A concurrent request with the same key won the race: its sides are
+		// stored now, so this attempt replays them (or conflicts).
+		err = run()
+	}
+	if err != nil {
+		return domain.LedgerTransferReversal{}, false, mapErr(err)
+	}
+	return out, replayed, nil
+}
+
+// IntercompanyTenants lists the tenants that have ledger transfers, across
+// tenants, through the maint-owned intercompany_tenants() (ledger_transfers is
+// FORCE RLS). It returns ids only.
+func (s *Store) IntercompanyTenants(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := s.pool.Query(ctx, `SELECT tenant_id FROM intercompany_tenants()`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+}
+
+// CheckIntercompany finds, in the tenant, the transfers whose due accounts do
+// not eliminate for an asset (reversals included) and writes one
+// ledger.intercompany.checked event with them, also when there are none, so
+// reconciliation can close the exceptions of breaks that are gone.
+// ponytail: scans every transfer of the tenant each pass; add a high-water
+// mark or a state table when a tenant has millions of transfers.
+func (s *Store) CheckIntercompany(ctx context.Context, tenantID uuid.UUID, now time.Time) ([]domain.IntercompanyBreak, error) {
+	var breaks []domain.IntercompanyBreak
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT t.id, t.source_ledger_id, t.target_ledger_id, n.asset, n.net::bigint
+			FROM ledger_transfers t
+			CROSS JOIN LATERAL transfer_elimination_nets(t.id) n
+			WHERE n.net <> 0
+			ORDER BY t.created_at, t.id, n.asset`)
+		if err != nil {
+			return err
+		}
+		breaks, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.IntercompanyBreak, error) {
+			var b domain.IntercompanyBreak
+			return b, row.Scan(&b.TransferID, &b.SourceLedgerID, &b.TargetLedgerID, &b.Asset, &b.Net)
+		})
+		if err != nil {
+			return err
+		}
+		return insertOutbox(ctx, tx, events.TopicIntercompanyChecked, tenantID, app.NewIntercompanyCheckedEvent(breaks, now))
+	})
+	return breaks, mapErr(err)
 }
