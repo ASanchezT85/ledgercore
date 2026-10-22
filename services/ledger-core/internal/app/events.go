@@ -45,7 +45,10 @@ type TransactionPostedEvent struct {
 	Description    string            `json:"description,omitempty"`
 	Postings       []EventPosting    `json:"postings"`
 	Metadata       map[string]string `json:"metadata,omitempty"`
-	PostedAt       time.Time         `json:"posted_at"`
+	// Reverses is the original transaction when this one is a (partial)
+	// reversal, so consumers keep the link (reconciliation, 6.13).
+	Reverses *uuid.UUID `json:"reverses,omitempty"`
+	PostedAt time.Time  `json:"posted_at"`
 }
 
 // NewTransactionPostedEvent builds the posted payload from a domain transaction.
@@ -65,6 +68,7 @@ func NewTransactionPostedEvent(t domain.Transaction, postedAt time.Time) Transac
 		Description:    t.Description,
 		Postings:       postings,
 		Metadata:       t.Metadata,
+		Reverses:       t.ReversesID,
 		PostedAt:       postedAt,
 	}
 }

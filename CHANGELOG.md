@@ -76,6 +76,21 @@ breaking change; each one is listed here explicitly.
   `posting_rules.computed`. `amounts` is no longer required on
   `POST /v1/posting-events` (an event can be only lists).
 
+- **Chargebacks and refunds in settlement batches** (reconciliation, roadmap
+  6.13, [ADR-011](docs/adr/ADR-011-custody-balances-and-settlement-batches.md)).
+  `POST /v1/reconciliation/sources/{id}/settlement-batches` accepts
+  `chargebacks` and `refunds` (default `0`): `net = gross − fees − chargebacks
+  − refunds`. The batch also reports `reversed`, the credit legs on the
+  clearing account of linked reversals (6.12/6.14) tagged with the batch; a
+  batch settles only when it equals `chargebacks + refunds`, so a chargeback
+  declared as a fee, or not reversed in the ledger, leaves the batch
+  `mismatched`. `ledger.transaction.posted` now carries `reverses` (the
+  original transaction) and the mirror stores it (recon migration `0013`,
+  which also adds the columns and regenerates `net`); reversals mirrored
+  before it carry no link and never count. Documented: the default matcher
+  pairs `external_ref` with the payout posting's idempotency key (use
+  `batch_ref` as the key, or a `group_by=metadata` rule).
+
 - **Provider freeze moves traced portions to claims under `by_provider`**
   (ledger-core, roadmap 6.26 part 2, [ADR-020](docs/adr/ADR-020-one-wallet-provider-exposure.md)
   §4). On a `by_provider` ledger, `POST /v1/ledgers/{id}/providers/{provider}/freeze`

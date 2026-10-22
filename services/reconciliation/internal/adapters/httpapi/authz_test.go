@@ -91,6 +91,9 @@ func (fakeTxStore) OpenSettlementBatches(context.Context, uuid.UUID) ([]domain.S
 	return nil, nil
 }
 func (fakeTxStore) UpdateSettlementBatch(context.Context, domain.SettlementBatch) error { return nil }
+func (fakeTxStore) BatchReversed(context.Context, domain.SettlementBatch) (int64, error) {
+	return 0, nil
+}
 func (fakeTxStore) BatchCaptured(context.Context, domain.SettlementBatch) (int64, error) {
 	return 0, nil
 }

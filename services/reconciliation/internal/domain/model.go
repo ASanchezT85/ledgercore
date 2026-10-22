@@ -185,7 +185,10 @@ type MirrorEntry struct {
 	// Metadata is the transaction metadata (empty on rows mirrored before
 	// recon 0005). Rules with group_by=metadata read it.
 	Metadata map[string]string
-	PostedAt time.Time
+	// ReversesID is the original transaction when this posting belongs to a
+	// (partial) reversal; nil on rows mirrored before recon 0013.
+	ReversesID *uuid.UUID
+	PostedAt   time.Time
 }
 
 // Run is one execution of the matcher for a source.

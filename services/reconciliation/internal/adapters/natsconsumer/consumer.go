@@ -57,6 +57,7 @@ type transactionPostedPayload struct {
 	Description    string            `json:"description"`
 	Postings       []postingPayload  `json:"postings"`
 	Metadata       map[string]string `json:"metadata"`
+	Reverses       *uuid.UUID        `json:"reverses"`
 	PostedAt       time.Time         `json:"posted_at"`
 }
 
@@ -131,6 +132,7 @@ func handle(ctx context.Context, msg *nats.Msg, writer MirrorWriter, log *slog.L
 			Asset:         p.Amount.Asset,
 			Reference:     payload.IdempotencyKey,
 			Metadata:      payload.Metadata,
+			ReversesID:    payload.Reverses,
 			PostedAt:      payload.PostedAt,
 		})
 	}
