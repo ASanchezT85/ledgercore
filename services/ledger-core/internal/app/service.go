@@ -8,6 +8,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -1369,28 +1370,36 @@ type CreatePostingGroupInput struct {
 	Transactions []GroupTransactionInput
 }
 
-// CreatePostingGroup builds 2..100 posted single-asset members, keyed
-// "<idempotency_key>/<n>", and writes them atomically (ADR-013). The bool
-// result reports an idempotent replay.
+// CreatePostingGroup builds 2..domain.MaxGroupMembers posted single-asset
+// members, keyed "<idempotency_key>/<n>", and writes them atomically (ADR-013):
+// all members or none. The bool result reports an idempotent replay.
 func (s *Service) CreatePostingGroup(ctx context.Context, tenantID uuid.UUID, in CreatePostingGroupInput) (domain.PostingGroup, bool, error) {
+	g, err := s.buildPostingGroup(tenantID, in, s.now())
+	if err != nil {
+		return domain.PostingGroup{}, false, err
+	}
+	return s.store.CreatePostingGroup(ctx, g)
+}
+
+// buildPostingGroup validates a group input and builds the group as of now.
+func (s *Service) buildPostingGroup(tenantID uuid.UUID, in CreatePostingGroupInput, now time.Time) (domain.PostingGroup, error) {
 	// Room for the "/<n>" suffix inside the 255-character member key.
 	if in.IdempotencyKey == "" || len(in.IdempotencyKey) > 240 {
-		return domain.PostingGroup{}, false, fmt.Errorf("%w: idempotency_key must be 1-240 characters", ErrValidation)
+		return domain.PostingGroup{}, fmt.Errorf("%w: idempotency_key must be 1-240 characters", ErrValidation)
 	}
 	if in.LedgerID == uuid.Nil {
-		return domain.PostingGroup{}, false, fmt.Errorf("%w: ledger_id is required", ErrValidation)
+		return domain.PostingGroup{}, fmt.Errorf("%w: ledger_id is required", ErrValidation)
 	}
 	if len(in.Transactions) < 2 || len(in.Transactions) > domain.MaxGroupMembers {
-		return domain.PostingGroup{}, false, fmt.Errorf("%w: a group has 2 to %d transactions, got %d",
+		return domain.PostingGroup{}, fmt.Errorf("%w: a group has 2 to %d transactions, got %d",
 			domain.ErrInvalidGroup, domain.MaxGroupMembers, len(in.Transactions))
 	}
 	if err := validMovementRef(in.Movement); err != nil {
-		return domain.PostingGroup{}, false, err
+		return domain.PostingGroup{}, err
 	}
-	now := s.now()
 	id, err := newID()
 	if err != nil {
-		return domain.PostingGroup{}, false, err
+		return domain.PostingGroup{}, err
 	}
 	g := domain.PostingGroup{
 		ID: id, TenantID: tenantID, LedgerID: in.LedgerID, IdempotencyKey: in.IdempotencyKey,
@@ -1403,15 +1412,15 @@ func (s *Service) CreatePostingGroup(ctx context.Context, tenantID uuid.UUID, in
 	}
 	for i, m := range in.Transactions {
 		if err := domain.ValidateMetadata(m.Metadata); err != nil {
-			return domain.PostingGroup{}, false, err
+			return domain.PostingGroup{}, err
 		}
 		postings, err := buildPostings(m.Postings)
 		if err != nil {
-			return domain.PostingGroup{}, false, fmt.Errorf("transactions[%d]: %w", i, err)
+			return domain.PostingGroup{}, fmt.Errorf("transactions[%d]: %w", i, err)
 		}
 		tid, err := newID()
 		if err != nil {
-			return domain.PostingGroup{}, false, err
+			return domain.PostingGroup{}, err
 		}
 		postedAt := now
 		g.Transactions = append(g.Transactions, domain.Transaction{
@@ -1423,9 +1432,76 @@ func (s *Service) CreatePostingGroup(ctx context.Context, tenantID uuid.UUID, in
 		})
 	}
 	if err := domain.ValidateGroupMembers(g.Transactions); err != nil {
-		return domain.PostingGroup{}, false, err
+		return domain.PostingGroup{}, err
 	}
-	return s.store.CreatePostingGroup(ctx, g)
+	return g, nil
+}
+
+// ---- Posting group requests (maker-checker for large batches, 6.32) -------------------
+
+// CreatePostingGroupRequest records a posting group as a request made by the
+// calling actor (the maker) instead of writing it. The group is judged as
+// CreatePostingGroup judges its shape, and its accounts must exist and be
+// postable now; the book is only touched by ExecutePostingGroupRequest, after
+// two other actors approved the request_hash. The bool result reports an
+// idempotent replay.
+func (s *Service) CreatePostingGroupRequest(ctx context.Context, tenantID uuid.UUID, in CreatePostingGroupInput) (domain.PostingGroupRequest, bool, error) {
+	now := s.now()
+	g, err := s.buildPostingGroup(tenantID, in, now)
+	if err != nil {
+		return domain.PostingGroupRequest{}, false, err
+	}
+	payload, err := json.Marshal(in)
+	if err != nil {
+		return domain.PostingGroupRequest{}, false, err
+	}
+	id, err := newID()
+	if err != nil {
+		return domain.PostingGroupRequest{}, false, err
+	}
+	return s.store.CreatePostingGroupRequest(ctx, domain.PostingGroupRequest{
+		ID: id, TenantID: tenantID, LedgerID: in.LedgerID, IdempotencyKey: in.IdempotencyKey,
+		Payload: payload, Members: len(in.Transactions), Maker: audit.ActorFromContext(ctx),
+		Status: domain.AdjustmentPending, CreatedAt: now, UpdatedAt: now,
+	}, g)
+}
+
+// GetPostingGroupRequest fetches one request with its approvals.
+func (s *Service) GetPostingGroupRequest(ctx context.Context, tenantID, id uuid.UUID) (domain.PostingGroupRequest, error) {
+	return s.store.GetPostingGroupRequest(ctx, tenantID, id)
+}
+
+// ApprovePostingGroupRequest records the calling actor's approval of the
+// request_hash they reviewed.
+func (s *Service) ApprovePostingGroupRequest(ctx context.Context, tenantID, id uuid.UUID, requestHash []byte) (domain.PostingGroupRequest, error) {
+	if len(requestHash) == 0 {
+		return domain.PostingGroupRequest{}, fmt.Errorf("%w: request_hash is required", ErrValidation)
+	}
+	return s.store.ApprovePostingGroupRequest(ctx, tenantID, id, audit.ActorFromContext(ctx), requestHash, s.now())
+}
+
+// RejectPostingGroupRequest closes a pending request without executing it.
+func (s *Service) RejectPostingGroupRequest(ctx context.Context, tenantID, id uuid.UUID) (domain.PostingGroupRequest, error) {
+	return s.store.ClosePostingGroupRequest(ctx, tenantID, id, domain.AdjustmentRejected, s.now())
+}
+
+// CancelPostingGroupRequest withdraws a pending or approved request.
+func (s *Service) CancelPostingGroupRequest(ctx context.Context, tenantID, id uuid.UUID) (domain.PostingGroupRequest, error) {
+	return s.store.ClosePostingGroupRequest(ctx, tenantID, id, domain.AdjustmentCancelled, s.now())
+}
+
+// ExecutePostingGroupRequest writes the group of an approved request, all
+// members or none, exactly once: a repeated or concurrent execution returns
+// the group already written, with the bool result true.
+func (s *Service) ExecutePostingGroupRequest(ctx context.Context, tenantID, id uuid.UUID) (domain.PostingGroup, bool, error) {
+	return s.store.ExecutePostingGroupRequest(ctx, tenantID, id, s.now(),
+		func(payload []byte, now time.Time) (domain.PostingGroup, error) {
+			var in CreatePostingGroupInput
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return domain.PostingGroup{}, err
+			}
+			return s.buildPostingGroup(tenantID, in, now)
+		})
 }
 
 // GetPostingGroup fetches one group with its members.

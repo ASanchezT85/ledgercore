@@ -57,8 +57,11 @@ type PostingGroup struct {
 	CreatedAt           time.Time     `json:"created_at"`
 }
 
-// MaxGroupMembers bounds the size of a posting group.
-const MaxGroupMembers = 100
+// MaxGroupMembers bounds the size of a posting group: payroll-size batches
+// (6.32). The group stays one database transaction, so the limit is what that
+// transaction takes in well under the request timeout; see docs/batches.md for
+// the measurement.
+const MaxGroupMembers = 5000
 
 // FX and group rule violations.
 var (

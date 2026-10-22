@@ -249,7 +249,13 @@ const MaxBodyBytes = 1 << 20 // 1 MiB
 // rejecting unknown fields and trailing garbage. Errors are safe to expose to
 // clients.
 func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
-	r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
+	return DecodeJSONLimit(w, r, dst, MaxBodyBytes)
+}
+
+// DecodeJSONLimit is DecodeJSON with a body limit of limit bytes, for the few
+// routes that take a large batch (posting groups, 6.32).
+func DecodeJSONLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) error {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 
@@ -259,7 +265,7 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 		var typeErr *json.UnmarshalTypeError
 		switch {
 		case errors.As(err, &maxBytesErr):
-			return fmt.Errorf("request body exceeds %d bytes", MaxBodyBytes)
+			return fmt.Errorf("request body exceeds %d bytes", limit)
 		case errors.Is(err, io.EOF):
 			return errors.New("request body is empty")
 		case errors.Is(err, io.ErrUnexpectedEOF):

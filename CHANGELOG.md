@@ -9,6 +9,16 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Large batches and their approval** (ledger-core, roadmap 6.32). A posting
+  group now takes up to 5,000 members (was 100), still one atomic transaction:
+  all members or none, in the order sent. The group routes accept 4 MiB bodies.
+  Measured at about 10 ms per member (5,000 in 54 s), written down with the
+  semantics and the cost of hot rows in `docs/batches.md`. A batch can go
+  through the maker-checker before it books: `POST /v1/posting-group-requests`
+  stores it pending with a `request_hash`, two identities other than the maker
+  approve (`/approve`), and `/execute` writes the group once (`/reject`,
+  `/cancel` and `GET` as for adjustment requests). Audited. Migration `0045`.
+
 - **Extend a hold** (ledger-core, roadmap 6.10). `POST /v1/holds/{id}/extend`
   with `{"expires_at"}` moves the expiry of an `active` hold forward in place:
   same hold, same reservation, no new availability check. Going back or into

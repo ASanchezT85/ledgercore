@@ -94,6 +94,21 @@ func (poisonStore) ReleaseHold(context.Context, uuid.UUID, uuid.UUID, *domain.Mo
 func (poisonStore) ExtendHold(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time) (r0 domain.Hold, r1 bool, err error) {
 	return r0, r1, errPoison
 }
+func (poisonStore) CreatePostingGroupRequest(context.Context, domain.PostingGroupRequest, domain.PostingGroup) (r0 domain.PostingGroupRequest, r1 bool, err error) {
+	return r0, r1, errPoison
+}
+func (poisonStore) GetPostingGroupRequest(context.Context, uuid.UUID, uuid.UUID) (r0 domain.PostingGroupRequest, err error) {
+	return r0, errPoison
+}
+func (poisonStore) ApprovePostingGroupRequest(context.Context, uuid.UUID, uuid.UUID, string, []byte, time.Time) (r0 domain.PostingGroupRequest, err error) {
+	return r0, errPoison
+}
+func (poisonStore) ClosePostingGroupRequest(context.Context, uuid.UUID, uuid.UUID, domain.AdjustmentStatus, time.Time) (r0 domain.PostingGroupRequest, err error) {
+	return r0, errPoison
+}
+func (poisonStore) ExecutePostingGroupRequest(context.Context, uuid.UUID, uuid.UUID, time.Time, func([]byte, time.Time) (domain.PostingGroup, error)) (r0 domain.PostingGroup, r1 bool, err error) {
+	return r0, r1, errPoison
+}
 func (poisonStore) GetHold(context.Context, uuid.UUID, uuid.UUID) (r0 domain.Hold, err error) {
 	return r0, errPoison
 }
@@ -276,7 +291,7 @@ func TestNoInternalDetailsInErrors(t *testing.T) {
 		"/v1/ledgers/" + id + "/coverage-snapshots", "/v1/coverage-snapshots/" + id,
 		"/v1/accounts", "/v1/accounts/" + id, "/v1/accounts/" + id + "/balances", "/v1/accounts/" + id + "/entries",
 		"/v1/transactions", "/v1/transactions/" + id, "/v1/periods", "/v1/adjustment-requests",
-		"/v1/adjustment-requests/" + id, "/v1/fx-quotes/" + id, "/v1/posting-groups/" + id,
+		"/v1/adjustment-requests/" + id, "/v1/fx-quotes/" + id, "/v1/posting-groups/" + id, "/v1/posting-group-requests/" + id,
 		"/v1/posting-rules", "/v1/posting-rules/" + id, "/v1/posting-events/" + id, "/v1/ledger-transfers/" + id,
 		"/v1/movements", "/v1/movements/" + id, "/v1/holds/" + id,
 		"/v1/trial-balance?ledger_id=" + id, "/v1/statements?account_id=" + id, "/v1/provider-positions?ledger_id=" + id,

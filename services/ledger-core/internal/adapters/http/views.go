@@ -927,6 +927,36 @@ func newPostingGroupView(g domain.PostingGroup) postingGroupView {
 	return v
 }
 
+// postingGroupRequestView carries the request_hash in hex: an approver sends it
+// back verbatim to approve. The batch itself is not echoed: it can be thousands
+// of lines, and the executed group (group_id) lists every member.
+type postingGroupRequestView struct {
+	ID             uuid.UUID      `json:"id"`
+	LedgerID       uuid.UUID      `json:"ledger_id"`
+	IdempotencyKey string         `json:"idempotency_key"`
+	Status         string         `json:"status"`
+	RequestHash    string         `json:"request_hash"`
+	Maker          string         `json:"maker"`
+	Members        int            `json:"members"`
+	Approvals      []approvalView `json:"approvals"`
+	GroupID        *uuid.UUID     `json:"group_id"`
+	CreatedAt      time.Time      `json:"created_at"`
+	UpdatedAt      time.Time      `json:"updated_at"`
+}
+
+func newPostingGroupRequestView(r domain.PostingGroupRequest) postingGroupRequestView {
+	v := postingGroupRequestView{
+		ID: r.ID, LedgerID: r.LedgerID, IdempotencyKey: r.IdempotencyKey, Status: string(r.Status),
+		RequestHash: hex.EncodeToString(r.RequestHash), Maker: r.Maker, Members: r.Members,
+		Approvals: make([]approvalView, len(r.Approvals)), GroupID: r.GroupID,
+		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+	}
+	for i, a := range r.Approvals {
+		v.Approvals[i] = approvalView{Approver: a.Approver, RequestHash: hex.EncodeToString(a.RequestHash), ApprovedAt: a.ApprovedAt}
+	}
+	return v
+}
+
 type postingRuleView struct {
 	ID          uuid.UUID           `json:"id"`
 	LedgerID    uuid.UUID           `json:"ledger_id"`

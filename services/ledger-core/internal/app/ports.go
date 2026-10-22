@@ -171,6 +171,14 @@ type Store interface {
 	CaptureHold(ctx context.Context, tenantID, id uuid.UUID, amount *money.Amount, transactionID *uuid.UUID, movement *domain.MovementRef, now time.Time) (domain.Hold, error)
 	ReleaseHold(ctx context.Context, tenantID, id uuid.UUID, movement *domain.MovementRef, now time.Time) (domain.Hold, error)
 	GetHold(ctx context.Context, tenantID, id uuid.UUID) (domain.Hold, error)
+	// Posting group requests (maker-checker for large batches, 6.32). Create
+	// takes the group built from the request, to check its accounts and compute
+	// the request hash; Execute takes the builder that rebuilds it at execution.
+	CreatePostingGroupRequest(ctx context.Context, r domain.PostingGroupRequest, g domain.PostingGroup) (domain.PostingGroupRequest, bool, error)
+	GetPostingGroupRequest(ctx context.Context, tenantID, id uuid.UUID) (domain.PostingGroupRequest, error)
+	ApprovePostingGroupRequest(ctx context.Context, tenantID, id uuid.UUID, approver string, requestHash []byte, now time.Time) (domain.PostingGroupRequest, error)
+	ClosePostingGroupRequest(ctx context.Context, tenantID, id uuid.UUID, to domain.AdjustmentStatus, now time.Time) (domain.PostingGroupRequest, error)
+	ExecutePostingGroupRequest(ctx context.Context, tenantID, id uuid.UUID, now time.Time, build func(payload []byte, now time.Time) (domain.PostingGroup, error)) (domain.PostingGroup, bool, error)
 	// ExtendHold moves an active hold's expires_at forward in place. The bool is
 	// true when expiresAt already was the hold's expiry (an idempotent replay).
 	ExtendHold(ctx context.Context, tenantID, id uuid.UUID, expiresAt, now time.Time) (domain.Hold, bool, error)

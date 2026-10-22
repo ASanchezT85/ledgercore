@@ -89,20 +89,23 @@ func mapErr(err error) error {
 // errors the application raises for the same rules, so a writer that slips
 // past the domain check gets the same typed answer.
 var checkSentinels = map[string]error{
-	"transaction_period_closed":         domain.ErrPeriodClosed,
-	"transaction_adjustment_reference":  domain.ErrInvalidAdjustment,
-	"accounting_periods_contiguous":     domain.ErrPeriodNotContiguous,
-	"accounting_periods_forward_only":   domain.ErrPeriodBackward,
-	"transaction_requires_approval":     domain.ErrApprovalRequired,
-	"transactions_adjustment_not_draft": domain.ErrInvalidAdjustment,
-	"adjustment_approvals_not_maker":    domain.ErrSelfApproval,
-	"adjustment_approvals_pending_only": domain.ErrAdjustmentState,
-	"adjustment_requests_forward_only":  domain.ErrAdjustmentState,
-	"posting_group_member_single_asset": domain.ErrMixedAssetEntry,
-	"ledger_transfer_eliminates":        domain.ErrTransferUnbalanced,
-	"ledger_transfer_pair":              domain.ErrInvalidTransfer,
-	"ledger_transfers_two_ledgers":      domain.ErrInvalidTransfer,
-	"movement_required":                 domain.ErrMovementRequired,
+	"transaction_period_closed":            domain.ErrPeriodClosed,
+	"transaction_adjustment_reference":     domain.ErrInvalidAdjustment,
+	"accounting_periods_contiguous":        domain.ErrPeriodNotContiguous,
+	"accounting_periods_forward_only":      domain.ErrPeriodBackward,
+	"transaction_requires_approval":        domain.ErrApprovalRequired,
+	"transactions_adjustment_not_draft":    domain.ErrInvalidAdjustment,
+	"adjustment_approvals_not_maker":       domain.ErrSelfApproval,
+	"adjustment_approvals_pending_only":    domain.ErrAdjustmentState,
+	"adjustment_requests_forward_only":     domain.ErrAdjustmentState,
+	"posting_group_approvals_not_maker":    domain.ErrSelfApproval,
+	"posting_group_approvals_pending_only": domain.ErrAdjustmentState,
+	"posting_group_requests_forward_only":  domain.ErrAdjustmentState,
+	"posting_group_member_single_asset":    domain.ErrMixedAssetEntry,
+	"ledger_transfer_eliminates":           domain.ErrTransferUnbalanced,
+	"ledger_transfer_pair":                 domain.ErrInvalidTransfer,
+	"ledger_transfers_two_ledgers":         domain.ErrInvalidTransfer,
+	"movement_required":                    domain.ErrMovementRequired,
 }
 
 func isUniqueViolation(err error) bool {

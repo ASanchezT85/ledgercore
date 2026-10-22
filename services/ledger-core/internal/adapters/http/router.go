@@ -91,6 +91,13 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("GET /v1/fx-quotes/{id}", read(http.HandlerFunc(h.getFXQuote)))
 	api.Handle("POST /v1/posting-groups", write(http.HandlerFunc(h.createPostingGroup)))
 	api.Handle("GET /v1/posting-groups/{id}", read(http.HandlerFunc(h.getPostingGroup)))
+	// Posting group requests (maker-checker for large batches, 6.32).
+	api.Handle("POST /v1/posting-group-requests", write(http.HandlerFunc(h.createPostingGroupRequest)))
+	api.Handle("GET /v1/posting-group-requests/{id}", read(http.HandlerFunc(h.getPostingGroupRequest)))
+	api.Handle("POST /v1/posting-group-requests/{id}/approve", write(http.HandlerFunc(h.approvePostingGroupRequest)))
+	api.Handle("POST /v1/posting-group-requests/{id}/reject", write(h.closePostingGroupRequest((*app.Service).RejectPostingGroupRequest)))
+	api.Handle("POST /v1/posting-group-requests/{id}/cancel", write(h.closePostingGroupRequest((*app.Service).CancelPostingGroupRequest)))
+	api.Handle("POST /v1/posting-group-requests/{id}/execute", write(http.HandlerFunc(h.executePostingGroupRequest)))
 
 	// Posting rules and the canonical events booked through them (ADR-014).
 	api.Handle("POST /v1/posting-rules", write(http.HandlerFunc(h.createPostingRule)))
