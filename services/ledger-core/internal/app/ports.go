@@ -251,6 +251,9 @@ type Store interface {
 	GetMovement(ctx context.Context, tenantID, id uuid.UUID) (domain.Movement, error)
 	// ListMovements pages through the tenant's movements, newest first.
 	ListMovements(ctx context.Context, tenantID uuid.UUID, filter MovementFilter, page Page) ([]domain.Movement, error)
+	// SummarizeMovements sums the movements closed in [from, to) by type and
+	// asset (ADR-019 §5); nil bounds are open.
+	SummarizeMovements(ctx context.Context, tenantID uuid.UUID, ledgerID *uuid.UUID, from, to *time.Time) ([]domain.MovementSummaryRow, error)
 	// CloseMovement makes the movement terminal with outcome, under its row
 	// lock: releases its active holds, sets transit_residual when transit is
 	// not zero and emits ledger.movement.closed (ADR-019 §2, §4). The same

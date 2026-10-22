@@ -157,7 +157,7 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		errors.Is(err, domain.ErrInvalidRule), errors.Is(err, domain.ErrInvalidEvent),
 		errors.Is(err, domain.ErrInvalidTransfer),
 		errors.Is(err, app.ErrValidation), errors.Is(err, domain.ErrLiquidityNotAsset),
-		errors.Is(err, domain.ErrInvalidLossAllocation):
+		errors.Is(err, domain.ErrInvalidLossAllocation), errors.Is(err, domain.ErrReturnParent):
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, trimSentinel(err.Error()))
 	default:
 		slog.Error("unhandled request error",

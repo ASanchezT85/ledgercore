@@ -439,3 +439,25 @@ Two variants of (c) were rejected:
    /v1/movements/summary`, `parent_movement_id` and return movements (partial
    amounts once 6.12 lands). Acceptance: rerun the replay with movements
    instead of 1,658 transit accounts and get the same C2 result (0 of 1,412).
+   **Done** (migration `0036`, an index on `parent_movement_id`). As built:
+   - **Figures** are computed on read, one query per page: per asset,
+     `transit` (the movement's own, as I-14 judges it), and `revenue`, `cost`
+     and `margin` over its transactions and its returns', status `posted` or
+     `reversed`. A reversal counts where it is tagged; an untagged reversal of
+     a movement's write is not counted (a reversal never inherits the
+     original's movement, step 2).
+   - **Returns** are one level deep: the parent must be `completed` (else
+     `409 movement_stage_invalid`) and cannot itself be a return (400); a
+     chargeback of a refund is a new return of the original. The parent is
+     read `FOR KEY SHARE` while the return opens. `parent_movement_id` joins
+     the open fingerprint with `omitempty`, so movements opened before keep
+     their hash.
+   - **Summary** (`GET /v1/movements/summary`) sums each closed movement's own
+     figures by `type` and asset, so returns show under their own type and
+     nothing is counted twice.
+   - **Acceptance.** The replay's claim is pinned by a golden test,
+     `TestReplayOneTransitAccount`: 40 operations share one transit account;
+     every terminal one reads `transit = 0` from its own figures, the open
+     ones add up to the account's balance, and the summary gives the margin
+     booked. `TestMovementReturnAndFigures` is the general flow's remittance
+     refunded in half (parent margin 2.70 → 1.35).

@@ -27,7 +27,7 @@ import (
 )
 
 const movementColumns = `id, tenant_id, ledger_id, idempotency_key, type, reference, status, fx_quote_id,
-	opened_at, last_stage_at, closed_at, metadata, transit_residual, stale_at`
+	opened_at, last_stage_at, closed_at, metadata, transit_residual, stale_at, parent_movement_id`
 
 // residualRow is one asset of movements.transit_residual, stored as
 // [{"asset": "USD", "amount": "400"}], the wire shape of event money.
@@ -63,7 +63,7 @@ func scanMovement(row pgx.Row, extra ...any) (domain.Movement, error) {
 	var status string
 	var residual []byte
 	err := row.Scan(append(extra, &m.ID, &m.TenantID, &m.LedgerID, &m.IdempotencyKey, &m.Type, &m.Reference, &status, &m.FXQuoteID,
-		&m.OpenedAt, &m.LastStageAt, &m.ClosedAt, &m.Metadata, &residual, &m.StaleAt)...)
+		&m.OpenedAt, &m.LastStageAt, &m.ClosedAt, &m.Metadata, &residual, &m.StaleAt, &m.ParentMovementID)...)
 	if err == nil && len(residual) > 0 {
 		var rows []residualRow
 		if err = json.Unmarshal(residual, &rows); err != nil {
@@ -95,7 +95,9 @@ func movementFingerprint(m domain.Movement) []byte {
 		Reference string            `json:"reference"`
 		FXQuoteID *string           `json:"fx_quote_id"`
 		Metadata  map[string]string `json:"metadata"`
-	}{m.LedgerID.String(), m.Type, m.Reference, uuidString(m.FXQuoteID), meta(m.Metadata)})
+		// omitempty keeps the fingerprint of movements opened before returns.
+		Parent *string `json:"parent_movement_id,omitempty"`
+	}{m.LedgerID.String(), m.Type, m.Reference, uuidString(m.FXQuoteID), meta(m.Metadata), uuidString(m.ParentMovementID)})
 	sum := sha256.Sum256(body)
 	return sum[:]
 }
@@ -154,13 +156,31 @@ func (s *Store) OpenMovement(ctx context.Context, m domain.Movement) (domain.Mov
 				return fmt.Errorf("fx quote %s: %w", *m.FXQuoteID, app.ErrNotFound)
 			}
 		}
+		if m.ParentMovementID != nil {
+			// KEY SHARE: the parent cannot go away, and its status no longer
+			// changes once completed.
+			parent, err := scanMovement(tx.QueryRow(ctx,
+				`SELECT `+movementColumns+` FROM movements WHERE id = $1 FOR KEY SHARE`, *m.ParentMovementID))
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("movement %s: %w", *m.ParentMovementID, app.ErrNotFound)
+			}
+			if err != nil {
+				return err
+			}
+			if parent.LedgerID != m.LedgerID {
+				return fmt.Errorf("%w: movement %s belongs to another ledger", app.ErrValidation, parent.ID)
+			}
+			if err := domain.CheckReturnParent(parent); err != nil {
+				return err
+			}
+		}
 		out, err = scanMovement(tx.QueryRow(ctx, `
 			INSERT INTO movements (id, tenant_id, ledger_id, idempotency_key, request_hash, type, reference, status,
-				fx_quote_id, opened_at, last_stage_at, metadata)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+				fx_quote_id, opened_at, last_stage_at, metadata, parent_movement_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 			RETURNING `+movementColumns,
 			m.ID, m.TenantID, m.LedgerID, m.IdempotencyKey, fingerprint, m.Type, m.Reference, string(m.Status),
-			m.FXQuoteID, m.OpenedAt, m.LastStageAt, meta(m.Metadata)))
+			m.FXQuoteID, m.OpenedAt, m.LastStageAt, meta(m.Metadata), m.ParentMovementID))
 		return err
 	})
 	if err != nil && isUniqueViolation(err) {
@@ -183,7 +203,7 @@ func (s *Store) OpenMovement(ctx context.Context, m domain.Movement) (domain.Mov
 	return out, replayed, nil
 }
 
-// GetMovement reads one movement.
+// GetMovement reads one movement with its figures.
 func (s *Store) GetMovement(ctx context.Context, tenantID, id uuid.UUID) (domain.Movement, error) {
 	var out domain.Movement
 	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
@@ -192,7 +212,100 @@ func (s *Store) GetMovement(ctx context.Context, tenantID, id uuid.UUID) (domain
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("movement %s: %w", id, app.ErrNotFound)
 		}
+		if err != nil {
+			return err
+		}
+		ms := []domain.Movement{out}
+		err = withFiguresTx(ctx, tx, ms)
+		out = ms[0]
 		return err
+	})
+	return out, mapErr(err)
+}
+
+// withFiguresTx sets the figures of ms (ADR-019 §5) in one query: per movement
+// and asset, its own transit, and revenue and cost over its own transactions
+// and those of its returns, posted or since reversed (a reversal is a
+// transaction of its own, counted where it is tagged).
+func withFiguresTx(ctx context.Context, tx pgx.Tx, ms []domain.Movement) error {
+	if len(ms) == 0 {
+		return nil
+	}
+	ids := make([]uuid.UUID, len(ms))
+	at := make(map[uuid.UUID]int, len(ms))
+	for i, m := range ms {
+		ids[i], at[m.ID] = m.ID, i
+		ms[i].Figures = []domain.MovementFigures{}
+	}
+	rows, err := tx.Query(ctx, `
+		WITH own AS (
+			SELECT id AS root, id FROM movements WHERE id = ANY($1)
+			UNION ALL
+			SELECT parent_movement_id, id FROM movements WHERE parent_movement_id = ANY($1)
+		)
+		SELECT o.root, p.asset,
+		       COALESCE(sum(CASE WHEN a.transit AND o.id = o.root THEN
+		           CASE WHEN (a.normal_balance = 'debit') = (p.direction = 'DEBIT') THEN p.amount ELSE -p.amount END END), 0)::bigint,
+		       COALESCE(sum(CASE WHEN a.type = 'revenue' THEN
+		           CASE WHEN p.direction = 'CREDIT' THEN p.amount ELSE -p.amount END END), 0)::bigint,
+		       COALESCE(sum(CASE WHEN a.type = 'expense' THEN
+		           CASE WHEN p.direction = 'DEBIT' THEN p.amount ELSE -p.amount END END), 0)::bigint
+		FROM own o
+		JOIN transactions t ON t.movement_id = o.id AND t.status IN ('posted', 'reversed')
+		JOIN postings p ON p.transaction_id = t.id
+		JOIN accounts a ON a.id = p.account_id
+		GROUP BY o.root, p.asset
+		ORDER BY o.root, p.asset`, ids)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var root uuid.UUID
+		var f domain.MovementFigures
+		if err := rows.Scan(&root, &f.Asset, &f.Transit, &f.Revenue, &f.Cost); err != nil {
+			return err
+		}
+		if f.Transit != 0 || f.Revenue != 0 || f.Cost != 0 {
+			ms[at[root]].Figures = append(ms[at[root]].Figures, f)
+		}
+	}
+	return rows.Err()
+}
+
+// SummarizeMovements sums the own figures of the movements closed in [from,
+// to) by type and asset (ADR-019 §5). A nil bound is open.
+func (s *Store) SummarizeMovements(ctx context.Context, tenantID uuid.UUID, ledgerID *uuid.UUID, from, to *time.Time) ([]domain.MovementSummaryRow, error) {
+	var out []domain.MovementSummaryRow
+	err := pgxutil.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT m.type, p.asset, count(DISTINCT m.id),
+			       COALESCE(sum(CASE WHEN a.type = 'revenue' THEN
+			           CASE WHEN p.direction = 'CREDIT' THEN p.amount ELSE -p.amount END END), 0)::bigint,
+			       COALESCE(sum(CASE WHEN a.type = 'expense' THEN
+			           CASE WHEN p.direction = 'DEBIT' THEN p.amount ELSE -p.amount END END), 0)::bigint
+			FROM movements m
+			JOIN transactions t ON t.movement_id = m.id AND t.status IN ('posted', 'reversed')
+			JOIN postings p ON p.transaction_id = t.id
+			JOIN accounts a ON a.id = p.account_id
+			WHERE m.closed_at IS NOT NULL
+			  AND ($1::uuid IS NULL OR m.ledger_id = $1)
+			  AND ($2::timestamptz IS NULL OR m.closed_at >= $2)
+			  AND ($3::timestamptz IS NULL OR m.closed_at < $3)
+			GROUP BY m.type, p.asset
+			ORDER BY m.type, p.asset`, ledgerID, from, to)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var r domain.MovementSummaryRow
+			if err := rows.Scan(&r.Type, &r.Asset, &r.Movements, &r.Revenue, &r.Cost); err != nil {
+				return err
+			}
+			out = append(out, r)
+		}
+		return rows.Err()
 	})
 	return out, mapErr(err)
 }
@@ -250,7 +363,10 @@ func (s *Store) ListMovements(ctx context.Context, tenantID uuid.UUID, f app.Mov
 			}
 			out = append(out, m)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		return withFiguresTx(ctx, tx, out)
 	})
 	return out, mapErr(err)
 }

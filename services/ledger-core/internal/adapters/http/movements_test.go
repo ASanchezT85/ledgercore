@@ -110,6 +110,17 @@ func TestOpenMovementRequest(t *testing.T) {
 		}
 	})
 
+	t.Run("a return names its parent", func(t *testing.T) {
+		parent := uuid.New()
+		rec := postMovement(t, h, write, body(`,"parent_movement_id":"`+parent.String()+`"`), nil)
+		if rec.Code != http.StatusCreated || store.opened.ParentMovementID == nil || *store.opened.ParentMovementID != parent {
+			t.Errorf("status %d, parent %v", rec.Code, store.opened.ParentMovementID)
+		}
+		if !strings.Contains(rec.Body.String(), `"parent_movement_id":"`+parent.String()+`"`) {
+			t.Errorf("view = %s, want the parent", rec.Body)
+		}
+	})
+
 	t.Run("refusals", func(t *testing.T) {
 		long := strings.Repeat("x", domain.MaxMovementReference+1)
 		for name, tc := range map[string]struct {
@@ -123,7 +134,7 @@ func TestOpenMovementRequest(t *testing.T) {
 			"type in capitals":    {`{"ledger_id":"` + ledger + `","idempotency_key":"k","type":"Remittance"}`, 400, "validation_failed"},
 			"reference too long":  {body(`,"reference":"` + long + `"`), 400, "validation_failed"},
 			"unknown field":       {body(`,"status":"completed"`), 400, "validation_failed"},
-			"parent is not yet":   {body(`,"parent_movement_id":"` + uuid.NewString() + `"`), 400, "validation_failed"},
+			"nil parent":          {body(`,"parent_movement_id":"00000000-0000-0000-0000-000000000000"`), 400, "validation_failed"},
 			"nil quote":           {body(`,"fx_quote_id":"00000000-0000-0000-0000-000000000000"`), 400, "validation_failed"},
 			"metadata not scalar": {body(`,"metadata":{"a":{"b":1}}`), 422, "metadata_not_scalar"},
 			"metadata with email": {body(`,"metadata":{"who":"a@b.co"}`), 422, "metadata_pii_detected"},
@@ -189,6 +200,19 @@ func TestListMovementsQuery(t *testing.T) {
 		code, body := getAs(t, h, read, target)
 		if code != http.StatusBadRequest || !(strings.Contains(body, "validation_failed") || strings.Contains(body, "invalid_cursor")) {
 			t.Errorf("%s: %d %s, want 400", name, code, body)
+		}
+	}
+}
+
+func TestSummarizeMovementsQuery(t *testing.T) {
+	h, mint := newAuthzHarnessWith(t, &movementStore{})
+	read := mint([]string{ident.ScopeLedgerRead}, ident.DefaultAudiences())
+	if code, body := getAs(t, h, read, "/v1/movements/summary?from=2026-10-01T00:00:00Z&to=2026-11-01T00:00:00Z"); code != http.StatusOK || !strings.Contains(body, `"data":[]`) {
+		t.Errorf("summary = %d %s, want 200 with an empty list", code, body)
+	}
+	for _, q := range []string{"?from=2026-11-01T00:00:00Z&to=2026-10-01T00:00:00Z", "?from=yesterday", "?ledger_id=x"} {
+		if code, body := getAs(t, h, read, "/v1/movements/summary"+q); code != http.StatusBadRequest {
+			t.Errorf("summary%s = %d %s, want 400", q, code, body)
 		}
 	}
 }

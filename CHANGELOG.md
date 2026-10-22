@@ -9,6 +9,18 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Staged movements, step 6: margin, summary and returns** (ledger-core,
+  roadmap 6.36, [ADR-019](docs/adr/ADR-019-staged-movements.md) §5, §6).
+  `GET /v1/movements/{id}` and `GET /v1/movements` return `figures` per asset
+  (`transit`, `revenue`, `cost`, `margin`; revenue and cost add the
+  movement's returns) and `parent_movement_id`. `POST /v1/movements` takes
+  `parent_movement_id` to open a return of a completed movement, built on
+  the partial linked reversal of 6.12. New `GET /v1/movements/summary` sums
+  closed movements by type and asset over `[from, to)` on `closed_at`.
+  Migration ledger-core `0036` (index on `parent_movement_id`). The replay's
+  claim (terminal movements leave no transit with one shared transit account
+  instead of one per order) is a golden test, `TestReplayOneTransitAccount`.
+
 - **Partial linked reversals** (ledger-core, roadmap 6.12).
   `POST /v1/transactions/{id}/reverse` takes `amount` to reverse part of a
   single-asset transaction (postings scaled pro rata, largest remainder) and
