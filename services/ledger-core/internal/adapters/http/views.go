@@ -486,6 +486,8 @@ func newAssetBalanceViews(balances []domain.AssetBalance) []assetBalanceView {
 type statementEntryView struct {
 	ID             uuid.UUID `json:"id"`
 	TransactionID  uuid.UUID `json:"transaction_id"`
+	AccountID      uuid.UUID `json:"account_id"`
+	AccountPath    string    `json:"account_path"`
 	Reference      string    `json:"reference,omitempty"`
 	Direction      string    `json:"direction"`
 	Amount         moneyView `json:"amount"`
@@ -523,6 +525,8 @@ func newStatementView(st domain.Statement, limit int) statementView {
 		out.Entries[i] = statementEntryView{
 			ID:             e.PostingID,
 			TransactionID:  e.TransactionID,
+			AccountID:      e.AccountID,
+			AccountPath:    e.AccountPath,
 			Reference:      e.Reference,
 			Direction:      string(e.Direction),
 			Amount:         newMoneyView(e.Amount),

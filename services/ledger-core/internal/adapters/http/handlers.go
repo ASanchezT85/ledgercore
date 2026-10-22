@@ -695,7 +695,11 @@ func (h *handler) listEntries(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	entries, err := h.svc.ListEntries(r.Context(), tenantID, id, r.URL.Query().Get("asset"), page)
+	meta, ok := metadataMatch(w, r)
+	if !ok {
+		return
+	}
+	entries, err := h.svc.ListEntries(r.Context(), tenantID, id, r.URL.Query().Get("asset"), meta, page)
 	if err != nil {
 		writeErr(w, r, err)
 		return
@@ -821,6 +825,18 @@ func (h *handler) createTransaction(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, status, newTransactionView(t))
 }
 
+// metadataMatch reads the metadata_key/metadata_value filter. The pair travels
+// in the query string, so it goes through the write-side metadata rules.
+func metadataMatch(w http.ResponseWriter, r *http.Request) (*app.MetadataMatch, bool) {
+	q := r.URL.Query()
+	m, err := app.NewMetadataMatch(q.Get("metadata_key"), q.Get("metadata_value"))
+	if err != nil {
+		writeErr(w, r, err)
+		return nil, false
+	}
+	return m, true
+}
+
 func (h *handler) listTransactions(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := h.tenant(w, r)
 	if !ok {
@@ -843,6 +859,14 @@ func (h *handler) listTransactions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		filter.Status = &s
+	}
+	accountID, ok := optionalUUID(w, r, r.URL.Query().Get("account_id"), "account_id")
+	if !ok {
+		return
+	}
+	filter.AccountID = accountID
+	if filter.Metadata, ok = metadataMatch(w, r); !ok {
+		return
 	}
 	txs, err := h.svc.ListTransactions(r.Context(), tenantID, filter, page)
 	if err != nil {
@@ -1217,7 +1241,11 @@ func (h *handler) statement(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	st, err := h.svc.Statement(r.Context(), tenantID, accountID, from, to, page)
+	meta, ok := metadataMatch(w, r)
+	if !ok {
+		return
+	}
+	st, err := h.svc.Statement(r.Context(), tenantID, accountID, from, to, meta, page)
 	if err != nil {
 		writeErr(w, r, err)
 		return

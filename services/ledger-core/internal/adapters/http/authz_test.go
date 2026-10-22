@@ -73,7 +73,7 @@ func (fakeStore) FreezeProvider(context.Context, uuid.UUID, uuid.UUID, string, d
 func (fakeStore) GetBalances(context.Context, uuid.UUID, uuid.UUID) (domain.Account, []domain.Balance, error) {
 	return domain.Account{}, nil, nil
 }
-func (fakeStore) ListEntries(context.Context, uuid.UUID, uuid.UUID, string, app.Page) ([]domain.Entry, error) {
+func (fakeStore) ListEntries(context.Context, uuid.UUID, uuid.UUID, string, *app.MetadataMatch, app.Page) ([]domain.Entry, error) {
 	return nil, nil
 }
 func (fakeStore) CreateTransaction(context.Context, domain.Transaction) (domain.Transaction, bool, error) {
@@ -126,7 +126,7 @@ func (fakeStore) SetMovementPolicy(context.Context, uuid.UUID, uuid.UUID, time.D
 func (fakeStore) TrialBalance(context.Context, uuid.UUID, uuid.UUID, *time.Time, *time.Time) (domain.TrialBalance, error) {
 	return domain.TrialBalance{}, nil
 }
-func (fakeStore) Statement(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time, app.Page) (domain.Statement, error) {
+func (fakeStore) Statement(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time, *app.MetadataMatch, app.Page) (domain.Statement, error) {
 	return domain.Statement{}, nil
 }
 func (fakeStore) ProviderAccountBalances(context.Context, uuid.UUID) ([]domain.ProviderAccountBalance, error) {
