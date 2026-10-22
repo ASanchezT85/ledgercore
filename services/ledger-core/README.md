@@ -112,6 +112,7 @@ Los montos viajan como string de int64 en unidades mínimas
 | `LEDGERCORE_AUTO_MIGRATE` | `true` = aplica migraciones goose al arrancar |
 | `LEDGERCORE_STALE_SWEEP_INTERVAL` | Cada cuánto se buscan movimientos abiertos más tiempo que el `stale_movement_after` de su libro y se publica `ledger.movement.stale` una vez por movimiento (default `5m`, [ADR-019](../../docs/adr/ADR-019-staged-movements.md) §8) |
 | `LEDGERCORE_BACKING_CHECK_INTERVAL` | Cada cuánto se revisa el respaldo de los fondos de clientes en cada libro con cuentas de proveedor y se publica `ledger.provider_backing.broken` por cada descuadre (default `5m`, [ADR-020](../../docs/adr/ADR-020-one-wallet-provider-exposure.md)) |
+| `LEDGERCORE_INTERCOMPANY_CHECK_INTERVAL` | Cada cuánto se revisa, por tenant con transferencias entre libros, que las cuentas due-to / due-from de cada transferencia eliminen por activo (reversas incluidas) y se publica `ledger.intercompany.checked` con las que no (default `10m`, [ADR-015](../../docs/adr/ADR-015-transfers-between-ledgers.md)) |
 | `LEDGERCORE_HOLD_SWEEP_INTERVAL` | Cada cuánto el barrido pasa a `expired` los holds vencidos (default `1m`, [ADR-016](../../docs/adr/ADR-016-hold-expiry.md)) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OpenTelemetry estándar; sin definir = no-op |
 

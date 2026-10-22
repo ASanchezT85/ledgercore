@@ -281,6 +281,17 @@ type Store interface {
 	// one database transaction (ADR-015). The bool result reports a replay.
 	CreateLedgerTransfer(ctx context.Context, t domain.LedgerTransfer) (domain.LedgerTransfer, bool, error)
 	GetLedgerTransfer(ctx context.Context, tenantID, id uuid.UUID) (domain.LedgerTransfer, error)
+	// ReverseLedgerTransfer reverses both sides of a transfer in one database
+	// transaction (6.22); amount, when set, reverses part of it. The bool
+	// reports an idempotent replay.
+	ReverseLedgerTransfer(ctx context.Context, tenantID, id uuid.UUID, idempotencyKey, reason, frozenOverride string, metadata map[string]string, amount *money.Amount, now time.Time) (domain.LedgerTransferReversal, bool, error)
+	// IntercompanyTenants lists, across tenants, those that have ledger
+	// transfers: the intercompany sweeper's work list.
+	IntercompanyTenants(ctx context.Context) ([]uuid.UUID, error)
+	// CheckIntercompany finds the tenant's transfers whose due accounts do not
+	// eliminate and writes one ledger.intercompany.checked event with them to
+	// the outbox, in one tenant transaction. It returns the breaks.
+	CheckIntercompany(ctx context.Context, tenantID uuid.UUID, now time.Time) ([]domain.IntercompanyBreak, error)
 
 	// OpenMovement stores a new movement (ADR-019), or returns the one already
 	// opened under the same idempotency key when the request matches. The bool

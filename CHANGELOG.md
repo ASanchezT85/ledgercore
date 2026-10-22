@@ -9,7 +9,7 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
-- **Provider conventions as data** (ledger-core, roadmap 6.6, I-16). Accounts
+- **Provider conventions as data** (ledger-core, roadmap 6.6, I-17). Accounts
   carry a stored `provider` (and `claim_provider` for a holder's frozen claim)
   instead of the code reading it from the name: `/provider-positions`,
   `/exposure`, the provider freeze and holds, the backing sweeper
@@ -71,6 +71,31 @@ breaking change; each one is listed here explicitly.
   `ledger.step_up_policy.update`. Signed requests with API credentials are
   never asked. The ledger view gains `step_up_thresholds`. The console asks
   for the code when a write is refused and retries it.
+
+- **Reversing a transfer between ledgers as a pair, and intercompany
+  verification** (ledger-core + reconciliation, roadmap 6.22,
+  [ADR-015](docs/adr/ADR-015-transfers-between-ledgers.md) amendment, invariant
+  I-16). `POST /v1/ledger-transfers/{id}/reverse` reverses both sides in one
+  call and one database transaction, keeping each `reverses` link, in full or
+  in part (`amount`, in the source side's asset; the target side is scaled by
+  the same proportion, 6.12); the sides' reversals are keyed `<key>/source` and
+  `<key>/target`, so a retry replays. **Behaviour change:** reversing one side
+  of a transfer with `POST /v1/transactions/{id}/reverse` used to be accepted
+  and left due-to / due-from apart for good; it is now refused with 422
+  `transfer_unbalanced` (migration `0042`: the deferred check of ADR-015 also
+  runs on reversals and counts the whole family of the transfer). Transfers
+  already broken before the migration are not rewritten; reversing their
+  remaining leg is allowed because it restores elimination. New periodic
+  check: every `LEDGERCORE_INTERCOMPANY_CHECK_INTERVAL` (default `10m`)
+  ledger-core publishes `ledger.intercompany.checked` per tenant with
+  transfers (new event, healthy or not, listing the transfers whose due
+  accounts do not eliminate per asset); tenants are found through
+  `intercompany_tenants()`, a `SECURITY DEFINER` function owned by
+  `ledgercore_maint`. Reconciliation consumes it (durable `recon-intercompany`),
+  opens a `critical` `intercompany_break` discrepancy on the tenant's system
+  source `ledger:intercompany` (one unresolved per transfer and asset, recon
+  migration `0014`) and closes it as `auto_resolved` when a later check no
+  longer lists it.
 
 - **Console: reconciliation on the real service** (console, roadmap 7.11,
   slice 7). With a session, `/reconciliation` shows the per-source report
