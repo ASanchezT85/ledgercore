@@ -9,6 +9,18 @@ breaking change; each one is listed here explicitly.
 
 ### Security (7.10)
 
+- **Authentication events are audited and anomalies raise alerts** (7.10 step 5,
+  identity). Every refused signed request now leaves an audit row
+  (`signature.rejected`, with its error code and address; under the credential's
+  tenant when the key id names one, else under the nil tenant and never with the
+  claimed key). New append-only `security_alerts` rows, tenant-scoped, are
+  raised for a credential's first use (`credential_first_use`), a use from an
+  address it never had (`credential_new_ip`) and 20 refusals from one address or
+  one credential inside 5 minutes (`rejection_burst`); each is also a
+  `security alert` log line. `GET /v1/security-alerts` (owners and admins) lists
+  them. Accepted requests are not one row each: only the first request from a
+  new address is. Migration `0011_security_monitoring.sql`.
+
 - **Rate limits per address and per credential in the shared middleware** (7.10
   step 4). Every request counts against its client address (50/s, burst 100) and,
   once authenticated, against its principal (100/s, burst 200); an address that

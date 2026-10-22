@@ -33,6 +33,7 @@ validen tokens con `libs/go/ident.RequireAuth`. Decisión: [ADR-021](../../docs/
 | `POST /v1/auth/invitations/accept` | Consola | `{token, password}`: fija la contraseña y activa al usuario. |
 | `POST /v1/auth/password/forgot` · `/reset` | Consola | Pide el email de reset (siempre `202`) · fija la contraseña con el token. |
 | `GET /v1/users` · `POST /v1/users/invitations` · `PATCH /v1/users/{id}` | Sesión (+ CSRF) | Lista, invita y cambia rol/estado. Solo `owner` y `admin`. |
+| `GET /v1/security-alerts` | Sesión | Últimas alertas de seguridad del tenant (owner y admin). |
 | `GET /.well-known/jwks.json` | Pública | JWKS con las claves públicas activas (OKP/Ed25519). |
 | `GET /healthz` | Pública | Liveness. |
 | `GET /readyz` | Pública | Readiness (ping a Postgres). |
@@ -102,6 +103,19 @@ Es la credencial de las integraciones ([ADR-023](../../docs/adr/ADR-023-signed-r
   salto que no sea un proxy confiable. Lo que el cliente escribió a la izquierda
   nunca se lee. Sin la variable no se confía en la cabecera. Los JWT de usuarios
   de consola no pasan por esta lista.
+- **Auditoría y alertas (7.10).** Cada petición firmada rechazada deja una fila
+  en `audit_log` (`signature.rejected`, con el código y la IP; bajo el tenant de
+  la credencial si la llave existe, y si no bajo el tenant nulo y sin guardar la
+  llave reclamada). Las peticiones aceptadas no son una fila cada una: solo la
+  primera desde una IP nueva (`api_credential.first_use` / `.new_ip`, en una
+  tabla `credential_ips`, con una caché en memoria para no escribir por
+  petición). De ahí salen filas `security_alerts` (append-only, por tenant):
+  `credential_first_use`, `credential_new_ip` y `rejection_burst` (20 rechazos
+  de una IP o de una credencial en 5 min, avisado una vez, con contadores por
+  ventana que se purgan al día). Cada alerta es además una línea de log
+  `security alert`. `GET /v1/security-alerts` las lista (owner y admin). Las
+  alertas sin tenant (ráfaga de llaves desconocidas) solo las ve el operador en
+  la base. El canal externo (email, Slack) llega con 7.9.
 - Los vectores normativos del canonical están en
   `contracts/test-vectors/request-signatures.json`; el código en `libs/go/reqsig`.
 

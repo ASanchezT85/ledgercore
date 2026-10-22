@@ -29,6 +29,7 @@ type CredentialPort interface {
 	Revoke(ctx context.Context, tenantID, id uuid.UUID) error
 	UpdateIPAllowlist(ctx context.Context, tenantID, id uuid.UUID, cidrs *[]string, mode string) (domain.APICredential, error)
 	ListIPEvents(ctx context.Context, tenantID, id uuid.UUID) ([]domain.IPEvent, error)
+	ListSecurityAlerts(ctx context.Context, tenantID uuid.UUID) ([]domain.SecurityAlert, error)
 	Verify(ctx context.Context, in reqsig.VerifyRequest) (reqsig.VerifyResponse, error)
 }
 
@@ -52,6 +53,7 @@ func (s *Server) registerCredentials(mux *http.ServeMux) {
 		mux.Handle("DELETE /v1/api-credentials/{id}", s.session(s.handleRevokeCredential))
 		mux.Handle("PUT /v1/api-credentials/{id}/ip-allowlist", s.session(s.handleUpdateIPAllowlist))
 		mux.Handle("GET /v1/api-credentials/{id}/ip-events", s.session(s.handleListIPEvents))
+		mux.Handle("GET /v1/security-alerts", s.session(s.handleListSecurityAlerts))
 	}
 	// Bootstrap and incident response (admin token).
 	mux.Handle("POST /v1/tenants/{id}/api-credentials", s.admin(s.handleAdminCreateCredential))
@@ -292,6 +294,36 @@ func (s *Server) handleListIPEvents(w http.ResponseWriter, r *http.Request, au a
 	out := make([]ipEventResponse, 0, len(events))
 	for _, e := range events {
 		out = append(out, ipEventResponse{IP: e.IP, Outcome: e.Outcome, Hits: e.Hits, FirstSeenAt: e.FirstSeenAt, LastSeenAt: e.LastSeenAt})
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": out})
+}
+
+type securityAlertResponse struct {
+	ID           int64          `json:"id"`
+	OccurredAt   time.Time      `json:"occurred_at"`
+	Kind         string         `json:"kind"`     // credential_first_use | credential_new_ip | rejection_burst
+	Severity     string         `json:"severity"` // info | warning | high
+	CredentialID *uuid.UUID     `json:"credential_id"`
+	ClientIP     string         `json:"client_ip"`
+	Details      map[string]any `json:"details"`
+}
+
+// handleListSecurityAlerts lists the tenant's latest alerts (at most 100),
+// newest first. Owners and admins only, like the credentials they are about.
+func (s *Server) handleListSecurityAlerts(w http.ResponseWriter, r *http.Request, au app.Authenticated) {
+	if !au.User.Role.CanManageCredentials() {
+		writeServiceError(w, r, app.ErrForbidden)
+		return
+	}
+	alerts, err := s.creds.ListSecurityAlerts(r.Context(), au.Tenant.ID)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	out := make([]securityAlertResponse, 0, len(alerts))
+	for _, a := range alerts {
+		out = append(out, securityAlertResponse{ID: a.ID, OccurredAt: a.OccurredAt, Kind: a.Kind, Severity: a.Severity,
+			CredentialID: a.CredentialID, ClientIP: a.ClientIP, Details: a.Details})
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": out})
 }
