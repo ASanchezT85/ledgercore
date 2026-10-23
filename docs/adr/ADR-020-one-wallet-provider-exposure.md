@@ -229,6 +229,32 @@ is a per-currency coverage question, and under `by_provider` the balance is
 - Changing the rule while a loss is open (a provider frozen with claims
   outstanding) is refused with `409 conflict`.
 
+### 7. Closing a holder that still has money (shipped)
+
+Closing a wallet needs a zero balance (I-10b), which a holder inactive for
+years never has. With one wallet per holder there is no per-provider balance to
+split, so the close is a reclassification inside the holder, not a transfer
+out:
+
+- `POST /v1/accounts/{id}/close-holder` on the holder's parent account moves,
+  in **one** posted transaction, what every liability leaf holds (per asset) to
+  `liabilities:holder:<h>:dormant`, freezes that leaf (`mode: all`, with the
+  operator's `reason` and `case_ref`) and closes the emptied leaves. It is
+  refused whole for active holds or pending drafts, a negative leaf, a receivable
+  with a balance, or a leaf frozen on its own (a compliance freeze is never
+  bypassed).
+- The dormant leaf is a customer liability of the same holder, so
+  `/coverage` and the ledger-level backing check do not move. Under
+  `by_provider` the fold reads it as the holder's own bucket (`HolderOf` finds
+  `<h>` in the path), so each portion at each provider stays exactly where it
+  was; no provider-level check changes either. This is why the sweep does not
+  need one dormant account per provider: the split is derived (§2), not stored.
+- The holder's money stays the holder's and claimable: unfreeze the dormant leaf
+  and pay out with a normal movement. Whether and when unclaimed money escheats
+  to the state is law, not ledger: the ledger only makes it visible and
+  separate.
+- Inactive means no balance change in the holder's liability leaves for N days:
+  `GET /v1/ledgers/{id}/inactive-holders?days=N`. It lists; the operator decides.
 ## Options considered
 
 | | B: wallet split per provider | A: one wallet + derived exposure (chosen) |

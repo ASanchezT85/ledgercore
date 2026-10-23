@@ -58,6 +58,12 @@ func (poisonStore) ProviderCustody(context.Context, uuid.UUID, uuid.UUID, string
 func (poisonStore) OnboardAccounts(context.Context, uuid.UUID, uuid.UUID, []domain.Account) (r0 []app.OnboardedAccount, err error) {
 	return r0, errPoison
 }
+func (poisonStore) SweepHolder(context.Context, uuid.UUID, uuid.UUID, domain.FreezeChange, time.Time) (r0 app.DormantSweep, err error) {
+	return r0, errPoison
+}
+func (poisonStore) InactiveHolders(context.Context, uuid.UUID, uuid.UUID, time.Time, int) (r0 []app.InactiveHolder, err error) {
+	return r0, errPoison
+}
 func (poisonStore) FreezeProvider(context.Context, uuid.UUID, uuid.UUID, string, domain.FreezeChange, time.Time) (r0 []domain.Account, err error) {
 	return r0, errPoison
 }
