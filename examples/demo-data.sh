@@ -20,7 +20,7 @@
 #
 # A real deployment (the sandbox, or local compose through the gateway): pass an
 # API key and it is exchanged for a token at $API/v1/auth/token:
-#   API=https://ledgercore.sanchezavila.com API_KEY=lk_sandbox_... bash examples/demo-data.sh
+#   API=https://ledgercore-api.sanchezavila.com API_KEY=lk_sandbox_... bash examples/demo-data.sh
 #
 # Requires: curl, python3.
 
