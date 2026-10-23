@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copyright 2025-2026 Alexander J. Sánchez T.
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: LicenseRef-Proprietary
 # Daily journal anchor (docs/ledger-hash-chain.md): the head of every ledger of the
 # tenants in ANCHOR_TENANTS, kept on the server and copied to the write-only B2 bucket.
 set -euo pipefail

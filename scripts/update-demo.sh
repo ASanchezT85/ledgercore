@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copyright 2025-2026 Alexander J. Sánchez T.
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: LicenseRef-Proprietary
 
 # Update the hosted demo in one line: pull main, rebuild, restart, smoke test.
 # Runs ON the server, from anywhere (it cds to the checkout it lives in):

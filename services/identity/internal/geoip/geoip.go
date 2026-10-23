@@ -1,5 +1,5 @@
 // Copyright 2025-2026 Alexander J. Sánchez T.
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: LicenseRef-Proprietary
 
 // Package geoip maps a client IP to an ISO 3166-1 country from a local IPinfo
 // Lite MMDB file (roadmap 7.8). There is no network call at request time, and

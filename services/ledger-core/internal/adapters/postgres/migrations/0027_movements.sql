@@ -1,5 +1,5 @@
 -- Copyright 2025-2026 Alexander J. Sánchez T.
--- SPDX-License-Identifier: FSL-1.1-ALv2
+-- SPDX-License-Identifier: LicenseRef-Proprietary
 
 -- +goose Up
 -- Staged movements, step 1 (ADR-019, roadmap 6.36): the movement object and the
