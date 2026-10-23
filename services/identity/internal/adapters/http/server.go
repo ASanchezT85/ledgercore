@@ -52,6 +52,9 @@ type Server struct {
 	adminToken string
 	auth       AuthPort // nil disables the console-user endpoints
 	trustXFF   bool
+	// consoleToken lets the console's server report the client address
+	// (LEDGERCORE_CONSOLE_TOKEN); empty never reads it.
+	consoleToken string
 
 	onboarding    OnboardingPort   // nil disables signup and verification (7.4)
 	backoffice    BackOfficePort   // nil disables the review desk (7.5)
@@ -119,9 +122,9 @@ func (s *Server) Handler() http.Handler {
 		"GET /v1/backoffice/accounts": {"status", "limit"},
 	}))
 	// Browser clients (the console) call token issuance cross-origin; the
-	// shared dev CORS middleware answers preflights and mirrors the origin,
-	// matching ledger-core and reconciliation.
-	h = httpx.CORSDev(h)
+	// shared CORS middleware answers preflights for the allowed origins,
+	// matching the other services.
+	h = httpx.CORS(h)
 	h = httpx.Logger(h)
 	h = httpx.RequestID(h)
 	h = httpx.Recover(h)

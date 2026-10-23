@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 // Package httpx contains the HTTP building blocks shared by every service:
-// middlewares (request id, panic recovery, structured logging, dev CORS),
+// middlewares (request id, panic recovery, structured logging, CORS),
 // JSON helpers with the platform error contract, and keyset pagination
 // cursors.
 package httpx
@@ -18,6 +18,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -126,19 +128,36 @@ func Logger(next http.Handler) http.Handler {
 	})
 }
 
-// ---- CORS (dev) ---------------------------------------------------------------
+// ---- CORS ----------------------------------------------------------------------
 
-// CORSDev is a permissive CORS middleware for local development only.
-// Production traffic goes through the gateway, which owns CORS there.
-func CORSDev(next http.Handler) http.Handler {
+// EnvCORSOrigins lists the browser origins allowed to call the API,
+// comma-separated (e.g. https://ledgercore-console.vercel.app). Empty mirrors
+// any origin, which only local development should run with.
+const EnvCORSOrigins = "LEDGERCORE_CORS_ORIGINS"
+
+// CORS answers browser preflights for the origins in LEDGERCORE_CORS_ORIGINS
+// (any origin when unset). The API authenticates with bearer tokens and
+// signatures, never cookies, so credentialed requests are not allowed.
+func CORS(next http.Handler) http.Handler {
+	var allowed []string
+	for _, o := range strings.Split(os.Getenv(EnvCORSOrigins), ",") {
+		if o = strings.TrimRight(strings.TrimSpace(o), "/"); o != "" {
+			allowed = append(allowed, o)
+		}
+	}
+	return corsFor(next, allowed)
+}
+
+func corsFor(next http.Handler, allowed []string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
 		if origin != "" {
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Credentials", "true")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Tenant-Id, X-Request-Id, Idempotency-Key")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+			w.Header().Add("Vary", "Origin")
+			if len(allowed) == 0 || slices.Contains(allowed, origin) {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Tenant-Id, X-Request-Id, Idempotency-Key")
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+			}
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)

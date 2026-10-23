@@ -188,6 +188,6 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	// no Authorization header and would otherwise die with 401 before the
 	// CORS handler could answer them. The console is a cross-origin browser
 	// client in every deployment.
-	handler = httpx.CORSDev(handler)
+	handler = httpx.CORS(handler)
 	return httpx.SecurityHeaders(httpx.RequestID(httpx.Recover(httpx.Logger(handler))))
 }

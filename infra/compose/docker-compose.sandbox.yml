@@ -77,6 +77,8 @@ services:
       # No dashboard, no insecure API on a public host.
     environment:
       LEDGERCORE_DOMAIN: "${LEDGERCORE_DOMAIN:?set the public domain}"
+      # Optional: publishes the console-only routes (traefik-dynamic.sandbox.yml).
+      LEDGERCORE_CONSOLE_TOKEN: "${LEDGERCORE_CONSOLE_TOKEN:-}"
     ports: !override
       - "80:80"
       - "443:443"
@@ -94,6 +96,10 @@ services:
     restart: unless-stopped
     environment:
       LEDGERCORE_ENV: "sandbox-public"
+      # Browser origins allowed to call the API (the console). Defaults to this
+      # domain, where the console is served today; add the Vercel origin when
+      # the console moves there. Never empty here: empty allows any origin.
+      LEDGERCORE_CORS_ORIGINS: "${LEDGERCORE_CORS_ORIGINS:-https://${LEDGERCORE_DOMAIN:?set the public domain}}"
       # Roadmap 7.7: the gateway is the only way in, so the private ranges of the compose
       # network are the proxies whose X-Forwarded-For is believed when a credential has an
       # IP allow-list. Narrow it to the gateway's subnet if you know it.
@@ -110,6 +116,7 @@ services:
     restart: unless-stopped
     environment:
       LEDGERCORE_ENV: "sandbox-public"
+      LEDGERCORE_CORS_ORIGINS: "${LEDGERCORE_CORS_ORIGINS:-https://${LEDGERCORE_DOMAIN:?set the public domain}}"
       LEDGERCORE_AUTH_DISABLED: "false"
       LEDGERCORE_ADMIN_TOKEN: "${LEDGERCORE_ADMIN_TOKEN:?set a strong admin token (openssl rand -hex 32)}"
       LEDGERCORE_MASTER_KEY: "${LEDGERCORE_MASTER_KEY:?set the signing-key master key (openssl rand -hex 32)}"
@@ -122,6 +129,9 @@ services:
       # X-Forwarded-For with the real client IP) and the console (which forwards
       # it), so the login lockout can key on it.
       LEDGERCORE_TRUST_FORWARDED_FOR: "true"
+      # Shared with the console's server: lets it report the browser address
+      # from outside the compose network (Vercel). Empty: never read.
+      LEDGERCORE_CONSOLE_TOKEN: "${LEDGERCORE_CONSOLE_TOKEN:-}"
       # Public account signup (7.4) stays OFF on the demo: its verification codes
       # only go to the log until SMTP/SMS providers exist. Opt in explicitly.
       LEDGERCORE_ONBOARDING: "${LEDGERCORE_ONBOARDING:-false}"
@@ -132,6 +142,7 @@ services:
     restart: unless-stopped
     environment:
       LEDGERCORE_ENV: "sandbox-public"
+      LEDGERCORE_CORS_ORIGINS: "${LEDGERCORE_CORS_ORIGINS:-https://${LEDGERCORE_DOMAIN:?set the public domain}}"
       # Roadmap 7.7: the gateway is the only way in, so the private ranges of the compose
       # network are the proxies whose X-Forwarded-For is believed when a credential has an
       # IP allow-list. Narrow it to the gateway's subnet if you know it.
@@ -151,6 +162,7 @@ services:
     restart: unless-stopped
     environment:
       LEDGERCORE_ENV: "sandbox-public"
+      LEDGERCORE_CORS_ORIGINS: "${LEDGERCORE_CORS_ORIGINS:-https://${LEDGERCORE_DOMAIN:?set the public domain}}"
       # Roadmap 7.7: the gateway is the only way in, so the private ranges of the compose
       # network are the proxies whose X-Forwarded-For is believed when a credential has an
       # IP allow-list. Narrow it to the gateway's subnet if you know it.
@@ -175,6 +187,7 @@ services:
       NEXT_PUBLIC_API_URL: "https://${LEDGERCORE_DOMAIN:?set the public domain}"
       # The console's server calls identity's session endpoints directly.
       LEDGERCORE_IDENTITY_URL: "http://identity:8082"
+      LEDGERCORE_CONSOLE_TOKEN: "${LEDGERCORE_CONSOLE_TOKEN:-}"
     ports: !override []
 
   # Profile `obs` (update-demo.sh adds it when LEDGERCORE_OBS=1). Grafana is

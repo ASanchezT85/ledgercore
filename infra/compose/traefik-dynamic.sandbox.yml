@@ -18,8 +18,46 @@ http:
         average: 5
         period: 1m
         burst: 3
+    # Console traffic (below) arrives from a few console-server addresses
+    # (Vercel), so it is limited per browser: the address the console reports
+    # in X-Ledgercore-Client-Ip, trusted only behind the console token.
+    ratelimit-console:
+      rateLimit:
+        average: 20
+        burst: 40
+        sourceCriterion:
+          requestHeaderName: X-Ledgercore-Client-Ip
+    ratelimit-console-signup:
+      rateLimit:
+        average: 5
+        period: 1m
+        burst: 3
+        sourceCriterion:
+          requestHeaderName: X-Ledgercore-Client-Ip
 
   routers:
+{{ if env "LEDGERCORE_CONSOLE_TOKEN" }}
+    # The console's server, wherever it runs, reaches identity here with the
+    # shared LEDGERCORE_CONSOLE_TOKEN. Only with it are its own routes
+    # (api-credentials, onboarding, back office) published; the session
+    # cookie and CSRF still guard every one of them.
+    console-signup:
+      entryPoints: [websecure]
+      rule: 'Host(`{{ env "LEDGERCORE_DOMAIN" }}`) && Header(`X-Ledgercore-Console-Token`, `{{ env "LEDGERCORE_CONSOLE_TOKEN" }}`) && PathPrefix(`/v1/sandbox/signups`)'
+      priority: 310
+      middlewares: [ratelimit-console-signup]
+      service: identity
+      tls:
+        certResolver: letsencrypt
+    console-identity:
+      entryPoints: [websecure]
+      rule: 'Host(`{{ env "LEDGERCORE_DOMAIN" }}`) && Header(`X-Ledgercore-Console-Token`, `{{ env "LEDGERCORE_CONSOLE_TOKEN" }}`) && (PathPrefix(`/v1/auth`) || PathPrefix(`/v1/users`) || PathPrefix(`/v1/api-credentials`) || PathPrefix(`/v1/onboarding`) || PathPrefix(`/v1/backoffice`) || PathPrefix(`/v1/sandbox`))'
+      priority: 300
+      middlewares: [ratelimit-console]
+      service: identity
+      tls:
+        certResolver: letsencrypt
+{{ end }}
     sandbox-signup:
       entryPoints: [websecure]
       rule: 'Host(`{{ env "LEDGERCORE_DOMAIN" }}`) && PathPrefix(`/v1/sandbox/signups`)'

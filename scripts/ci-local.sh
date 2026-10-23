@@ -245,6 +245,13 @@ role_separation() {
 { wait_pg "$RS_CT" && role_separation; } 2>&1 | tee -a "$LOG"
 [ "${PIPESTATUS[0]}" -eq 0 ] || fail=1
 
+# The console reaches money only through the API (audit 2026-10-22): a database
+# driver in its dependencies is a red gate, not a review comment.
+say "console has no database driver"
+if grep -nE '"(pg|postgres|mysql2?|@prisma/client|prisma|drizzle-orm|knex|kysely)"[[:space:]]*:' apps/console/package.json | tee -a "$LOG"; then
+  echo "::DB-DRIVER apps/console must talk to the API, never to the database" | tee -a "$LOG"; fail=1
+else echo "ok: no database driver" | tee -a "$LOG"; fi
+
 say "web build (apps/console)"
 # The downloads (Postman collection and environment, signing vectors) are
 # committed; --check fails when the contracts moved and they did not, and

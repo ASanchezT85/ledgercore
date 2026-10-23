@@ -214,3 +214,33 @@ func TestRevokeAPIKeyHandler(t *testing.T) {
 		t.Errorf("missing key: status %d, want 404", rec.Code)
 	}
 }
+
+func TestClientIPConsoleToken(t *testing.T) {
+	s := (&Server{}).WithConsoleToken("secret")
+	cases := []struct {
+		name, token, ip, want string
+	}{
+		{"token and address", "secret", "203.0.113.7", "203.0.113.7"},
+		{"wrong token", "guess", "203.0.113.7", "192.0.2.1"},
+		{"no token", "", "203.0.113.7", "192.0.2.1"},
+		{"garbage address", "secret", "not-an-ip", "192.0.2.1"},
+	}
+	for _, c := range cases {
+		r := httptest.NewRequest(http.MethodPost, "/v1/auth/login", nil)
+		r.RemoteAddr = "192.0.2.1:4000"
+		if c.token != "" {
+			r.Header.Set(ConsoleTokenHeader, c.token)
+		}
+		r.Header.Set(ClientIPHeader, c.ip)
+		if got := s.clientIP(r); got != c.want {
+			t.Errorf("%s: clientIP = %q, want %q", c.name, got, c.want)
+		}
+	}
+	// Without a configured secret the header is never read, never read.
+	r := httptest.NewRequest(http.MethodPost, "/v1/auth/login", nil)
+	r.RemoteAddr = "192.0.2.1:4000"
+	r.Header.Set(ClientIPHeader, "203.0.113.7")
+	if got := (&Server{}).clientIP(r); got != "192.0.2.1" {
+		t.Errorf("no secret configured: clientIP = %q", got)
+	}
+}

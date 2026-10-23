@@ -210,3 +210,44 @@ func TestSecurityHeaders(t *testing.T) {
 		}
 	}
 }
+
+func TestCORS(t *testing.T) {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	allowed := "https://ledgercore-console.vercel.app"
+	cases := []struct {
+		name, origin, method string
+		allowed              []string
+		wantACAO             string
+		wantStatus           int
+	}{
+		{"listed origin", allowed, http.MethodGet, []string{allowed}, allowed, http.StatusOK},
+		{"listed preflight", allowed, http.MethodOptions, []string{allowed}, allowed, http.StatusNoContent},
+		{"foreign origin", "https://evil.example", http.MethodGet, []string{allowed}, "", http.StatusOK},
+		{"foreign preflight", "https://evil.example", http.MethodOptions, []string{allowed}, "", http.StatusNoContent},
+		{"dev mirrors any origin", "http://localhost:3000", http.MethodGet, nil, "http://localhost:3000", http.StatusOK},
+	}
+	for _, c := range cases {
+		req := httptest.NewRequest(c.method, "/v1/ledgers", nil)
+		req.Header.Set("Origin", c.origin)
+		rec := httptest.NewRecorder()
+		corsFor(ok, c.allowed).ServeHTTP(rec, req)
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); got != c.wantACAO {
+			t.Errorf("%s: Allow-Origin = %q, want %q", c.name, got, c.wantACAO)
+		}
+		if rec.Header().Get("Access-Control-Allow-Credentials") != "" {
+			t.Errorf("%s: credentials must never be allowed", c.name)
+		}
+		if rec.Code != c.wantStatus {
+			t.Errorf("%s: status = %d, want %d", c.name, rec.Code, c.wantStatus)
+		}
+	}
+
+	t.Setenv(EnvCORSOrigins, " "+allowed+"/ , https://other.example")
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Origin", allowed)
+	rec := httptest.NewRecorder()
+	CORS(ok).ServeHTTP(rec, req)
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != allowed {
+		t.Errorf("env list: Allow-Origin = %q, want %q", got, allowed)
+	}
+}
