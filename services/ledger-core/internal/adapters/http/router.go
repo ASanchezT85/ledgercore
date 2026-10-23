@@ -29,6 +29,11 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	read := ident.RequireScope(ident.ScopeLedgerRead)
 	writeScope := ident.RequireScope(ident.ScopeLedgerWrite)
 	write := func(next http.Handler) http.Handler { return writeScope(stepUpGate(next)) }
+	// post gates the routes that only book money; ledger:write implies it, so a
+	// deposit-only key (ledger:post) cannot touch policies, accounts, periods,
+	// freezes, reversals or approvals.
+	postScope := ident.RequireScope(ident.ScopeLedgerPost)
+	post := func(next http.Handler) http.Handler { return postScope(stepUpGate(next)) }
 
 	api := http.NewServeMux()
 
@@ -68,10 +73,10 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("GET /v1/accounts/{id}/entries", read(http.HandlerFunc(h.listEntries)))
 
 	// Transactions.
-	api.Handle("POST /v1/transactions", write(http.HandlerFunc(h.createTransaction)))
+	api.Handle("POST /v1/transactions", post(http.HandlerFunc(h.createTransaction)))
 	api.Handle("GET /v1/transactions", read(http.HandlerFunc(h.listTransactions)))
 	api.Handle("GET /v1/transactions/{id}", read(http.HandlerFunc(h.getTransaction)))
-	api.Handle("POST /v1/transactions/{id}/post", write(http.HandlerFunc(h.postTransaction)))
+	api.Handle("POST /v1/transactions/{id}/post", post(http.HandlerFunc(h.postTransaction)))
 	api.Handle("POST /v1/transactions/{id}/discard", write(http.HandlerFunc(h.discardTransaction)))
 	api.Handle("POST /v1/transactions/{id}/reverse", write(http.HandlerFunc(h.reverseTransaction)))
 
@@ -93,7 +98,7 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	// FX quotes and posting groups (ADR-013).
 	api.Handle("POST /v1/fx-quotes", write(http.HandlerFunc(h.createFXQuote)))
 	api.Handle("GET /v1/fx-quotes/{id}", read(http.HandlerFunc(h.getFXQuote)))
-	api.Handle("POST /v1/posting-groups", write(http.HandlerFunc(h.createPostingGroup)))
+	api.Handle("POST /v1/posting-groups", post(http.HandlerFunc(h.createPostingGroup)))
 	api.Handle("GET /v1/posting-groups/{id}", read(http.HandlerFunc(h.getPostingGroup)))
 	// Posting group requests (maker-checker for large batches, 6.32).
 	api.Handle("POST /v1/posting-group-requests", write(http.HandlerFunc(h.createPostingGroupRequest)))
@@ -107,7 +112,7 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("POST /v1/posting-rules", write(http.HandlerFunc(h.createPostingRule)))
 	api.Handle("GET /v1/posting-rules", read(http.HandlerFunc(h.listPostingRules)))
 	api.Handle("GET /v1/posting-rules/{id}", read(http.HandlerFunc(h.getPostingRule)))
-	api.Handle("POST /v1/posting-events", write(http.HandlerFunc(h.createPostingEvent)))
+	api.Handle("POST /v1/posting-events", post(http.HandlerFunc(h.createPostingEvent)))
 	api.Handle("GET /v1/posting-events/{id}", read(http.HandlerFunc(h.getPostingEvent)))
 
 	// Transfers between ledgers (ADR-015): one transaction per ledger, correlated.
@@ -116,18 +121,18 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("POST /v1/ledger-transfers/{id}/reverse", write(http.HandlerFunc(h.reverseLedgerTransfer)))
 
 	// Staged movements (ADR-019): one operation from open to a terminal status.
-	api.Handle("POST /v1/movements", write(http.HandlerFunc(h.openMovement)))
+	api.Handle("POST /v1/movements", post(http.HandlerFunc(h.openMovement)))
 	api.Handle("GET /v1/movements", read(http.HandlerFunc(h.listMovements)))
 	api.Handle("GET /v1/movements/summary", read(http.HandlerFunc(h.summarizeMovements)))
 	api.Handle("GET /v1/movements/{id}", read(http.HandlerFunc(h.getMovement)))
-	api.Handle("POST /v1/movements/{id}/close", write(http.HandlerFunc(h.closeMovement)))
+	api.Handle("POST /v1/movements/{id}/close", post(http.HandlerFunc(h.closeMovement)))
 
 	// Holds.
-	api.Handle("POST /v1/holds", write(http.HandlerFunc(h.createHold)))
+	api.Handle("POST /v1/holds", post(http.HandlerFunc(h.createHold)))
 	api.Handle("GET /v1/holds/{id}", read(http.HandlerFunc(h.getHold)))
-	api.Handle("POST /v1/holds/{id}/capture", write(http.HandlerFunc(h.captureHold)))
-	api.Handle("POST /v1/holds/{id}/release", write(http.HandlerFunc(h.releaseHold)))
-	api.Handle("POST /v1/holds/{id}/extend", write(http.HandlerFunc(h.extendHold)))
+	api.Handle("POST /v1/holds/{id}/capture", post(http.HandlerFunc(h.captureHold)))
+	api.Handle("POST /v1/holds/{id}/release", post(http.HandlerFunc(h.releaseHold)))
+	api.Handle("POST /v1/holds/{id}/extend", post(http.HandlerFunc(h.extendHold)))
 
 	// Audit trail (hash chain, roadmap 6.35).
 	api.Handle("GET /v1/audit-log", read(http.HandlerFunc(h.listAuditLog)))

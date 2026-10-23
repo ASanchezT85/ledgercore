@@ -357,3 +357,17 @@ func TestNeedsStepUp(t *testing.T) {
 		}
 	}
 }
+
+func TestHasScopePostImpliedByWrite(t *testing.T) {
+	for scopes, want := range map[string]bool{
+		"ledger:post": true, "ledger:write": true, "ledger:read": false, "reconciliation:write": false, "*": true,
+	} {
+		if got := (Claims{Scopes: []string{scopes}}).HasScope(ScopeLedgerPost); got != want {
+			t.Errorf("%s HasScope(ledger:post) = %v, want %v", scopes, got, want)
+		}
+	}
+	// The implication is one way: a deposit-only key is not a writer.
+	if (Claims{Scopes: []string{ScopeLedgerPost}}).HasScope(ScopeLedgerWrite) {
+		t.Error("ledger:post must not satisfy ledger:write")
+	}
+}

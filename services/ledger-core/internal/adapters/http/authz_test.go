@@ -487,3 +487,56 @@ func TestLedgerAuthorization(t *testing.T) {
 		}
 	})
 }
+
+// TestLedgerPostScope: ledger:post is the deposit-only key. It books money and
+// nothing else; ledger:write (every existing key) keeps both.
+func TestLedgerPostScope(t *testing.T) {
+	handler, mint := newAuthzHarness(t)
+	aud := ident.DefaultAudiences()
+	call := func(method, path, token string) int {
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	id := uuid.NewString()
+	posting := []string{"/v1/transactions", "/v1/transactions/" + id + "/post", "/v1/movements", "/v1/movements/" + id + "/close",
+		"/v1/holds", "/v1/holds/" + id + "/capture", "/v1/holds/" + id + "/release", "/v1/holds/" + id + "/extend",
+		"/v1/posting-events", "/v1/posting-groups"}
+	other := []struct{ method, path string }{
+		{http.MethodPost, "/v1/ledgers"}, {http.MethodPost, "/v1/accounts"}, {http.MethodPatch, "/v1/accounts/" + id},
+		{http.MethodPost, "/v1/accounts/" + id + "/freeze"}, {http.MethodPut, "/v1/ledgers/" + id + "/movement-policy"},
+		{http.MethodPost, "/v1/periods"}, {http.MethodPost, "/v1/transactions/" + id + "/reverse"},
+		{http.MethodPost, "/v1/transactions/" + id + "/discard"}, {http.MethodPost, "/v1/adjustment-requests/" + id + "/approve"},
+		{http.MethodPost, "/v1/ledger-transfers"}, {http.MethodGet, "/v1/ledgers"}, {http.MethodGet, "/v1/transactions"},
+	}
+
+	post := mint([]string{ident.ScopeLedgerPost}, aud)
+	for _, path := range posting {
+		if code := call(http.MethodPost, path, post); code == http.StatusUnauthorized || code == http.StatusForbidden {
+			t.Errorf("POST %s with ledger:post = %d, want it to clear auth", path, code)
+		}
+	}
+	for _, o := range other {
+		if code := call(o.method, o.path, post); code != http.StatusForbidden {
+			t.Errorf("%s %s with ledger:post = %d, want 403", o.method, o.path, code)
+		}
+	}
+
+	write := mint([]string{ident.ScopeLedgerWrite}, aud)
+	for _, path := range posting {
+		if code := call(http.MethodPost, path, write); code == http.StatusUnauthorized || code == http.StatusForbidden {
+			t.Errorf("POST %s with ledger:write = %d, want it to clear auth (existing keys unchanged)", path, code)
+		}
+	}
+	read := mint([]string{ident.ScopeLedgerRead}, aud)
+	for _, path := range posting {
+		if code := call(http.MethodPost, path, read); code != http.StatusForbidden {
+			t.Errorf("POST %s with ledger:read = %d, want 403", path, code)
+		}
+	}
+	if code := call(http.MethodGet, "/v1/ledgers", read); code == http.StatusForbidden {
+		t.Errorf("GET /v1/ledgers with ledger:read = 403, want 200-class")
+	}
+}

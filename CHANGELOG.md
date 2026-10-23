@@ -17,6 +17,14 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Deposit-only API keys** (roadmap scenario "permisos de API keys"). New scope
+  `ledger:post`: a credential created with it can book money (transactions and
+  their `/post`, movements, holds, posting events and groups) and nothing else
+  — no policies, accounts, periods, freezes, reversals or approvals. A
+  read-only auditor key was already `ledger:read` alone. `ledger:write`
+  implies `ledger:post`, so every existing key and the default scopes behave as
+  before; no migration. One `RequireScope` per route group, not per handler.
+  Console parity: the scope picker of ledgercore-console needs the new value.
 - **Closing a holder that still has money** (ledger-core, roadmap scenario
   "inactive wallets"). `POST /v1/accounts/{id}/close-holder` on a holder's
   parent account moves, in one posted transaction, what every liability leaf

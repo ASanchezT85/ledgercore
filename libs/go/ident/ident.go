@@ -46,6 +46,11 @@ const (
 
 	ScopeLedgerRead  = "ledger:read"
 	ScopeLedgerWrite = "ledger:write"
+	// ScopeLedgerPost is the narrow half of ledger:write: it lets a key book
+	// money (transactions, movements, holds, posting events and groups) and
+	// nothing else — no policies, accounts, periods, freezes, reversals or
+	// approvals. ledger:write implies it, so every existing key keeps working.
+	ScopeLedgerPost = "ledger:post"
 	// ScopeLedgerFrozenOverride lets a request record a movement on a frozen
 	// account (frozen_override). Never part of DefaultScopes: a key gets it
 	// only when it is asked for by name.
@@ -55,10 +60,10 @@ const (
 	// auto-approval rule can approve (6.20). Never part of DefaultScopes and
 	// never granted to a user.
 	ScopeLedgerReconSource = "ledger:reconciliation_source"
-	ScopeReconRead            = "reconciliation:read"
-	ScopeReconWrite           = "reconciliation:write"
-	ScopeWebhooksRead         = "webhooks:read"
-	ScopeWebhooksWrite        = "webhooks:write"
+	ScopeReconRead         = "reconciliation:read"
+	ScopeReconWrite        = "reconciliation:write"
+	ScopeWebhooksRead      = "webhooks:read"
+	ScopeWebhooksWrite     = "webhooks:write"
 )
 
 // Service audiences. A token issued by identity carries every service
@@ -119,10 +124,11 @@ func (c Claims) NeedsStepUp(now time.Time) bool {
 }
 
 // HasScope reports whether the token carries the given scope. The wildcard
-// scope "*" (dev auth-disabled mode only) satisfies any check.
+// scope "*" (dev auth-disabled mode only) satisfies any check, and
+// ledger:write satisfies ledger:post.
 func (c Claims) HasScope(scope string) bool {
 	for _, s := range c.Scopes {
-		if s == scope || s == ScopeWildcard {
+		if s == scope || s == ScopeWildcard || (scope == ScopeLedgerPost && s == ScopeLedgerWrite) {
 			return true
 		}
 	}
