@@ -18,12 +18,12 @@
 # Against a real deployment (JWT auth, like the public sandbox), pass an API key
 # and it is exchanged for a token at $API/v1/auth/token; every request then
 # sends Authorization: Bearer instead of X-Tenant-Id:
-#   API=https://ledgercore.sanchezavila.com API_KEY=lk_sandbox_... bash examples/golden-scenarios.sh
+#   API=https://ledgercore-api.sanchezavila.com API_KEY=lk_sandbox_... bash examples/golden-scenarios.sh
 #
 # No key? SIGNUP=1 creates a throwaway sandbox tenant first (POST
 # /v1/sandbox/signups, one signup per email ever, so the email carries a
 # timestamp) and uses its key:
-#   API=https://ledgercore.sanchezavila.com SIGNUP=1 bash examples/golden-scenarios.sh
+#   API=https://ledgercore-api.sanchezavila.com SIGNUP=1 bash examples/golden-scenarios.sh
 #
 # In token mode scenarios that cannot run on a public sandbox print
 # "SKIP <name>: <reason>" (F fires 40 parallel requests, over the gateway's

@@ -14,6 +14,10 @@ breaking change; each one is listed here explicitly.
   prorated per provider and a payment split across providers always balance to
   the cent, and where the odd cent lands (the net, the per-item sum, or a
   declared rounding account). No behaviour change.
+- **Optional legacy domain on the sandbox gateway.** `LEDGERCORE_LEGACY_DOMAIN`
+  makes every route answer on a previous domain too, so the API can move to a
+  new host (the demo moves to `ledgercore-api.sanchezavila.com`) without
+  breaking old links, scripts or SDK configs.
 - **Passkeys (WebAuthn) as a second 2FA method** (identity + console, roadmap
   decision D2). A user adds as many passkeys as they like (up to 10) from their
   profile, proving a fresh TOTP code first, and revokes them one by one. A
