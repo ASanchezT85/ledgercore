@@ -1,5 +1,5 @@
 // Copyright 2025-2026 Alexander J. Sánchez T.
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: LicenseRef-Proprietary
 
 // Package testauthn is a software WebAuthn authenticator (ES256, "none"
 // attestation) for the passkey tests. It is only imported from _test files.

@@ -1,5 +1,5 @@
 // Copyright 2025-2026 Alexander J. Sánchez T.
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: LicenseRef-Proprietary
 
 // Package reqsig is the request-signature scheme of ADR-023: the canonical
 // string, the HMAC, and the wire types of the verification call between a

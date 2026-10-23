@@ -7,6 +7,14 @@ breaking change; each one is listed here explicitly.
 
 ## [Unreleased]
 
+### Changed
+
+- **Licence: FSL-1.1-ALv2 → proprietary, all rights reserved.** LedgerCore is
+  sold as a hosted service and the repository is private. `LICENSE`, `NOTICE`,
+  the README and every source header (`LicenseRef-Proprietary`) say so.
+  Releases already published keep their licences (v0.1.0 and earlier
+  Apache-2.0, v0.2.0–v0.3.0 FSL-1.1-ALv2); the SDKs under `sdks/` stay MIT.
+
 ### Added
 
 - **Deposit-only API keys** (roadmap scenario "permisos de API keys"). New scope
@@ -17,6 +25,18 @@ breaking change; each one is listed here explicitly.
   implies `ledger:post`, so every existing key and the default scopes behave as
   before; no migration. One `RequireScope` per route group, not per handler.
   Console parity: the scope picker of ledgercore-console needs the new value.
+- **Closing a holder that still has money** (ledger-core, roadmap scenario
+  "inactive wallets"). `POST /v1/accounts/{id}/close-holder` on a holder's
+  parent account moves, in one posted transaction, what every liability leaf
+  holds (per asset) to `liabilities:holder:<h>:dormant`, freezes that leaf with
+  the operator's reason and closes the emptied leaves; `PATCH` still refuses a
+  close with balance. The money stays the holder's own customer liability, so
+  coverage, the provider backing check and the holder's per-provider portions
+  under `by_provider` do not change (ADR-020 §7). Refused whole for holds,
+  drafts, a negative or receivable leaf, or a frozen leaf; a retry is a no-op;
+  audited as `holder.sweep`. `GET /v1/ledgers/{id}/inactive-holders?days=N`
+  lists holders with money and no balance change for N days, oldest first. No
+  migration.
 - **Rounding recipes for posting rules** (roadmap scenario "percentage fees
   and rounding"). Tests and an ADR-027 note pin that a percentage fee, a fee
   prorated per provider and a payment split across providers always balance to
@@ -26,6 +46,17 @@ breaking change; each one is listed here explicitly.
   makes every route answer on a previous domain too, so the API can move to a
   new host (the demo moves to `ledgercore-api.sanchezavila.com`) without
   breaking old links, scripts or SDK configs.
+- **Webhook delivery sequence and replay** (webhooks, roadmap "events out of
+  order, repeated or lost"). Every delivery now has a per-subscription,
+  gapless, monotonic `sequence` (assigned at fan-out under a row lock, so it
+  follows commit order and a NATS duplicate never consumes a number), sent as
+  `X-LedgerCore-Sequence` and returned in `GET /v1/webhook-deliveries`. That
+  listing takes `after_sequence` (with `subscription_id`) to return what a
+  receiver missed, oldest first, any status, payload included. A manual retry
+  keeps the event id and the sequence. Migration `0007` backfills history and
+  recreates `claim_due_deliveries` (infra grants re-apply ownership). The
+  client contract (dedupe by event id, order by sequence, fill a gap, balances
+  re-read from the ledger) is in `docs/webhooks-client-contract.md`.
 - **Passkeys (WebAuthn) as a second 2FA method** (identity + console, roadmap
   decision D2). A user adds as many passkeys as they like (up to 10) from their
   profile, proving a fresh TOTP code first, and revokes them one by one. A

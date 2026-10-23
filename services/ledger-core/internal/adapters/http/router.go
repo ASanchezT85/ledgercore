@@ -1,5 +1,5 @@
 // Copyright 2025-2026 Alexander J. Sánchez T.
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: LicenseRef-Proprietary
 
 package httpapi
 
@@ -62,6 +62,8 @@ func NewRouter(svc *app.Service, dbPing func(context.Context) error, jwksURL str
 	api.Handle("PATCH /v1/accounts/{id}", write(http.HandlerFunc(h.updateAccount)))
 	api.Handle("POST /v1/accounts/{id}/freeze", write(h.changeFreeze((*app.Service).FreezeAccount)))
 	api.Handle("POST /v1/accounts/{id}/unfreeze", write(h.changeFreeze((*app.Service).UnfreezeAccount)))
+	api.Handle("POST /v1/accounts/{id}/close-holder", write(http.HandlerFunc(h.closeHolder)))
+	api.Handle("GET /v1/ledgers/{id}/inactive-holders", read(http.HandlerFunc(h.inactiveHolders)))
 	api.Handle("POST /v1/ledgers/{id}/holders", write(http.HandlerFunc(h.onboardHolder)))
 	api.Handle("POST /v1/ledgers/{id}/providers", write(http.HandlerFunc(h.onboardProvider)))
 	api.Handle("POST /v1/ledgers/{id}/providers/{provider}/freeze", write(h.changeProviderFreeze((*app.Service).FreezeProvider)))

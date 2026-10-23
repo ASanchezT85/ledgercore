@@ -1,5 +1,5 @@
 -- Copyright 2025-2026 Alexander J. Sánchez T.
--- SPDX-License-Identifier: FSL-1.1-ALv2
+-- SPDX-License-Identifier: LicenseRef-Proprietary
 
 -- Privileges of the read-only role ledgercore_reader (run by the `migrate`
 -- one-shot as the migrator, after grants.sql). Idempotent: every run resets the

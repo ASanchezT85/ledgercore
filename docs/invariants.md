@@ -634,6 +634,21 @@ moved (it is capped at what each wallet leaf has free of holds). Tests:
 `TestFreezeProviderUnderPoolMovesNothing`,
 `TestTraceClaimKeepsTheFrozenProvidersPortion`.
 
+**Closing a holder that has money.** `PATCH` keeps refusing a close with
+balance. `POST /v1/accounts/{id}/close-holder` (ADR-020 §7) is the way out for a
+holder: under the ledger `FOR UPDATE` and the holder's rows `FOR UPDATE` in id
+order, one posted transaction (reference `dormant_sweep:<holder id>`) moves each
+liability leaf's balance, per asset, to `liabilities:holder:<h>:dormant`, a
+customer liability of the same holder; that leaf is frozen and the emptied
+leaves are closed with the emptiness check of `PATCH`, all or nothing. Because
+the money stays in the holder's own customer liabilities, `/coverage`, the
+provider backing check and (under `by_provider`) the holder's portion at each
+provider are the same before and after. A repeat finds the leaves closed and
+moves nothing. `GET /v1/ledgers/{id}/inactive-holders?days=N` lists the
+candidates. Tests: `TestSweepHolderClosesWithBalanceAcrossProviders`,
+`TestSweepHolderRefusals`, `TestSweepHolderRefusesAReceivable`,
+`TestInactiveHolders`.
+
 **Traced exposure under `by_provider` (6.3).** The provider × holder matrix of
 a `by_provider` ledger is a read-time fold (`domain.TraceExposure`, ADR-020 §2)
 and is never stored, so it cannot drift from the postings. Two properties hold
@@ -1099,10 +1114,26 @@ with `ledgers FOR UPDATE`; `accounts_tenant_ledger_path_key` uniqueness backs it
 
 **Tests:** `TestOnboardHolderAndProvider`, `TestHolderAndProviderAccounts`.
 
+## I-19 · A webhook sequence is gapless per subscription and a duplicate never consumes one
+
+Every delivery of a subscription gets `sequence = previous + 1`, assigned at
+fan-out in the same transaction as the delivery insert, under a row lock on the
+subscription. So the sequences of a subscription are exactly 1..N in commit
+order, a NATS redelivery of an event already queued inserts nothing and takes
+no number, and a retry (automatic or manual) keeps the event id and the
+sequence. A receiver can therefore dedupe by event id, order by sequence, and
+treat any jump as a gap to fill with `after_sequence`
+([client contract](webhooks-client-contract.md)).
+
+**Enforced by:** App and DB (`InsertPending` single statement; unique
+`deliveries_subscription_sequence_idx`).
+
+**Tests:** `TestDeliverySequenceAndReplay`, `TestAfterSequenceNeedsSubscriptionAndAnInteger`.
+
 ## What is deliberately *not* an invariant
 
 - **Exactly-once webhook delivery.** At-least-once, always.
-- **Event ordering.** NATS consumers are idempotent; they do not assume order.
+- **Event ordering.** Delivery is unordered; consumers are idempotent and receivers reorder with the per-subscription sequence (I-19).
 - **A stable error code when an input is wrong in several ways at once.**
   Validation returns on the first problem it meets, so a payload that is both
   negative and overflowing may report either. It is always *rejected* — that

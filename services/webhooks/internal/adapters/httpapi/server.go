@@ -1,5 +1,5 @@
 // Copyright 2025-2026 Alexander J. Sánchez T.
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: LicenseRef-Proprietary
 
 // Package httpapi exposes the webhooks management REST API plus the health
 // endpoints, following the platform conventions: stdlib ServeMux with method
@@ -54,7 +54,7 @@ func NewHandler(svc *app.Service, pool *pgxpool.Pool, cfg config.Config) http.Ha
 	// here is a 400 validation_failed (a route absent from the map takes none).
 	strict := httpx.StrictQuery(api, map[string][]string{
 		"GET /v1/webhook-subscriptions": httpx.WithPage(),
-		"GET /v1/webhook-deliveries":    httpx.WithPage("status", "subscription_id"),
+		"GET /v1/webhook-deliveries":    httpx.WithPage("status", "subscription_id", "after_sequence"),
 	})
 
 	auth := ident.RequireAuthConfig(ident.AuthConfig{

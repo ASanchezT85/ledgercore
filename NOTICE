@@ -1,12 +1,9 @@
-LedgerCore — Copyright 2025-2026 Alexander J. Sánchez T.
+LedgerCore — Copyright 2025-2026 Alexander J. Sánchez T. All rights reserved.
 
 Designed and built by Alexander J. Sánchez T.
-https://github.com/ASanchezT85
 
-This product includes software developed by Alexander J. Sánchez T.
-Licensed under the Functional Source License, Version 1.1, ALv2 Future License
-(FSL-1.1-ALv2, see LICENSE): each version becomes available under the Apache
-License, Version 2.0 on the second anniversary of its release. Version 0.1.0
-and earlier were released under the Apache License, Version 2.0 and remain so.
-The SDKs under sdks/ are licensed under the MIT License. Redistributions must
-retain this NOTICE file and the copyright notices.
+Proprietary and confidential (see LICENSE). Versions after v0.3.0 are not
+licensed for use, copying or redistribution without a written agreement.
+Version 0.1.0 and earlier were released under the Apache License, Version 2.0,
+and v0.2.0 through v0.3.0 under FSL-1.1-ALv2; those releases keep their
+licenses. The SDKs under sdks/ are licensed under the MIT License.

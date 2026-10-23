@@ -1,5 +1,5 @@
 // Copyright 2025-2026 Alexander J. Sánchez T.
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: LicenseRef-Proprietary
 
 // Package dispatcher is the delivery worker: it leases due deliveries from
 // the store, POSTs the signed event envelope to the subscriber endpoint and
@@ -17,6 +17,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -160,6 +161,7 @@ func Send(ctx context.Context, client *http.Client, c domain.ClaimedDelivery) (i
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-LedgerCore-Event-Id", c.EventID.String())
 	req.Header.Set("X-LedgerCore-Event-Type", c.EventType)
+	req.Header.Set("X-LedgerCore-Sequence", strconv.FormatInt(c.Sequence, 10))
 	// During a secret rotation the header carries one v1 entry per secret
 	// (new first, then the still-valid previous one), so the receiver can
 	// verify with either.

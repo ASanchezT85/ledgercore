@@ -1,5 +1,5 @@
 // Copyright 2025-2026 Alexander J. Sánchez T.
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: LicenseRef-Proprietary
 
 package httpapi
 
@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -58,6 +59,7 @@ type deliveryDTO struct {
 	LastError      *string         `json:"last_error"`
 	CreatedAt      time.Time       `json:"created_at"`
 	DeliveredAt    *time.Time      `json:"delivered_at"`
+	Sequence       int64           `json:"sequence"`
 }
 
 func toDeliveryDTO(d domain.Delivery) deliveryDTO {
@@ -74,6 +76,7 @@ func toDeliveryDTO(d domain.Delivery) deliveryDTO {
 		LastError:      d.LastError,
 		CreatedAt:      d.CreatedAt,
 		DeliveredAt:    d.DeliveredAt,
+		Sequence:       d.Sequence,
 	}
 }
 
@@ -259,6 +262,14 @@ func (s *server) listDeliveries(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		filter.SubscriptionID = &subID
+	}
+	if raw := q.Get("after_sequence"); raw != "" {
+		seq, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || seq < 0 {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeValidationFailed, "after_sequence must be a non-negative integer")
+			return
+		}
+		filter.AfterSequence = &seq
 	}
 	page, ok := httpx.ParsePage(w, r)
 	if !ok {

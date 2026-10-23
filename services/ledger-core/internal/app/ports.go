@@ -1,5 +1,5 @@
 // Copyright 2025-2026 Alexander J. Sánchez T.
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: LicenseRef-Proprietary
 
 package app
 
@@ -152,6 +152,12 @@ type Store interface {
 	// locks and with the same audit and events as FreezeSubtree (6.26). A
 	// provider with no accounts is ErrNotFound.
 	FreezeProvider(ctx context.Context, tenantID, ledgerID uuid.UUID, provider string, c domain.FreezeChange, now time.Time) ([]domain.Account, error)
+	// SweepHolder closes the holder whose parent account is id, moving what its
+	// liability leaves hold to its dormant leaf in one transaction (ADR-020 §7).
+	SweepHolder(ctx context.Context, tenantID, id uuid.UUID, c domain.FreezeChange, now time.Time) (DormantSweep, error)
+	// InactiveHolders lists holders of the ledger with money whose balances have
+	// not changed since before, oldest first, at most limit.
+	InactiveHolders(ctx context.Context, tenantID, ledgerID uuid.UUID, before time.Time, limit int) ([]InactiveHolder, error)
 	// ProviderCustody returns the one leaf, customer-class, liquid asset account
 	// that identifies the provider (6.4): ErrNotFound with none, ErrInvalidState
 	// with more than one.

@@ -56,6 +56,7 @@ Cada POST lleva:
 |---|---|
 | `Content-Type` | `application/json` |
 | `X-LedgerCore-Event-Id` | UUID del evento (clave de deduplicación) |
+| `X-LedgerCore-Sequence` | número por suscripción, sin huecos (orden y detección de huecos; ver `docs/webhooks-client-contract.md`) |
 | `X-LedgerCore-Event-Type` | p. ej. `ledger.transaction.posted` |
 | `X-LedgerCore-Signature` | `t=<unix>,v1=<hex hmac-sha256(secret, t + "." + body)>` |
 

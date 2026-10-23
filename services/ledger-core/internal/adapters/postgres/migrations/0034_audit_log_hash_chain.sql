@@ -1,5 +1,5 @@
 -- Copyright 2025-2026 Alexander J. Sánchez T.
--- SPDX-License-Identifier: FSL-1.1-ALv2
+-- SPDX-License-Identifier: LicenseRef-Proprietary
 
 -- +goose Up
 -- Hash chain over audit_log (roadmap 6.35), one chain per tenant, same idea as

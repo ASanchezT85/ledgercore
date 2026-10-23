@@ -1,5 +1,5 @@
 // Copyright 2025-2026 Alexander J. Sánchez T.
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: LicenseRef-Proprietary
 
 package postgres
 
@@ -287,5 +287,112 @@ func TestRepoEndToEnd(t *testing.T) {
 	}
 	if _, err := repo.Requeue(ctx, tenantID, deliveryID); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("delivered must not requeue, got %v", err)
+	}
+}
+
+// A receiver sees duplicates, out-of-order arrivals and losses. The sequence
+// (gapless per subscription, never consumed by a duplicate) plus the replay
+// listing is what lets it dedupe, reorder and recover.
+func TestDeliverySequenceAndReplay(t *testing.T) {
+	pool := testPool(t)
+	repo := NewRepo(pool, nil)
+	ctx := context.Background()
+	tenantID := uuid.New()
+
+	mkSub := func() uuid.UUID {
+		sub := domain.Subscription{
+			ID: uuid.New(), TenantID: tenantID, URL: "https://client.example.com/hooks",
+			Secret: "lcwh_sequencetestsecret0000000000", EventTypes: []string{"*"},
+			Active: true, CreatedAt: time.Now().UTC(),
+		}
+		if err := repo.Create(ctx, sub); err != nil {
+			t.Fatalf("create subscription: %v", err)
+		}
+		return sub.ID
+	}
+	subA, subB := mkSub(), mkSub()
+	enqueue := func(subID, eventID uuid.UUID) {
+		now := time.Now().UTC()
+		d := domain.Delivery{
+			ID: uuid.New(), TenantID: tenantID, SubscriptionID: subID, EventID: eventID,
+			EventType: "ledger.transaction.posted", Payload: json.RawMessage(`{"type":"ledger.transaction.posted"}`),
+			Status: domain.StatusPending, NextAttemptAt: now, CreatedAt: now,
+		}
+		if err := repo.InsertPending(ctx, tenantID, []domain.Delivery{d}); err != nil {
+			t.Fatalf("insert pending: %v", err)
+		}
+	}
+	list := func(subID uuid.UUID, after int64) []domain.Delivery {
+		got, next, err := repo.ListDeliveries(ctx, tenantID, app.DeliveryFilter{SubscriptionID: &subID, AfterSequence: &after, Limit: 100})
+		if err != nil || next != "" {
+			t.Fatalf("replay after %d: next=%q err=%v", after, next, err)
+		}
+		return got
+	}
+
+	// Five events; the second is redelivered by NATS (duplicate) and must not
+	// leave a hole in the sequence.
+	ev := make([]uuid.UUID, 5)
+	for i := range ev {
+		ev[i] = uuid.New()
+	}
+	enqueue(subA, ev[0])
+	enqueue(subA, ev[1])
+	enqueue(subA, ev[1]) // duplicate
+	enqueue(subA, ev[2])
+	enqueue(subA, ev[3])
+	enqueue(subA, ev[4])
+	enqueue(subB, ev[0]) // another subscription counts on its own
+
+	all := list(subA, 0)
+	if len(all) != 5 {
+		t.Fatalf("want 5 deliveries after a duplicate, got %d", len(all))
+	}
+	for i, d := range all {
+		if d.Sequence != int64(i+1) || d.EventID != ev[i] {
+			t.Fatalf("delivery %d: sequence %d event %s, want %d %s", i, d.Sequence, d.EventID, i+1, ev[i])
+		}
+	}
+	if b := list(subB, 0); len(b) != 1 || b[0].Sequence != 1 {
+		t.Fatalf("subscription B must number from 1, got %+v", b)
+	}
+
+	// Missed then recovered: the receiver last saw sequence 2, event 3 died on
+	// the wire. Replay after 2 returns 3, 4, 5 oldest first, payload included.
+	for _, d := range all {
+		if d.Sequence == 3 {
+			if err := repo.MarkFailed(ctx, tenantID, d.ID, 5, nil, "boom", time.Now().UTC(), true); err != nil {
+				t.Fatalf("mark dead: %v", err)
+			}
+		}
+	}
+	rest := list(subA, 2)
+	if len(rest) != 3 || rest[0].Sequence != 3 || rest[2].Sequence != 5 || rest[0].Status != domain.StatusDead || len(rest[0].Payload) == 0 {
+		t.Fatalf("replay after 2 must return the dead event 3 first, got %+v", rest)
+	}
+	if got := list(subA, 5); len(got) != 0 {
+		t.Fatalf("nothing is newer than the last sequence, got %d", len(got))
+	}
+
+	// Redelivery keeps identity: same event id and sequence, so the receiver
+	// dedupes it or slots it into place.
+	again, err := repo.Requeue(ctx, tenantID, rest[0].ID)
+	if err != nil || again.Sequence != 3 || again.EventID != ev[2] {
+		t.Fatalf("requeue must keep sequence and event id: %+v err=%v", again, err)
+	}
+
+	// The claim hands the sequence to the dispatcher (X-LedgerCore-Sequence).
+	claimed, err := repo.ClaimDue(ctx, 100, time.Minute)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	seen := map[uuid.UUID]int64{}
+	for _, c := range claimed {
+		seen[c.EventID] = c.Sequence
+	}
+	for i, id := range ev {
+		if i != 1 && i != 0 && seen[id] != int64(i+1) {
+			t.Fatalf("claimed sequence for event %d = %d, want %d", i, seen[id], i+1)
+		}
 	}
 }

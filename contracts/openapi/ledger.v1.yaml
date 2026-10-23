@@ -20,8 +20,10 @@ info:
     approvals and transfers answer 403). `ledger:write` implies `ledger:post`.
   contact:
     name: LedgerCore Platform Team
-    url: https://github.com/ASanchezT85/ledgercore
+    url: https://ledgercore-console.vercel.app
 servers:
+  - url: https://ledgercore-api.sanchezavila.com
+    description: Hosted LedgerCore (sandbox and production credentials)
   - url: http://localhost:8081
     description: Local development (direct)
   - url: http://localhost:8080
@@ -356,7 +358,7 @@ paths:
       tags: [Ledgers]
       summary: Choose how a provider's loss is shared
       description: |
-        Sets the ledger's `loss_allocation` ([ADR-020](https://github.com/ASanchezT85/ledgercore/blob/main/docs/adr/ADR-020-one-wallet-provider-exposure.md)
+        Sets the ledger's `loss_allocation` (ADR-020
         §6), the rule that says whose money is lost when a provider fails:
 
         - `pro_rata_pool`: the loss is shared over every holder's balance, pro
@@ -409,7 +411,7 @@ paths:
       tags: [Ledgers, Movements]
       summary: Flag movements that stay open too long
       description: |
-        Sets the ledger's `stale_movement_after` ([ADR-019](https://github.com/ASanchezT85/ledgercore/blob/main/docs/adr/ADR-019-staged-movements.md)
+        Sets the ledger's `stale_movement_after` (ADR-019
         §8): how long a movement may stay open (not terminal) before it is
         stale. A duration in Go syntax (`"720h"` for 30 days, `"90m"`), whole
         seconds, from `1m` to `87600h`; `null` turns the check off, which is
@@ -464,7 +466,7 @@ paths:
       tags: [Ledgers]
       summary: Ask console users for a fresh second factor above an amount
       description: |
-        Sets the ledger's `step_up_thresholds` ([ADR-030](https://github.com/ASanchezT85/ledgercore/blob/main/docs/adr/ADR-030-step-up-by-amount.md)):
+        Sets the ledger's `step_up_thresholds` (ADR-030):
         per asset, the gross amount in minor units (the sum of the
         transaction's debits in that asset) at or above which a **console
         user** must hold a step-up elevation to post. It applies to every
@@ -512,13 +514,49 @@ paths:
         '403': { $ref: '#/components/responses/StepUpRequired' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /v1/ledgers/{id}/inactive-holders:
+    get:
+      operationId: listInactiveHolders
+      tags: [Ledgers, Reports]
+      summary: Holders with money and no movement for N days
+      description: |
+        The candidates for `POST /v1/accounts/{id}/close-holder`. A holder is
+        listed when its liability leaves (`liabilities:holder:<h>:<leaf>`, closed
+        ones, the dormant leaf and provider claims left out) hold money in some
+        asset and none of their balances has changed for at least `days` days
+        (a posting or a hold counts as movement). Oldest activity first; a
+        holder already swept is not listed. Requires the `ledger:read` scope.
+      parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
+        - $ref: '#/components/parameters/ResourceId'
+        - name: days
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1, maximum: 3650 }
+        - name: limit
+          in: query
+          required: false
+          description: At most this many holders (default 100, maximum 500). There is no cursor; sweep the oldest and ask again.
+          schema: { type: integer, minimum: 1, maximum: 500 }
+      responses:
+        '200':
+          description: Inactive holders, oldest activity first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InactiveHolderList'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
   /v1/ledgers/{id}/provider-exposure:
     get:
       operationId: getLedgerProviderExposure
       tags: [Ledgers, Reports]
       summary: What each provider holds, and whether customer funds are backed
       description: |
-        The provider level of [ADR-020](https://github.com/ASanchezT85/ledgercore/blob/main/docs/adr/ADR-020-one-wallet-provider-exposure.md)
+        The provider level of ADR-020
         §2, per provider and asset. It needs no `loss_allocation`, so it always
         works. An account belongs to a provider when `metadata.provider` names
         it or its path has a `provider` segment followed by the name
@@ -599,7 +637,7 @@ paths:
       tags: [Ledgers, Reports]
       summary: Provider × holder matrix under the ledger's loss rule
       description: |
-        Whose money sits at which provider ([ADR-020](https://github.com/ASanchezT85/ledgercore/blob/main/docs/adr/ADR-020-one-wallet-provider-exposure.md)
+        Whose money sits at which provider (ADR-020
         §2), computed on read under the ledger's `loss_allocation`, never
         stored. It replaces N × M calls to read one wallet per provider.
 
@@ -1315,6 +1353,69 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /v1/accounts/{id}/close-holder:
+    post:
+      operationId: closeHolder
+      tags: [Accounts]
+      summary: Close a holder that still has money
+      description: |
+        Closes the holder whose **parent** account is `{id}`
+        (`liabilities:holder:<h>`) even when its wallets hold money, which
+        `PATCH /v1/accounts/{id}` refuses (ADR-020
+        §7). In one database transaction it moves what every liability leaf
+        holds, asset by asset, to `liabilities:holder:<h>:dormant` (created when
+        missing), freezes that leaf with the `reason` and `case_ref`, and closes
+        the emptied leaves. The money never leaves the holder's own customer
+        liabilities: `/coverage` and the provider backing check do not change,
+        and under `by_provider` the holder's portion at each provider moves with
+        it. To pay the holder out later, unfreeze the dormant leaf
+        (`POST /v1/accounts/{id}/unfreeze`) and move the money with a normal
+        transaction. Requires the `ledger:write` scope.
+
+        Refused whole, nothing moves: 409 `conflict` when a leaf has active
+        holds or pending drafts, is in the red, or is a receivable with a
+        balance (the holder owes the operator); 422 `account_inactive` when a
+        leaf is frozen (lift the freeze first, so a compliance freeze is never
+        bypassed); 400 when `{id}` is not a holder's parent account.
+
+        Naturally idempotent: a retry finds the leaves closed and answers 200
+        with `transaction_id: null` and nothing moved or closed. Audited as
+        `holder.sweep` (plus one `account.update` per closed leaf and the
+        `account.freeze` of the dormant leaf).
+      parameters:
+        - $ref: '#/components/parameters/SignatureApiKey'
+        - $ref: '#/components/parameters/SignatureTimestamp'
+        - $ref: '#/components/parameters/SignatureNonce'
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HolderClose'
+            examples:
+              inactive:
+                value:
+                  reason: Inactive for 24 months, closure notice sent
+                  case_ref: DORM-2026-031
+      responses:
+        '200':
+          description: What the call moved and closed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HolderCloseResult'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422':
+          description: A leaf is frozen (`account_inactive`); unfreeze the holder first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
   /v1/accounts/{id}/unfreeze:
     post:
       operationId: unfreezeAccount
@@ -1940,7 +2041,7 @@ paths:
           description: |
             `frozen_override` was sent and the token lacks the
             `ledger:frozen_override` scope (`forbidden`), or a console user
-            must step up first (`step_up_required`, [ADR-030](https://github.com/ASanchezT85/ledgercore/blob/main/docs/adr/ADR-030-step-up-by-amount.md)).
+            must step up first (`step_up_required`, ADR-030).
           content:
             application/json:
               schema:
@@ -2369,7 +2470,7 @@ paths:
           description: |
             `frozen_override` was sent and the token lacks the
             `ledger:frozen_override` scope (`forbidden`), or a console user
-            must step up first (`step_up_required`, [ADR-030](https://github.com/ASanchezT85/ledgercore/blob/main/docs/adr/ADR-030-step-up-by-amount.md)).
+            must step up first (`step_up_required`, ADR-030).
           content:
             application/json:
               schema:
@@ -5167,7 +5268,7 @@ components:
         `step_up_required`: the caller is a console user without a fresh
         second factor and this write posts, in some asset, at least the
         ledger's step-up threshold (`PUT /v1/ledgers/{id}/step-up-policy`,
-        [ADR-030](https://github.com/ASanchezT85/ledgercore/blob/main/docs/adr/ADR-030-step-up-by-amount.md)).
+        ADR-030).
         Nothing was written. Get an elevated token with identity's
         `POST /v1/auth/2fa/step-up` and retry with it. Signed requests with
         an API credential are never asked.
@@ -6070,6 +6171,74 @@ components:
                 required: [created]
                 properties:
                   created: { type: boolean }
+
+    HolderClose:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: Why the holder is closed (400 when missing or blank). Stored on the dormant leaf and in the audit log.
+        case_ref:
+          type: string
+          maxLength: 128
+          description: Optional case or ticket number.
+
+    HolderCloseResult:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [transaction_id, moved, closed, dormant]
+          properties:
+            transaction_id:
+              type: [string, 'null']
+              format: uuid
+              description: The posted transaction that moved the money; null when nothing moved.
+            moved:
+              type: array
+              items:
+                $ref: '#/components/schemas/Money'
+              description: Per asset, what went to the dormant leaf.
+            closed:
+              type: array
+              items:
+                $ref: '#/components/schemas/Account'
+              description: The leaves this call closed.
+            dormant:
+              description: The holder's dormant leaf, frozen, when it has one.
+              oneOf:
+                - $ref: '#/components/schemas/Account'
+                - type: 'null'
+
+    InactiveHolderList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            required: [holder, account_id, last_activity, balances]
+            properties:
+              holder:
+                type: string
+              account_id:
+                type: string
+                format: uuid
+                description: The holder's parent account, the `{id}` of close-holder.
+              last_activity:
+                type: string
+                format: date-time
+                description: Latest balance change across the holder's liability leaves.
+              balances:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Money'
 
     AccountSubtree:
       type: object
