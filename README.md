@@ -325,7 +325,7 @@ carries a fixed idempotency key, so rerunning it changes nothing.
 
 ```bash
 bash examples/demo-data.sh                                                    # local compose (X-Tenant-Id)
-API=https://ledgercore.sanchezavila.com API_KEY=lk_sandbox_... bash examples/demo-data.sh   # with an API key
+API=https://ledgercore-api.sanchezavila.com API_KEY=lk_sandbox_... bash examples/demo-data.sh   # with an API key
 ```
 
 ## Testing

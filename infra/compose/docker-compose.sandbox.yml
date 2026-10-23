@@ -81,6 +81,8 @@ services:
       # No dashboard, no insecure API on a public host.
     environment:
       LEDGERCORE_DOMAIN: "${LEDGERCORE_DOMAIN:?set the public domain}"
+      # Optional: a previous domain that keeps serving the same routes.
+      LEDGERCORE_LEGACY_DOMAIN: "${LEDGERCORE_LEGACY_DOMAIN:-}"
       # Publishes the console-only routes (traefik-dynamic.sandbox.yml).
       LEDGERCORE_CONSOLE_TOKEN: "${LEDGERCORE_CONSOLE_TOKEN:?set the console token shared with the console (openssl rand -hex 32)}"
       # Where a browser that opens the domain itself is sent.

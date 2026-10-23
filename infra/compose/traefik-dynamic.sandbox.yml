@@ -7,6 +7,10 @@
 #   - the host is taken from the LEDGERCORE_DOMAIN env var (this file is a
 #     Traefik Go template: the env function is evaluated at load time);
 #   - rate limits are the hardening gate for an internet-facing deploy.
+#   - LEDGERCORE_LEGACY_DOMAIN (optional) keeps a previous domain answering
+#     exactly like the current one, so old links and SDK configs keep working.
+{{ $host := print "Host(`" (env "LEDGERCORE_DOMAIN") "`)" }}
+{{ with env "LEDGERCORE_LEGACY_DOMAIN" }}{{ $host = print "(" $host " || Host(`" . "`))" }}{{ end }}
 http:
   middlewares:
     ratelimit-global:
@@ -47,7 +51,7 @@ http:
     # cookie and CSRF still guard every one of them.
     console-signup:
       entryPoints: [websecure]
-      rule: 'Host(`{{ env "LEDGERCORE_DOMAIN" }}`) && Header(`X-Ledgercore-Console-Token`, `{{ env "LEDGERCORE_CONSOLE_TOKEN" }}`) && PathPrefix(`/v1/sandbox/signups`)'
+      rule: '{{ $host }} && Header(`X-Ledgercore-Console-Token`, `{{ env "LEDGERCORE_CONSOLE_TOKEN" }}`) && PathPrefix(`/v1/sandbox/signups`)'
       priority: 310
       middlewares: [ratelimit-console-signup]
       service: identity
@@ -55,7 +59,7 @@ http:
         certResolver: letsencrypt
     console-identity:
       entryPoints: [websecure]
-      rule: 'Host(`{{ env "LEDGERCORE_DOMAIN" }}`) && Header(`X-Ledgercore-Console-Token`, `{{ env "LEDGERCORE_CONSOLE_TOKEN" }}`) && (PathPrefix(`/v1/auth`) || PathPrefix(`/v1/users`) || PathPrefix(`/v1/api-credentials`) || PathPrefix(`/v1/onboarding`) || PathPrefix(`/v1/backoffice`) || PathPrefix(`/v1/sandbox`))'
+      rule: '{{ $host }} && Header(`X-Ledgercore-Console-Token`, `{{ env "LEDGERCORE_CONSOLE_TOKEN" }}`) && (PathPrefix(`/v1/auth`) || PathPrefix(`/v1/users`) || PathPrefix(`/v1/api-credentials`) || PathPrefix(`/v1/onboarding`) || PathPrefix(`/v1/backoffice`) || PathPrefix(`/v1/sandbox`))'
       priority: 300
       middlewares: [ratelimit-console]
       service: identity
@@ -64,7 +68,7 @@ http:
 {{ end }}
     sandbox-signup:
       entryPoints: [websecure]
-      rule: 'Host(`{{ env "LEDGERCORE_DOMAIN" }}`) && PathPrefix(`/v1/sandbox/signups`)'
+      rule: '{{ $host }} && PathPrefix(`/v1/sandbox/signups`)'
       priority: 200
       middlewares: [ratelimit-signup]
       service: identity
@@ -75,7 +79,7 @@ http:
     # fall to ledger-core and answer like any unknown route (401 / 404).
     identity:
       entryPoints: [websecure]
-      rule: 'Host(`{{ env "LEDGERCORE_DOMAIN" }}`) && (PathPrefix(`/v1/auth`) || PathPrefix(`/v1/users`) || PathPrefix(`/v1/sandbox`) || PathPrefix(`/.well-known`))'
+      rule: '{{ $host }} && (PathPrefix(`/v1/auth`) || PathPrefix(`/v1/users`) || PathPrefix(`/v1/sandbox`) || PathPrefix(`/.well-known`))'
       priority: 100
       middlewares: [ratelimit-global]
       service: identity
@@ -83,7 +87,7 @@ http:
         certResolver: letsencrypt
     reconciliation:
       entryPoints: [websecure]
-      rule: 'Host(`{{ env "LEDGERCORE_DOMAIN" }}`) && PathPrefix(`/v1/reconciliation`)'
+      rule: '{{ $host }} && PathPrefix(`/v1/reconciliation`)'
       priority: 100
       middlewares: [ratelimit-global]
       service: reconciliation
@@ -91,7 +95,7 @@ http:
         certResolver: letsencrypt
     webhooks:
       entryPoints: [websecure]
-      rule: 'Host(`{{ env "LEDGERCORE_DOMAIN" }}`) && (PathPrefix(`/v1/webhook-subscriptions`) || PathPrefix(`/v1/webhook-deliveries`))'
+      rule: '{{ $host }} && (PathPrefix(`/v1/webhook-subscriptions`) || PathPrefix(`/v1/webhook-deliveries`))'
       priority: 100
       middlewares: [ratelimit-global]
       service: webhooks
@@ -102,7 +106,7 @@ http:
     # /v1/accounts and /v1/transactions to Next.js, which answered 404 HTML.
     ledger-core:
       entryPoints: [websecure]
-      rule: 'Host(`{{ env "LEDGERCORE_DOMAIN" }}`) && PathPrefix(`/v1`)'
+      rule: '{{ $host }} && PathPrefix(`/v1`)'
       priority: 50
       middlewares: [ratelimit-global]
       service: ledger-core
@@ -112,7 +116,7 @@ http:
     # other path on this domain is sent there, path and query kept.
     console-redirect:
       entryPoints: [websecure]
-      rule: 'Host(`{{ env "LEDGERCORE_DOMAIN" }}`)'
+      rule: '{{ $host }}'
       priority: 1
       middlewares: [ratelimit-global, to-console]
       service: noop@internal
