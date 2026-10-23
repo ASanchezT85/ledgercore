@@ -9,6 +9,11 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Rounding recipes for posting rules** (roadmap scenario "percentage fees
+  and rounding"). Tests and an ADR-027 note pin that a percentage fee, a fee
+  prorated per provider and a payment split across providers always balance to
+  the cent, and where the odd cent lands (the net, the per-item sum, or a
+  declared rounding account). No behaviour change.
 - **Optional legacy domain on the sandbox gateway.** `LEDGERCORE_LEGACY_DOMAIN`
   makes every route answer on a previous domain too, so the API can move to a
   new host (the demo moves to `ledgercore-api.sanchezavila.com`) without
