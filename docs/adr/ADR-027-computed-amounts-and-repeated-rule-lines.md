@@ -90,3 +90,22 @@ computed by the client and supplied as an amount.
   remainder.
 - (−) A large list multiplies postings; the 1000-posting cap is the same as for
   raw transactions, and bigger batches are 6.32's.
+
+## Rounding recipes (percentage fees, prorating, splitting)
+
+Pinned by `rules_rounding_test.go`; no engine change was needed. Every recipe
+keeps the entry balanced to the cent and says where the odd cent goes.
+
+- **Percentage fee (e.g. 2.9 %).** `fee = mul(gross, rounding)`, then
+  `net = sub(gross, fee)`. The rounding mode picks the fee; the net takes
+  whatever is left, so `fee + net = gross` for every gross.
+- **One fee prorated across providers.** Compute `fee` per item (`each`). Each
+  item is rounded on its own, so the fee income is the sum of the rounded item
+  fees and may differ from the rounded fee of the total (3 × 0.50 at 2.9 %:
+  3 × 0.01 = 0.03, against 0.04 on 1.50). That is the rule: round per item.
+- **One payment split across providers.** The shares are supplied with the
+  event. Add `rounding = sub(total, providers.share)` and a `signed` line to a
+  declared account: a cent short is credited there, an overshoot debited, and
+  with no such line a split that does not add up is refused as unbalanced. The
+  ledger never invents a distribution; a rule that needs the total to match a
+  separately rounded figure declares where the difference lands.
