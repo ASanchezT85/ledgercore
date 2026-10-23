@@ -23,7 +23,6 @@ make down       # apagar (agrega -v a mano si quieres borrar el volumen de datos
 # Con PowerShell (Windows)
 .\scripts\dev.ps1                 # equivale a make dev
 .\scripts\dev.ps1 -Obs            # equivale a make dev-obs
-.\scripts\dev.ps1 -Web            # agrega la consola web (puerto 3000)
 .\scripts\dev.ps1 -Down           # apagar
 .\scripts\dev.ps1 -Down -Volumes  # apagar y borrar el volumen de Postgres
 ```
@@ -32,7 +31,7 @@ O directamente con compose:
 
 ```bash
 docker compose -f infra/compose/docker-compose.yml up -d --build
-docker compose -f infra/compose/docker-compose.yml --profile web --profile obs up -d --build
+docker compose -f infra/compose/docker-compose.yml --profile obs up -d --build
 ```
 
 ### Perfiles
@@ -40,7 +39,6 @@ docker compose -f infra/compose/docker-compose.yml --profile web --profile obs u
 | Perfil   | Qué agrega |
 |----------|------------|
 | *(base)* | postgres, nats, gateway (Traefik) y los servicios ledger-core, identity, reconciliation, webhooks |
-| `web`    | `console` — la consola Next.js en el puerto 3000 |
 | `obs`    | `otel-lgtm` — Grafana + Tempo + Loki + Mimir todo-en-uno; para exportar trazas define `OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-lgtm:4318` en los servicios (si no está definida, OTel queda en no-op) |
 
 ## Puertos
@@ -53,7 +51,6 @@ docker compose -f infra/compose/docker-compose.yml --profile web --profile obs u
 | identity           | 8082        | Acceso directo, sin gateway |
 | reconciliation     | 8083        | Acceso directo, sin gateway |
 | webhooks           | 8084        | Acceso directo, sin gateway |
-| console            | 3000        | Perfil `web` |
 | PostgreSQL 17      | 5432        | db `ledgercore` / user `ledgercore_app` / pass `ledgercore_dev` (solo dev) |
 | NATS               | 4222        | Monitor HTTP en 8222 |
 | Grafana (otel-lgtm)| 3100        | Perfil `obs`; OTLP en 4317 (gRPC) y 4318 (HTTP) |
@@ -162,5 +159,4 @@ Cada servicio expone `GET /healthz` (liveness) y `GET /readyz` (ping a Postgres)
 `.github/workflows/ci.yml` corre en cada push a `main` y en cada pull request:
 
 - **go** — matriz por módulo (`libs/go` y los cuatro servicios): `go build`, `go vet`, `go test`.
-- **web** — `pnpm install` + `pnpm build` de `apps/console` con Node 26.
 - **compose-validate** — `docker compose config -q` sobre este stack.

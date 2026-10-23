@@ -86,8 +86,9 @@ Run it before opening a pull request that touches Go or SQL.
 
 The OpenAPI documents in `contracts/openapi/` are the source of truth and are
 written before the handler. `v1` is additive-only: a breaking change is a new
-version, not an edit. If you change a contract, update the copy the console
-serves under `apps/console/public/openapi/` in the same pull request.
+version, not an edit. The console lives in its own repository
+(`ledgercore-console`): after a contract change, run its prebuild next to this
+checkout so it refreshes the copies it serves.
 
 ## Pull requests
 

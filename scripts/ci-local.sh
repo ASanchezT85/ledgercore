@@ -14,7 +14,7 @@
 #   LEDGERCORE_CI_PG_ADMIN_URL=postgres://postgres:postgres@localhost:5432/ledgercore \
 #     scripts/ci-local.sh               # use your own empty Postgres 17 instead of Docker
 #
-# Requires: go 1.26, node + npx + pnpm, git, Docker (daemon running). gitleaks
+# Requires: go 1.26, node + npx, git, Docker (daemon running). gitleaks
 # is used if installed, otherwise its Docker image. NO psql and NO goose CLI:
 # each service's Go TestMain provisions the real role model itself via pgx
 # (roles + schema + goose migrate as migrator + grants), then runs its
@@ -137,18 +137,6 @@ for f in contracts/openapi/*.yaml; do
   run npx --yes @redocly/cli@1 lint "$f" --format=stylish || fail=1
 done
 
-# Before the web build: the console prebuild rewrites these copies.
-say "OpenAPI anti-drift (contracts vs console copies)"
-for src in contracts/openapi/*.yaml; do
-  copy="apps/console/public/openapi/$(basename "$src")"
-  if [ ! -f "$copy" ]; then echo "::MISSING $copy" | tee -a "$LOG"; fail=1
-  elif ! diff -q "$src" "$copy" >/dev/null; then echo "::DRIFT $copy" | tee -a "$LOG"; fail=1
-  else echo "ok: $copy in sync" | tee -a "$LOG"; fi
-done
-for copy in apps/console/public/openapi/*.yaml; do
-  [ -f "contracts/openapi/$(basename "$copy")" ] || { echo "::ORPHAN $copy" | tee -a "$LOG"; fail=1; }
-done
-
 say "API portal leak guard (contracts, guides, downloads)"
 run node scripts/leak-guard.mjs --self-test || fail=1
 run node scripts/leak-guard.mjs || fail=1
@@ -172,6 +160,7 @@ say "docker compose config (base + sandbox overlay)"
   export LEDGERCORE_DOMAIN=sandbox.example.test LEDGERCORE_ACME_EMAIL=ops@example.test \
     LEDGERCORE_ADMIN_TOKEN=ci-dummy-admin-token LEDGERCORE_MASTER_KEY=ci-dummy-master-key \
     LEDGERCORE_INTERNAL_TOKEN=ci-dummy-internal-token \
+    LEDGERCORE_CONSOLE_TOKEN=ci-dummy-console-token LEDGERCORE_CONSOLE_URL=https://console.example.test \
     POSTGRES_PASSWORD=ci-dummy-postgres LEDGERCORE_MIGRATOR_PASSWORD=ci-dummy-migrator \
     LEDGERCORE_LEDGER_RT_PASSWORD=ci-dummy-ledger LEDGERCORE_IDENTITY_RT_PASSWORD=ci-dummy-identity \
     LEDGERCORE_RECON_RT_PASSWORD=ci-dummy-recon LEDGERCORE_WEBHOOKS_RT_PASSWORD=ci-dummy-webhooks
@@ -244,20 +233,6 @@ role_separation() {
 }
 { wait_pg "$RS_CT" && role_separation; } 2>&1 | tee -a "$LOG"
 [ "${PIPESTATUS[0]}" -eq 0 ] || fail=1
-
-# The console reaches money only through the API (audit 2026-10-22): a database
-# driver in its dependencies is a red gate, not a review comment.
-say "console has no database driver"
-if grep -nE '"(pg|postgres|mysql2?|@prisma/client|prisma|drizzle-orm|knex|kysely)"[[:space:]]*:' apps/console/package.json | tee -a "$LOG"; then
-  echo "::DB-DRIVER apps/console must talk to the API, never to the database" | tee -a "$LOG"; fail=1
-else echo "ok: no database driver" | tee -a "$LOG"; fi
-
-say "web build (apps/console)"
-# The downloads (Postman collection and environment, signing vectors) are
-# committed; --check fails when the contracts moved and they did not, and
-# replays the shared signing vectors against the Postman signer.
-( cd apps/console && run pnpm install --frozen-lockfile=false &&
-  run node scripts/build-downloads.mjs --check && run pnpm build ) || fail=1
 
 say "RESULT ($((SECONDS - START))s)"
 if [ "$fail" -eq 0 ]; then echo "GREEN — all gates passed. Evidence: $LOG" | tee -a "$LOG"

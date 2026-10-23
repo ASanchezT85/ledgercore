@@ -10,9 +10,10 @@ ssh root@<server> <checkout>/scripts/update-demo.sh
 that holds `infra/compose/.env`, and stops at the first failure:
 
 1. `git pull --ff-only origin main` (prints old → new SHA).
-2. `docker compose -f docker-compose.yml -f docker-compose.sandbox.yml --profile web up -d --build`,
-   then `restart gateway`.
-3. `/readyz` of ledger-core, identity, reconciliation and webhooks, called from the console
+2. `docker compose -f docker-compose.yml -f docker-compose.sandbox.yml up -d --build --remove-orphans`,
+   then `restart gateway`. The console is not here: it deploys from its own repository
+   (`ledgercore-console`, on Vercel), and the domain redirects browsers to `LEDGERCORE_CONSOLE_URL`.
+3. `/readyz` of ledger-core, identity, reconciliation and webhooks, called from the gateway
    container (the Go images are distroless); up to 60 s each.
 4. Smoke test through `https://$LEDGERCORE_DOMAIN`: sandbox signup → token → ledger → two
    accounts → one balanced USD transaction → trial balance `balanced: true`. The tenant is

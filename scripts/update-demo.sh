@@ -8,7 +8,7 @@
 #   ssh root@<server> <checkout>/scripts/update-demo.sh
 #
 # Steps: git pull --ff-only of main; compose up -d --build with the sandbox
-# overlay and the web profile (recreates only what changed); restart the
+# overlay (recreates only what changed, drops removed services); restart the
 # gateway (the file watcher is not trusted, see docker-compose.sandbox.yml);
 # /readyz of the four Go services from inside the docker network; then one
 # balanced transaction through the public URL in a throwaway sandbox tenant
@@ -25,7 +25,7 @@ DOMAIN="$(sed -n 's/^LEDGERCORE_DOMAIN=//p' infra/compose/.env | tr -d '"'"'")"
 [ -n "$DOMAIN" ] || { echo "LEDGERCORE_DOMAIN is not set in infra/compose/.env"; exit 1; }
 OBS="$(sed -n 's/^LEDGERCORE_OBS=//p' infra/compose/.env | tr -d '"'"'")"
 API="https://$DOMAIN"
-PROFILES=(--profile web)
+PROFILES=()
 # LEDGERCORE_OBS=1 in .env also starts the obs profile (Grafana, see docs/update-demo.md).
 [ "$OBS" = 1 ] && PROFILES+=(--profile obs)
 dc() { docker compose -f infra/compose/docker-compose.yml -f infra/compose/docker-compose.sandbox.yml "${PROFILES[@]}" "$@"; }
@@ -38,14 +38,14 @@ git pull --ff-only origin main
 echo "$before -> $(git rev-parse --short HEAD)"
 
 step "build and restart"
-dc up -d --build
+dc up -d --build --remove-orphans
 dc restart gateway
 
 step "readyz"
-# The Go images are distroless (no shell, no wget); the console image has busybox wget.
+# The Go images are distroless (no shell, no wget); the gateway (Traefik) has busybox wget.
 for s in ledger-core:8081 identity:8082 reconciliation:8083 webhooks:8084; do
   for i in $(seq 1 30); do
-    dc exec -T console wget -q -O /dev/null "http://$s/readyz" 2>/dev/null && break
+    dc exec -T gateway wget -q -O /dev/null "http://$s/readyz" 2>/dev/null && break
     [ "$i" = 30 ] && { echo "FAIL $s/readyz did not answer in 60 s"; dc ps; exit 1; }
     sleep 2
   done

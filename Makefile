@@ -8,7 +8,7 @@
 COMPOSE := docker compose -f infra/compose/docker-compose.yml
 GO_MODULES := libs/go services/ledger-core services/identity services/reconciliation services/webhooks
 
-.PHONY: dev dev-obs down build-go test-go build-web fmt lint verify hooks
+.PHONY: dev dev-obs down build-go test-go fmt lint verify hooks
 
 ## dev: start the local stack (postgres, nats, traefik and the four Go services)
 dev:
@@ -35,10 +35,6 @@ test-go:
 		echo "==> go test $$dir"; \
 		(cd $$dir && go vet ./... && go test ./...); \
 	done
-
-## build-web: install deps and build the console app
-build-web:
-	cd apps/console && pnpm install --frozen-lockfile=false && pnpm build
 
 ## fmt: gofmt -s -w over every Go module
 fmt:

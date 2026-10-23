@@ -34,6 +34,10 @@ http:
         burst: 3
         sourceCriterion:
           requestHeaderName: X-Ledgercore-Client-Ip
+    to-console:
+      redirectRegex:
+        regex: '^https?://[^/]+/?(.*)$'
+        replacement: '{{ env "LEDGERCORE_CONSOLE_URL" }}/${1}'
 
   routers:
 {{ if env "LEDGERCORE_CONSOLE_TOKEN" }}
@@ -93,8 +97,8 @@ http:
       service: webhooks
       tls:
         certResolver: letsencrypt
-    # Must sit strictly between the console catch-all (1) and the specific
-    # prefixes (100): tied with the console, Traefik sent /v1/ledgers,
+    # Must sit strictly between the console redirect (1) and the specific
+    # prefixes (100): tied with the old console router, Traefik sent /v1/ledgers,
     # /v1/accounts and /v1/transactions to Next.js, which answered 404 HTML.
     ledger-core:
       entryPoints: [websecure]
@@ -104,13 +108,14 @@ http:
       service: ledger-core
       tls:
         certResolver: letsencrypt
-    # The console (signup page + demo UI) answers everything else on the host.
-    console:
+    # The console lives on its own host (ledgercore-console, on Vercel): any
+    # other path on this domain is sent there, path and query kept.
+    console-redirect:
       entryPoints: [websecure]
       rule: 'Host(`{{ env "LEDGERCORE_DOMAIN" }}`)'
       priority: 1
-      middlewares: [ratelimit-global]
-      service: console
+      middlewares: [ratelimit-global, to-console]
+      service: noop@internal
       tls:
         certResolver: letsencrypt
 
@@ -131,7 +136,3 @@ http:
       loadBalancer:
         servers:
           - url: "http://ledger-core:8081"
-    console:
-      loadBalancer:
-        servers:
-          - url: "http://console:3000"

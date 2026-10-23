@@ -59,4 +59,4 @@ Estos OpenAPI son la **única fuente de verdad** de las interfaces. Los SDK ofic
 
 Flujo de cambios: cualquier cambio de contrato pasa por PR sobre este directorio y se revisa aquí primero; después se actualizan a mano los SDK y los stubs de servidor para reflejarlo. Si el código y el contrato divergen, **el contrato manda**.
 
-Anti-drift: la copia empaquetada de los specs en `apps/console/public/openapi/` debe coincidir byte a byte con la de este directorio; el job `openapi lint + anti-drift` de CI (`.github/workflows/ci.yml`) falla el PR si divergen o si un spec falla el lint de Spectral.
+La consola vive en su propio repositorio (`ledgercore-console`) y sirve copias de estos specs: su prebuild las refresca cuando el checkout de ledgercore está al lado. El job `openapi lint` de CI (`.github/workflows/ci.yml`) falla el PR si un spec no pasa el lint.

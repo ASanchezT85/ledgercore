@@ -1,5 +1,5 @@
-# LedgerCore CI: one Go job per module (matrix), a web build for the
-# console, and a syntax validation of the compose stack.
+# LedgerCore CI: one Go job per module (matrix), the OpenAPI lint, and a
+# syntax validation of the compose stack. The console has its own repository.
 name: CI
 
 on:
@@ -186,29 +186,6 @@ jobs:
           fi
 
 
-  web:
-    name: web (apps/console)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/console
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 11
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '26'
-
-      - name: Install
-        run: pnpm install --frozen-lockfile=false
-
-      - name: Build
-        run: pnpm build
-
   compose-validate:
     name: compose config
     runs-on: ubuntu-latest
@@ -220,6 +197,8 @@ jobs:
       LEDGERCORE_ADMIN_TOKEN: ci-dummy-admin-token
       LEDGERCORE_MASTER_KEY: ci-dummy-master-key
       LEDGERCORE_INTERNAL_TOKEN: ci-dummy-internal-token
+      LEDGERCORE_CONSOLE_TOKEN: ci-dummy-console-token
+      LEDGERCORE_CONSOLE_URL: https://console.example.test
       POSTGRES_PASSWORD: ci-dummy-postgres
       LEDGERCORE_MIGRATOR_PASSWORD: ci-dummy-migrator
       LEDGERCORE_LEDGER_RT_PASSWORD: ci-dummy-ledger
@@ -258,13 +237,10 @@ jobs:
           # source/config/.env leaks still fail. Same config export-clean uses.
           GITLEAKS_CONFIG: .gitleaks.toml
 
-  # OpenAPI anti-drift gate (LC-010). The contracts in contracts/openapi/ are
-  # the single source of truth; apps/console/public/openapi/ holds committed
-  # copies that the console's prebuild syncs. This job (a) lints the specs and
-  # (b) fails if the committed copies diverge from the source — the exact drift
-  # a prebuild can silently hide inside a PR.
+  # OpenAPI lint (LC-010). The contracts in contracts/openapi/ are the single
+  # source of truth; the console (its own repository) syncs copies from them.
   contracts:
-    name: openapi lint + anti-drift
+    name: openapi lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -283,28 +259,3 @@ jobs:
           for f in contracts/openapi/*.yaml; do
             npx --yes @redocly/cli@1 lint "$f" --format=stylish
           done
-
-      - name: Fail on contract/console drift
-        run: |
-          set -e
-          drift=0
-          for src in contracts/openapi/*.yaml; do
-            copy="apps/console/public/openapi/$(basename "$src")"
-            if [ ! -f "$copy" ]; then
-              echo "::error::missing console copy for $src ($copy)"
-              drift=1
-            elif ! diff -q "$src" "$copy" >/dev/null; then
-              echo "::error::$copy is out of sync with $src (run the console prebuild and commit)"
-              diff -u "$src" "$copy" || true
-              drift=1
-            fi
-          done
-          # Also fail if the console carries a spec that no longer exists in contracts/.
-          for copy in apps/console/public/openapi/*.yaml; do
-            src="contracts/openapi/$(basename "$copy")"
-            if [ ! -f "$src" ]; then
-              echo "::error::$copy has no source in contracts/openapi/"
-              drift=1
-            fi
-          done
-          exit $drift

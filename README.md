@@ -293,7 +293,6 @@ depends on any hosted service.
 
 ```bash
 docker compose -f infra/compose/docker-compose.yml up -d --build          # core stack
-docker compose -f infra/compose/docker-compose.yml --profile web up -d    # + console on :3000
 docker compose -f infra/compose/docker-compose.yml --profile obs up -d    # + Grafana on :3100
 ```
 

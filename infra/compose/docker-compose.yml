@@ -5,11 +5,13 @@
 #
 # Usage (from the repo root):
 #   docker compose -f infra/compose/docker-compose.yml up -d --build
-#   docker compose -f infra/compose/docker-compose.yml --profile web --profile obs up -d --build
+#   docker compose -f infra/compose/docker-compose.yml --profile obs up -d --build
+#
+# The console lives in its own repository (ledgercore-console); run it there
+# with NEXT_PUBLIC_API_URL=http://localhost:8080.
 #
 # Profiles:
 #   (none) -> postgres + nats + gateway + the four Go services
-#   web    -> adds the console (Next.js, port 3000)
 #   obs    -> adds grafana/otel-lgtm (Grafana on 3100, OTLP on 4317/4318)
 
 name: ledgercore
@@ -265,28 +267,6 @@ services:
       - "traefik.http.routers.webhooks.rule=PathPrefix(`/v1/webhook-subscriptions`) || PathPrefix(`/v1/webhook-deliveries`)"
       - "traefik.http.routers.webhooks.priority=100"
       - "traefik.http.services.webhooks.loadbalancer.server.port=8084"
-
-  # --------------------------------------------------------------------- #
-  # Web console (profile: web)                                            #
-  # --------------------------------------------------------------------- #
-  console:
-    build:
-      # The console Dockerfile expects the REPO ROOT as build context
-      # (same convention as the Go services).
-      context: ../..
-      dockerfile: apps/console/Dockerfile
-    environment:
-      # Read server-side at request time (pages are force-dynamic); inside the
-      # compose network the gateway is reachable by service name.
-      NEXT_PUBLIC_API_URL: "http://gateway:8080"
-      # The console's server calls identity's session endpoints (login, users)
-      # directly; the browser never does (cookie + CSRF live on the console origin).
-      LEDGERCORE_IDENTITY_URL: "http://identity:8082"
-    ports:
-      - "${LEDGERCORE_CONSOLE_PORT:-3000}:3000"
-    profiles: ["web"]
-    depends_on:
-      - gateway
 
   # --------------------------------------------------------------------- #
   # Observability, all-in-one (profile: obs)                              #
