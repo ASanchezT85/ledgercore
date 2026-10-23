@@ -70,6 +70,12 @@ func (fakeStore) ProviderCustody(context.Context, uuid.UUID, uuid.UUID, string) 
 func (fakeStore) OnboardAccounts(context.Context, uuid.UUID, uuid.UUID, []domain.Account) ([]app.OnboardedAccount, error) {
 	return nil, nil
 }
+func (fakeStore) SweepHolder(context.Context, uuid.UUID, uuid.UUID, domain.FreezeChange, time.Time) (app.DormantSweep, error) {
+	return app.DormantSweep{}, nil
+}
+func (fakeStore) InactiveHolders(context.Context, uuid.UUID, uuid.UUID, time.Time, int) ([]app.InactiveHolder, error) {
+	return nil, nil
+}
 func (fakeStore) FreezeProvider(context.Context, uuid.UUID, uuid.UUID, string, domain.FreezeChange, time.Time) ([]domain.Account, error) {
 	return nil, nil
 }

@@ -634,6 +634,21 @@ moved (it is capped at what each wallet leaf has free of holds). Tests:
 `TestFreezeProviderUnderPoolMovesNothing`,
 `TestTraceClaimKeepsTheFrozenProvidersPortion`.
 
+**Closing a holder that has money.** `PATCH` keeps refusing a close with
+balance. `POST /v1/accounts/{id}/close-holder` (ADR-020 §7) is the way out for a
+holder: under the ledger `FOR UPDATE` and the holder's rows `FOR UPDATE` in id
+order, one posted transaction (reference `dormant_sweep:<holder id>`) moves each
+liability leaf's balance, per asset, to `liabilities:holder:<h>:dormant`, a
+customer liability of the same holder; that leaf is frozen and the emptied
+leaves are closed with the emptiness check of `PATCH`, all or nothing. Because
+the money stays in the holder's own customer liabilities, `/coverage`, the
+provider backing check and (under `by_provider`) the holder's portion at each
+provider are the same before and after. A repeat finds the leaves closed and
+moves nothing. `GET /v1/ledgers/{id}/inactive-holders?days=N` lists the
+candidates. Tests: `TestSweepHolderClosesWithBalanceAcrossProviders`,
+`TestSweepHolderRefusals`, `TestSweepHolderRefusesAReceivable`,
+`TestInactiveHolders`.
+
 **Traced exposure under `by_provider` (6.3).** The provider × holder matrix of
 a `by_provider` ledger is a read-time fold (`domain.TraceExposure`, ADR-020 §2)
 and is never stored, so it cannot drift from the postings. Two properties hold

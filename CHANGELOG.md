@@ -9,6 +9,18 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Closing a holder that still has money** (ledger-core, roadmap scenario
+  "inactive wallets"). `POST /v1/accounts/{id}/close-holder` on a holder's
+  parent account moves, in one posted transaction, what every liability leaf
+  holds (per asset) to `liabilities:holder:<h>:dormant`, freezes that leaf with
+  the operator's reason and closes the emptied leaves; `PATCH` still refuses a
+  close with balance. The money stays the holder's own customer liability, so
+  coverage, the provider backing check and the holder's per-provider portions
+  under `by_provider` do not change (ADR-020 §7). Refused whole for holds,
+  drafts, a negative or receivable leaf, or a frozen leaf; a retry is a no-op;
+  audited as `holder.sweep`. `GET /v1/ledgers/{id}/inactive-holders?days=N`
+  lists holders with money and no balance change for N days, oldest first. No
+  migration.
 - **Passkeys (WebAuthn) as a second 2FA method** (identity + console, roadmap
   decision D2). A user adds as many passkeys as they like (up to 10) from their
   profile, proving a fresh TOTP code first, and revokes them one by one. A

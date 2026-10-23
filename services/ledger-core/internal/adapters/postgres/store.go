@@ -692,23 +692,30 @@ func (s *Store) UpdateAccount(ctx context.Context, tenantID, id uuid.UUID, u dom
 		if !changed {
 			return nil
 		}
-		if _, err := tx.Exec(ctx,
-			`UPDATE accounts SET status = $2, allow_negative = $3, fund_class = $4, liquidity = $5,
-				freeze_mode = NULLIF($6, ''), freeze_reason = NULLIF($7, ''), freeze_case_ref = NULLIF($8, ''), suspense = $9 WHERE id = $1`,
-			id, after.Status, after.AllowNegative, string(after.FundClass), string(after.Liquidity),
-			string(after.FreezeMode), after.FreezeReason, after.FreezeCaseRef, after.Suspense); err != nil {
-			return err
-		}
-		if err := audit.Record(ctx, tx, audit.Event{
-			TenantID: tenantID, Action: "account.update", ResourceType: "account", ResourceID: id.String(),
-			Before: accountControls(before), After: accountControls(after),
-		}); err != nil {
-			return err
-		}
-		return insertOutbox(ctx, tx, events.TopicAccountUpdated, tenantID,
-			app.NewAccountUpdatedEvent(before, after, now))
+		return writeAccountControlsTx(ctx, tx, tenantID, before, after, now)
 	})
 	return out, mapErr(err)
+}
+
+// writeAccountControlsTx stores a change of an account's controls the caller
+// has locked and judged with Account.Apply: the row, its audit row and its
+// ledger.account.updated event.
+func writeAccountControlsTx(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, before, after domain.Account, now time.Time) error {
+	if _, err := tx.Exec(ctx,
+		`UPDATE accounts SET status = $2, allow_negative = $3, fund_class = $4, liquidity = $5,
+			freeze_mode = NULLIF($6, ''), freeze_reason = NULLIF($7, ''), freeze_case_ref = NULLIF($8, ''), suspense = $9 WHERE id = $1`,
+		after.ID, after.Status, after.AllowNegative, string(after.FundClass), string(after.Liquidity),
+		string(after.FreezeMode), after.FreezeReason, after.FreezeCaseRef, after.Suspense); err != nil {
+		return err
+	}
+	if err := audit.Record(ctx, tx, audit.Event{
+		TenantID: tenantID, Action: "account.update", ResourceType: "account", ResourceID: after.ID.String(),
+		Before: accountControls(before), After: accountControls(after),
+	}); err != nil {
+		return err
+	}
+	return insertOutbox(ctx, tx, events.TopicAccountUpdated, tenantID,
+		app.NewAccountUpdatedEvent(before, after, now))
 }
 
 // FreezeSubtree freezes (or unfreezes) the account and every account under its
