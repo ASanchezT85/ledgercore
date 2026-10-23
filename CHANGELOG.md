@@ -9,6 +9,11 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Rounding recipes for posting rules** (roadmap scenario "percentage fees
+  and rounding"). Tests and an ADR-027 note pin that a percentage fee, a fee
+  prorated per provider and a payment split across providers always balance to
+  the cent, and where the odd cent lands (the net, the per-item sum, or a
+  declared rounding account). No behaviour change.
 - **Passkeys (WebAuthn) as a second 2FA method** (identity + console, roadmap
   decision D2). A user adds as many passkeys as they like (up to 10) from their
   profile, proving a fresh TOTP code first, and revokes them one by one. A
