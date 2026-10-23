@@ -293,6 +293,8 @@ type Delivery struct {
 	LastError      *string
 	CreatedAt      time.Time
 	DeliveredAt    *time.Time
+	// Sequence is the per-subscription, gapless, monotonic delivery number.
+	Sequence int64
 }
 
 // ClaimedDelivery is a delivery leased by the dispatcher worker, joined with
@@ -307,6 +309,7 @@ type ClaimedDelivery struct {
 	Attempts       int
 	URL            string
 	Secret         string
+	Sequence       int64
 
 	// Pre-rotation secret still inside its grace window (see Subscription).
 	PreviousSecret          *string

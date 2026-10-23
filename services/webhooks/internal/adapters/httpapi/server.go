@@ -54,7 +54,7 @@ func NewHandler(svc *app.Service, pool *pgxpool.Pool, cfg config.Config) http.Ha
 	// here is a 400 validation_failed (a route absent from the map takes none).
 	strict := httpx.StrictQuery(api, map[string][]string{
 		"GET /v1/webhook-subscriptions": httpx.WithPage(),
-		"GET /v1/webhook-deliveries":    httpx.WithPage("status", "subscription_id"),
+		"GET /v1/webhook-deliveries":    httpx.WithPage("status", "subscription_id", "after_sequence"),
 	})
 
 	auth := ident.RequireAuthConfig(ident.AuthConfig{
