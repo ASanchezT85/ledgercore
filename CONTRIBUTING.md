@@ -116,8 +116,8 @@ process for it.
 
 ## License and CLA
 
-Contributions are distributed under the same terms as the project:
-[FSL-1.1-ALv2](LICENSE), or MIT for `sdks/`.
+The project is proprietary ([LICENSE](LICENSE)); `sdks/` is MIT. Contributions
+are accepted only under the CLA below.
 
 Before your first pull request can be merged you must accept the
 [Contributor License Agreement](CLA.md) by ticking its checkbox in the pull

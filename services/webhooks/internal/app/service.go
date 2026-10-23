@@ -1,5 +1,5 @@
 // Copyright 2025-2026 Alexander J. Sánchez T.
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: LicenseRef-Proprietary
 
 // Package app contains the application layer of the webhooks service: the
 // storage ports (implemented by adapters) and the use cases orchestrating the

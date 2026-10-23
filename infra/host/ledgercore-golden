@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copyright 2025-2026 Alexander J. Sánchez T.
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: LicenseRef-Proprietary
 # Daily golden scenarios against the public demo, in a throwaway sandbox tenant (SIGNUP=1).
 # One summary line per run; the full output only when something failed.
 set -uo pipefail

@@ -1,5 +1,5 @@
 // Copyright 2025-2026 Alexander J. Sánchez T.
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: LicenseRef-Proprietary
 
 // Package natsconsumer hosts the ledger-core JetStream consumers. Today it
 // contains only the sandbox purge consumer: on identity.tenant.expired it

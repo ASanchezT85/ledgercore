@@ -1,5 +1,12 @@
 # LICENSE_DECISION
 
+> **Update 2026-10-23 — superseded again.** Every version after v0.3.0 is
+> **proprietary, all rights reserved**: the repository is private and
+> LedgerCore is sold as a hosted service (or as a whole platform under a
+> written agreement). Published releases keep their licences (v0.1.0 and
+> earlier Apache-2.0, v0.2.0–v0.3.0 FSL-1.1-ALv2); the SDKs stay MIT. The
+> text below is kept as history.
+
 > **Update 2026-10-18 — superseded for releases after 0.1.0.** The monorepo
 > moves to **FSL-1.1-ALv2** (Functional Source License 1.1, Apache 2.0 future
 > license): use, modification and redistribution for any purpose except a

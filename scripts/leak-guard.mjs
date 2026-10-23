@@ -1,5 +1,5 @@
 // Copyright 2025-2026 Alexander J. Sánchez T.
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: LicenseRef-Proprietary
 
 // Leak guard for everything the public API portal serves or ships: the OpenAPI
 // contracts, the console's copies of them, the portal's guides, the signing

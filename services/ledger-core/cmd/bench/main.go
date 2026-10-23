@@ -1,5 +1,5 @@
 // Copyright 2025-2026 Alexander J. Sánchez T.
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: LicenseRef-Proprietary
 
 // Command bench measures POST /v1/transactions throughput and latency against
 // a running ledger-core, through the public API, with real concurrency.

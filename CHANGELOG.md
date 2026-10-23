@@ -7,6 +7,14 @@ breaking change; each one is listed here explicitly.
 
 ## [Unreleased]
 
+### Changed
+
+- **Licence: FSL-1.1-ALv2 → proprietary, all rights reserved.** LedgerCore is
+  sold as a hosted service and the repository is private. `LICENSE`, `NOTICE`,
+  the README and every source header (`LicenseRef-Proprietary`) say so.
+  Releases already published keep their licences (v0.1.0 and earlier
+  Apache-2.0, v0.2.0–v0.3.0 FSL-1.1-ALv2); the SDKs under `sdks/` stay MIT.
+
 ### Added
 
 - **Closing a holder that still has money** (ledger-core, roadmap scenario
