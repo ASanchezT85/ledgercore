@@ -51,6 +51,7 @@ type config struct {
 	sweepInterval  time.Duration
 	consoleURL     string // LEDGERCORE_CONSOLE_URL: base of the links in invitation/reset emails
 	trustXFF       bool   // LEDGERCORE_TRUST_FORWARDED_FOR: lockout reads the client IP from X-Forwarded-For
+	consoleToken   string // LEDGERCORE_CONSOLE_TOKEN: lets the console's server report the client IP from anywhere (Vercel)
 	onboarding     bool   // LEDGERCORE_ONBOARDING: public account signup with email/phone verification (7.4)
 	webauthnRPID   string // LEDGERCORE_WEBAUTHN_RP_ID: passkey relying party id (default: host of the console URL)
 	webauthnOrigin string // LEDGERCORE_WEBAUTHN_ORIGINS: comma-separated origins allowed for passkeys (default: the console origin)
@@ -104,6 +105,7 @@ func loadConfig() (config, error) {
 		sweepInterval:  sweep,
 		consoleURL:     envOr("LEDGERCORE_CONSOLE_URL", "http://localhost:3000"),
 		trustXFF:       os.Getenv("LEDGERCORE_TRUST_FORWARDED_FOR") == "true",
+		consoleToken:   os.Getenv("LEDGERCORE_CONSOLE_TOKEN"),
 		onboarding:     os.Getenv("LEDGERCORE_ONBOARDING") == "true",
 		integrationEnv: envOr("LEDGERCORE_INTEGRATION_ENV", "live"),
 		geoipDB:        os.Getenv("LEDGERCORE_GEOIP_DB"),
@@ -279,7 +281,7 @@ func run() error {
 	// *app.SandboxService through the interface parameter would produce a
 	// non-nil interface holding a nil pointer, and the server's `!= nil`
 	// check would register the endpoint and then panic on the first request.
-	api := httpadapter.New(svc, pool, cfg.adminToken).WithAuth(authSvc, cfg.trustXFF).WithCredentials(credSvc, cfg.internalToken)
+	api := httpadapter.New(svc, pool, cfg.adminToken).WithAuth(authSvc, cfg.trustXFF).WithConsoleToken(cfg.consoleToken).WithCredentials(credSvc, cfg.internalToken)
 	if sandbox != nil {
 		api = api.WithSandbox(sandbox)
 	}

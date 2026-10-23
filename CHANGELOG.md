@@ -429,7 +429,21 @@ breaking change; each one is listed here explicitly.
   `(occurred_at, id)` order inside the migration. Audited actions of one tenant
   now serialize on a lock held to commit.
 
-### Security (7.10)
+### Security (- **CORS limited to the allowed origins** (all services, audit 2026-10-22).
+  The shared middleware (`httpx.CORS`, was `CORSDev`) answers only the origins
+  in `LEDGERCORE_CORS_ORIGINS` and never allows credentialed requests; the
+  sandbox stack defaults it to its own domain. Empty keeps mirroring any
+  origin, for local development. Webhooks now answers browser preflights too.
+- **The console can run away from the backend** (identity, gateway, console;
+  phase 0 of moving the console to Vercel). With `LEDGERCORE_CONSOLE_TOKEN`
+  shared by the console's server, identity and the gateway, the console reports
+  the browser address in `X-Ledgercore-Client-Ip` (login lockout and a
+  per-browser rate limit at the gateway), and the gateway publishes the
+  console's identity routes (`/v1/api-credentials`, `/v1/onboarding`,
+  `/v1/backoffice`) only to requests carrying it. Empty: nothing changes.
+- The console no longer lists a database driver (`pg`) nor waits for Postgres
+  in compose, and the local gate fails if one comes back.
+7.10)
 
 - **Authentication events are audited and anomalies raise alerts** (7.10 step 5,
   identity). Every refused signed request now leaves an audit row

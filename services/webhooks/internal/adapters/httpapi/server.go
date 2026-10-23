@@ -70,6 +70,8 @@ func NewHandler(svc *app.Service, pool *pgxpool.Pool, cfg config.Config) http.Ha
 	root.Handle("/v1/", auth(obs.Route(strict)))
 
 	var h http.Handler = root
+	// The console lists and edits subscriptions from the browser.
+	h = httpx.CORS(h)
 	h = httpx.Logger(h)
 	h = httpx.Recover(h)
 	h = httpx.RequestID(h)

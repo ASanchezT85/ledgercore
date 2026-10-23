@@ -10,6 +10,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +27,12 @@ import (
 const (
 	SessionCookie = "lc_session"
 	CSRFHeader    = "X-CSRF-Token"
+	// The console's server reports the browser's address in ClientIPHeader,
+	// believed only next to ConsoleTokenHeader carrying the shared secret
+	// (LEDGERCORE_CONSOLE_TOKEN). It works wherever the console runs: the
+	// gateway strips X-Forwarded-For from hosts it does not trust.
+	ConsoleTokenHeader = "X-Ledgercore-Console-Token"
+	ClientIPHeader     = "X-Ledgercore-Client-Ip"
 )
 
 // AuthPort is the console-user use case set; *app.AuthService implements it.
@@ -73,6 +80,13 @@ func (s *Server) WithAuth(auth AuthPort, trustForwardedFor bool) *Server {
 	return s
 }
 
+// WithConsoleToken sets the secret that lets the console's server report the
+// client address (ClientIPHeader). Empty: that header is never read.
+func (s *Server) WithConsoleToken(token string) *Server {
+	s.consoleToken = token
+	return s
+}
+
 func (s *Server) registerAuth(mux *http.ServeMux) {
 	// Pre-session: the credentials travel in the body.
 	mux.Handle("POST /v1/auth/login", s.consoleOnly(s.handleLogin))
@@ -97,7 +111,7 @@ func (s *Server) registerAuth(mux *http.ServeMux) {
 // endpoints are meant to be called by the console's server (same-origin proxy)
 // and never by a browser cross-origin: browsers always attach Origin to
 // cross-origin requests, so this closes the credentialed-CORS door that the
-// dev CORS middleware would otherwise leave open.
+// CORS middleware would otherwise leave open (it allows any origin in dev).
 func (s *Server) consoleOnly(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Origin") != "" {
@@ -169,6 +183,11 @@ func clearSessionCookie(w http.ResponseWriter) {
 }
 
 func (s *Server) clientIP(r *http.Request) string {
+	if s.consoleToken != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get(ConsoleTokenHeader)), []byte(s.consoleToken)) == 1 {
+		if ip, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get(ClientIPHeader))); err == nil {
+			return ip.Unmap().String()
+		}
+	}
 	if s.trustXFF {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 			first, _, _ := strings.Cut(xff, ",")

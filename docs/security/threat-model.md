@@ -80,7 +80,8 @@ each service connects as its own `NOBYPASSRLS` role.
 | R | A caller denies a request. | Request id on every response and log line; every refused signed request and failed login is audited with its code. | in place (7.10-5) |
 | I | Internal routes exposed (`/internal`, admin). | The verification route is not routed by the gateway; admin routes need `X-Admin-Token`, internal ones `X-Internal-Token`. | in place |
 | D | Flood from one address. | Per-IP rate limit and a stricter bucket on signup. A volumetric distributed flood is a provider/CDN concern. | in place; volumetric DDoS open |
-| E | Dev CORS mirrors any origin. | `CORSDev` is for local development; production CORS belongs to the gateway. The console reaches identity through its own server, not cross-origin with credentials. | open: refuse to start the dev middleware in a live deployment |
+| E | CORS mirrors any origin. | `httpx.CORS` allows only `LEDGERCORE_CORS_ORIGINS` (the sandbox defaults it to its own domain) and never credentialed requests: the API takes bearer tokens and signatures, not cookies. Empty mirrors any origin, for local development. The console reaches identity's session routes through its own server. | in place (audit 2026-10-22) |
+| S | Console server off-host (Vercel) reports a fake client address. | `X-Ledgercore-Client-Ip` is believed by identity and by the gateway only next to `X-Ledgercore-Console-Token` (`LEDGERCORE_CONSOLE_TOKEN`, constant-time compare); the gateway strips `X-Forwarded-For` from hosts it does not trust. The console-only identity routes are published only with that token. | in place (audit 2026-10-22) |
 
 ### 3.2 Console (Next.js)
 
