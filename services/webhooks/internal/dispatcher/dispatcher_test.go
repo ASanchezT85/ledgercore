@@ -91,6 +91,7 @@ func TestSendSetsHeadersAndValidSignature(t *testing.T) {
 	defer srv.Close()
 
 	c := claimed(srv.URL, secret)
+	c.Sequence = 7
 	status, err := Send(context.Background(), srv.Client(), c)
 	if err != nil {
 		t.Fatalf("Send: %v", err)
@@ -103,6 +104,9 @@ func TestSendSetsHeadersAndValidSignature(t *testing.T) {
 	}
 	if got := gotHdr.Get("X-LedgerCore-Event-Id"); got != c.EventID.String() {
 		t.Fatalf("X-LedgerCore-Event-Id = %q, want %q", got, c.EventID)
+	}
+	if got := gotHdr.Get("X-LedgerCore-Sequence"); got != "7" {
+		t.Fatalf("X-LedgerCore-Sequence = %q, want 7", got)
 	}
 	if got := gotHdr.Get("X-LedgerCore-Event-Type"); got != c.EventType {
 		t.Fatalf("X-LedgerCore-Event-Type = %q, want %q", got, c.EventType)

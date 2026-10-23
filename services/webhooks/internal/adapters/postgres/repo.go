@@ -14,15 +14,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/ASanchezT85/ledgercore/libs/go/audit"
 	"github.com/ASanchezT85/ledgercore/libs/go/httpx"
 	"github.com/ASanchezT85/ledgercore/libs/go/pgxutil"
 	"github.com/ASanchezT85/ledgercore/services/webhooks/internal/app"
 	"github.com/ASanchezT85/ledgercore/services/webhooks/internal/domain"
 	"github.com/ASanchezT85/ledgercore/services/webhooks/internal/keycrypt"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Repo implements app.SubscriptionStore, app.DeliveryStore and the
@@ -331,12 +331,12 @@ func (r *Repo) ReencryptPlaintextSecrets(ctx context.Context) (int64, error) {
 
 // ---- app.DeliveryStore -------------------------------------------------------------
 
-const deliveryColumns = "id, tenant_id, subscription_id, event_id, event_type, payload, status, attempts, next_attempt_at, last_status_code, last_error, created_at, delivered_at"
+const deliveryColumns = "id, tenant_id, subscription_id, event_id, event_type, payload, status, attempts, next_attempt_at, last_status_code, last_error, created_at, delivered_at, sequence"
 
 func scanDelivery(row pgx.Row) (domain.Delivery, error) {
 	var d domain.Delivery
 	err := row.Scan(&d.ID, &d.TenantID, &d.SubscriptionID, &d.EventID, &d.EventType, &d.Payload,
-		&d.Status, &d.Attempts, &d.NextAttemptAt, &d.LastStatusCode, &d.LastError, &d.CreatedAt, &d.DeliveredAt)
+		&d.Status, &d.Attempts, &d.NextAttemptAt, &d.LastStatusCode, &d.LastError, &d.CreatedAt, &d.DeliveredAt, &d.Sequence)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Delivery{}, domain.ErrNotFound
 	}
@@ -346,15 +346,25 @@ func scanDelivery(row pgx.Row) (domain.Delivery, error) {
 	return d, nil
 }
 
-// InsertPending inserts deliveries idempotently per (subscription, event).
+// InsertPending inserts deliveries idempotently per (subscription, event) and
+// numbers each new one with its subscription's next sequence. The subscription
+// row stays locked until commit, so concurrent fan-outs to one subscription
+// are gapless and numbered in commit order; a duplicate consumes no number.
 func (r *Repo) InsertPending(ctx context.Context, tenantID uuid.UUID, ds []domain.Delivery) error {
 	return pgxutil.WithTenantTx(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
 		batch := &pgx.Batch{}
 		for _, d := range ds {
 			batch.Queue(`
-				INSERT INTO deliveries (id, tenant_id, subscription_id, event_id, event_type, payload, status, attempts, next_attempt_at, created_at)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-				ON CONFLICT (subscription_id, event_id) DO NOTHING`,
+				WITH s AS (
+					SELECT last_sequence + 1 AS n FROM subscriptions WHERE id = $3 FOR UPDATE
+				), ins AS (
+					INSERT INTO deliveries (id, tenant_id, subscription_id, event_id, event_type, payload, status, attempts, next_attempt_at, created_at, sequence)
+					SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, s.n FROM s
+					ON CONFLICT (subscription_id, event_id) DO NOTHING
+					RETURNING 1
+				)
+				UPDATE subscriptions SET last_sequence = last_sequence + 1
+				WHERE id = $3 AND EXISTS (SELECT 1 FROM ins)`,
 				d.ID, d.TenantID, d.SubscriptionID, d.EventID, d.EventType, d.Payload,
 				d.Status, d.Attempts, d.NextAttemptAt, d.CreatedAt)
 		}
@@ -375,14 +385,20 @@ func (r *Repo) ListDeliveries(ctx context.Context, tenantID uuid.UUID, f app.Del
 		args = append(args, *f.SubscriptionID)
 		where = append(where, fmt.Sprintf("subscription_id = $%d", len(args)))
 	}
-	if !f.Cursor.IsZero() {
+	order := "created_at DESC, id DESC"
+	if f.AfterSequence != nil {
+		// Replay mode: oldest first, so the receiver can apply them in order.
+		args = append(args, *f.AfterSequence)
+		where = append(where, fmt.Sprintf("sequence > $%d", len(args)))
+		order = "sequence ASC"
+	} else if !f.Cursor.IsZero() {
 		args = append(args, f.Cursor.CreatedAt, f.Cursor.ID)
 		where = append(where, fmt.Sprintf("(created_at, id) < ($%d, $%d)", len(args)-1, len(args)))
 	}
 	args = append(args, f.Limit+1)
 	q := fmt.Sprintf(
-		"SELECT %s FROM deliveries WHERE %s ORDER BY created_at DESC, id DESC LIMIT $%d",
-		deliveryColumns, strings.Join(where, " AND "), len(args))
+		"SELECT %s FROM deliveries WHERE %s ORDER BY %s LIMIT $%d",
+		deliveryColumns, strings.Join(where, " AND "), order, len(args))
 
 	var out []domain.Delivery
 	err := pgxutil.WithTenantTx(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
@@ -407,8 +423,11 @@ func (r *Repo) ListDeliveries(ctx context.Context, tenantID uuid.UUID, f app.Del
 	next := ""
 	if len(out) > f.Limit {
 		out = out[:f.Limit]
-		last := out[len(out)-1]
-		next = httpx.Cursor{CreatedAt: last.CreatedAt, ID: last.ID}.Encode()
+		// Replay pages advance with after_sequence, not with a cursor.
+		if f.AfterSequence == nil {
+			last := out[len(out)-1]
+			next = httpx.Cursor{CreatedAt: last.CreatedAt, ID: last.ID}.Encode()
+		}
 	}
 	return out, next, nil
 }
@@ -460,7 +479,7 @@ func (r *Repo) ClaimDue(ctx context.Context, limit int, lease time.Duration) ([]
 			var c domain.ClaimedDelivery
 			if err := rows.Scan(&c.ID, &c.TenantID, &c.SubscriptionID, &c.EventID, &c.EventType,
 				&c.Payload, &c.Attempts, &c.URL, &c.Secret,
-				&c.PreviousSecret, &c.PreviousSecretExpiresAt); err != nil {
+				&c.PreviousSecret, &c.PreviousSecretExpiresAt, &c.Sequence); err != nil {
 				return err
 			}
 			// Decrypt in memory just to sign the outgoing delivery; the

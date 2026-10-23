@@ -13,6 +13,17 @@ breaking change; each one is listed here explicitly.
   makes every route answer on a previous domain too, so the API can move to a
   new host (the demo moves to `ledgercore-api.sanchezavila.com`) without
   breaking old links, scripts or SDK configs.
+- **Webhook delivery sequence and replay** (webhooks, roadmap "events out of
+  order, repeated or lost"). Every delivery now has a per-subscription,
+  gapless, monotonic `sequence` (assigned at fan-out under a row lock, so it
+  follows commit order and a NATS duplicate never consumes a number), sent as
+  `X-LedgerCore-Sequence` and returned in `GET /v1/webhook-deliveries`. That
+  listing takes `after_sequence` (with `subscription_id`) to return what a
+  receiver missed, oldest first, any status, payload included. A manual retry
+  keeps the event id and the sequence. Migration `0007` backfills history and
+  recreates `claim_due_deliveries` (infra grants re-apply ownership). The
+  client contract (dedupe by event id, order by sequence, fill a gap, balances
+  re-read from the ledger) is in `docs/webhooks-client-contract.md`.
 - **Passkeys (WebAuthn) as a second 2FA method** (identity + console, roadmap
   decision D2). A user adds as many passkeys as they like (up to 10) from their
   profile, proving a fresh TOTP code first, and revokes them one by one. A

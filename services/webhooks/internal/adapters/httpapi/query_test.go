@@ -35,3 +35,22 @@ func TestUnknownQueryParameterIsRejected(t *testing.T) {
 		t.Fatalf("declared params: got %d %s, want 200", code, body)
 	}
 }
+
+func TestAfterSequenceNeedsSubscriptionAndAnInteger(t *testing.T) {
+	handler, mint := newAuthzHarness(t)
+	tok := mint([]string{ident.ScopeWebhooksRead}, ident.DefaultAudiences())
+
+	for _, target := range []string{
+		"/v1/webhook-deliveries?after_sequence=3",
+		"/v1/webhook-deliveries?subscription_id=0190a5d0-0000-7000-8000-000000000001&after_sequence=abc",
+		"/v1/webhook-deliveries?subscription_id=0190a5d0-0000-7000-8000-000000000001&after_sequence=-1",
+	} {
+		if code, body := getAs(t, handler, tok, target); code != http.StatusBadRequest || !strings.Contains(body, "validation_failed") {
+			t.Fatalf("%s: got %d %s, want 400 validation_failed", target, code, body)
+		}
+	}
+	code, body := getAs(t, handler, tok, "/v1/webhook-deliveries?subscription_id=0190a5d0-0000-7000-8000-000000000001&after_sequence=3")
+	if code != http.StatusOK {
+		t.Fatalf("replay query: got %d %s, want 200", code, body)
+	}
+}

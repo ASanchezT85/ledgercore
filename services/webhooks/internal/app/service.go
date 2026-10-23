@@ -12,10 +12,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/ASanchezT85/ledgercore/libs/go/events"
 	"github.com/ASanchezT85/ledgercore/libs/go/httpx"
 	"github.com/ASanchezT85/ledgercore/services/webhooks/internal/domain"
+	"github.com/google/uuid"
 )
 
 // ---- Ports ------------------------------------------------------------------
@@ -50,8 +50,11 @@ type DeliveryStore interface {
 type DeliveryFilter struct {
 	Status         string
 	SubscriptionID *uuid.UUID
-	Cursor         httpx.Cursor
-	Limit          int
+	// AfterSequence switches to replay mode: the deliveries of SubscriptionID
+	// with a greater sequence, oldest first.
+	AfterSequence *int64
+	Cursor        httpx.Cursor
+	Limit         int
 }
 
 // ---- Service ------------------------------------------------------------------
@@ -153,6 +156,9 @@ func (s *Service) RotateSecret(ctx context.Context, tenantID, id uuid.UUID) (str
 func (s *Service) ListDeliveries(ctx context.Context, tenantID uuid.UUID, f DeliveryFilter) ([]domain.Delivery, string, error) {
 	if f.Status != "" && !domain.ValidStatus(f.Status) {
 		return nil, "", domain.Invalidf("status must be one of pending, delivered, failed, dead")
+	}
+	if f.AfterSequence != nil && f.SubscriptionID == nil {
+		return nil, "", domain.Invalidf("after_sequence requires subscription_id")
 	}
 	if f.Limit <= 0 {
 		f.Limit = 50
