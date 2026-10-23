@@ -142,3 +142,20 @@ func TestIssueTokenCarriesTheDeprecationNotice(t *testing.T) {
 		t.Errorf("retired: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// Credentials are managed from a console session only: a bearer token from an
+// API key (even a ledger:write one) never reaches the routes, so a deposit-only
+// key cannot mint, rotate or revoke keys.
+func TestAPIKeyBearerCannotManageCredentials(t *testing.T) {
+	h := New(&stubService{}, okPinger{}, testAdminToken).WithCredentials(&stubCreds{}, "tok").Handler()
+	hdr := map[string]string{"Authorization": "Bearer not-a-session"}
+	id := uuid.NewString()
+	for _, c := range []struct{ method, path string }{
+		{http.MethodGet, "/v1/api-credentials"}, {http.MethodPost, "/v1/api-credentials"},
+		{http.MethodPost, "/v1/api-credentials/" + id + "/rotate"}, {http.MethodDelete, "/v1/api-credentials/" + id},
+	} {
+		if rec := do(t, h, c.method, c.path, "", hdr); rec.Code == http.StatusOK || rec.Code == http.StatusCreated {
+			t.Errorf("%s %s with a bearer token = %d, want a refusal", c.method, c.path, rec.Code)
+		}
+	}
+}

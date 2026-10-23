@@ -677,6 +677,19 @@ account writes a `transaction.frozen_override` audit row
 ([audit-log.md](audit-log.md)); the reason is part of the idempotency
 fingerprint.
 
+**Deposit-only keys.** `ledger:post` is the narrow half of `ledger:write`: a
+key holding only it can book money (`POST /v1/transactions` and `/post`,
+`/v1/movements` and `/close`, `/v1/holds` and their capture, release and
+extend, `/v1/posting-events`, `/v1/posting-groups`) and gets 403 on every other
+write (ledgers, accounts, freezes, policies, periods, reversals, discards,
+approvals, transfers) and on every read, unless it also holds `ledger:read`.
+`ledger:write` implies `ledger:post`, so every existing key keeps every route.
+The check is the one `ident.RequireScope` per route group in the router, not
+per handler; keys are managed from a console session only, so no API key can
+mint, rotate or revoke keys. Tests: `TestLedgerPostScope`,
+`TestHasScopePostImpliedByWrite`, `TestCreateAPIKeyPostScope`,
+`TestAPIKeyBearerCannotManageCredentials`.
+
 ## I-10c · Only leaf accounts move; a parent is the sum of its children
 
 Accounts form a tree by name: `:` separates levels, so `assets:cash:usd` lives

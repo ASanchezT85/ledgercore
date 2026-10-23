@@ -448,3 +448,28 @@ func TestFrozenOverrideScopeIsOptIn(t *testing.T) {
 		t.Fatalf("normalizeScopes = (%v, %v), want the override scope accepted", got, err)
 	}
 }
+
+// A deposit-only key (ledger:post) can be minted; with no scopes the default
+// stays read+write, so existing keys keep every route.
+func TestCreateAPIKeyPostScope(t *testing.T) {
+	svc, _ := newTestService(t)
+	ctx := context.Background()
+	tenant, err := svc.CreateTenant(ctx, "Acme", "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _, err := svc.CreateAPIKey(ctx, tenant.ID, domain.EnvironmentSandbox, "deposits", []string{ident.ScopeLedgerPost})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(key.Scopes) != 1 || key.Scopes[0] != ident.ScopeLedgerPost {
+		t.Fatalf("key scopes = %v, want [ledger:post]", key.Scopes)
+	}
+	def, _, err := svc.CreateAPIKey(ctx, tenant.ID, domain.EnvironmentSandbox, "default", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !(ident.Claims{Scopes: def.Scopes}).HasScope(ident.ScopeLedgerPost) {
+		t.Fatalf("default scopes %v lost the ability to post", def.Scopes)
+	}
+}

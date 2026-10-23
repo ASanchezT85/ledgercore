@@ -9,6 +9,14 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Deposit-only API keys** (roadmap scenario "permisos de API keys"). New scope
+  `ledger:post`: a credential created with it can book money (transactions and
+  their `/post`, movements, holds, posting events and groups) and nothing else
+  — no policies, accounts, periods, freezes, reversals or approvals. A
+  read-only auditor key was already `ledger:read` alone. `ledger:write`
+  implies `ledger:post`, so every existing key and the default scopes behave as
+  before; no migration. One `RequireScope` per route group, not per handler.
+  Console parity: the scope picker of ledgercore-console needs the new value.
 - **Passkeys (WebAuthn) as a second 2FA method** (identity + console, roadmap
   decision D2). A user adds as many passkeys as they like (up to 10) from their
   profile, proving a fresh TOTP code first, and revokes them one by one. A
