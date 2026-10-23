@@ -22,9 +22,6 @@ const SCAN = [
   "contracts/openapi",
   "contracts/test-vectors",
   "contracts/events",
-  "apps/console/public/openapi",
-  "apps/console/public/downloads",
-  "apps/console/app/docs",
 ];
 const TEXT = /\.(ya?ml|json|md|mdx|ts|tsx|mjs|txt|csv)$/;
 

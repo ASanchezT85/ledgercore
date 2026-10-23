@@ -479,6 +479,17 @@ breaking change; each one is listed here explicitly.
 
 ### Changed — BREAKING
 
+- **The console leaves this repository** (phase 2 of the console split). It
+  lives in `ledgercore-console`, with its history, and deploys to Vercel;
+  `apps/console`, the compose `console` service and the `web` profile are
+  gone, with the web build and OpenAPI-copy gates of `make verify`. The
+  sandbox overlay now requires `LEDGERCORE_CONSOLE_URL` (invitation links,
+  passkey relying party, default CORS origin) and `LEDGERCORE_CONSOLE_TOKEN`;
+  any non-API path on `LEDGERCORE_DOMAIN` redirects (302) to the console URL,
+  path and query kept. Passkeys registered under the old console host stop
+  matching the new relying party and must be added again; password + TOTP
+  are unaffected. `update-demo.sh` drops the removed container
+  (`--remove-orphans`) and checks `/readyz` from the gateway.
 - **A hard close no longer strands adjustment requests** (ledger-core,
   roadmap 6.19). `PATCH /v1/periods/{id}` to `hard_closed` with requests
   `pending` or `approved` dated in the period answers 409

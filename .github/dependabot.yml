@@ -12,13 +12,6 @@ updates:
     groups:
       go-deps:
         patterns: ["*"]
-  - package-ecosystem: npm
-    directory: /apps/console
-    schedule:
-      interval: weekly
-    groups:
-      npm-deps:
-        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

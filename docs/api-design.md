@@ -288,7 +288,8 @@ end-to-end SDK test against a running instance.
 ## Reading the contract locally
 
 ```bash
-docker compose -f infra/compose/docker-compose.yml --profile web up -d
+# In the ledgercore-console repository, checked out next to this one:
+pnpm install && pnpm dev
 # http://localhost:3000/docs/api — Scalar reference, served from a vendored
 # bundle, no external network access required.
 ```

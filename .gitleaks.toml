@@ -33,6 +33,8 @@ paths = [
   '''.*\.test\.ts$''',
   '''.*Test\.php$''',
   '''contracts/openapi/.*\.ya?ml$''',
+  # apps/console left for its own repository (ledgercore-console) on 2026-10-23;
+  # its paths stay here because the scan covers the full history.
   '''apps/console/public/openapi/.*\.ya?ml$''',
   '''apps/console/app/docs/.*''',
   '''apps/console/app/.*/quickstart-view\.tsx$''',
