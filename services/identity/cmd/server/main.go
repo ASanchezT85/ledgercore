@@ -211,7 +211,13 @@ func run() error {
 
 	// Onboarding (7.4): the gate every environment of every tenant passes through.
 	// Live credentials need an approved account, sandbox ones a verified one.
-	onboarding := app.NewOnboardingService(store, app.LogMailer{}, app.LogSMS{})
+	// Integration secrets (7.9): SMTP, SMS and IPinfo credentials live sealed in the
+	// database; the LEDGERCORE_<PROVIDER>_<KEY> variables stay as the fallback.
+	integrations := app.NewIntegrationService(store, masterCipher, cfg.integrationEnv, os.Getenv)
+	// Mail goes through the "smtp" integration; with no host configured it is
+	// written to this service's log (dev).
+	mailer := app.NewSMTPMailer(integrations, cfg.integrationEnv, app.LogMailer{})
+	onboarding := app.NewOnboardingService(store, mailer, app.LogSMS{})
 	svc := app.NewService(store, store, store, issuer).WithAccounts(store)
 	// API credentials (ADR-023): key + secret, a signature on every request.
 	// The secret is sealed with the master key, so without one they are off.
@@ -225,17 +231,16 @@ func run() error {
 		slog.Warn("LEDGERCORE_INTERNAL_TOKEN is not set: the other services cannot verify request signatures, so signed requests fail closed")
 	}
 
-	// Console users. Mail goes to the log until the SMTP transport (7.9).
+	// Console users.
 	wa, err := newWebAuthn(cfg.consoleURL, cfg.webauthnRPID, cfg.webauthnOrigin)
 	if err != nil {
 		return err
 	}
-	authSvc := app.NewAuthService(store, store, issuer, app.LogMailer{}, cfg.consoleURL).
+	authSvc := app.NewAuthService(store, store, issuer, mailer, cfg.consoleURL).
 		WithTwoFactor(store, masterCipher). // TOTP is mandatory for every console user (7.3)
 		WithPasskeys(store, wa).            // second 2FA method next to TOTP (D2)
 		WithAccounts(store, onboarding).
 		WithGeo(geoip.Load(cfg.geoipDB))
-	slog.Warn("no SMTP transport yet: invitation and password-reset links are written to this service's log", "console_url", cfg.consoleURL)
 
 	// Sandbox self-service: an UNAUTHENTICATED public signup endpoint plus a
 	// TTL sweeper that HARD-DELETES each tenant it created 14 days later,
@@ -286,17 +291,15 @@ func run() error {
 		api = api.WithSandbox(sandbox)
 	}
 	// Like the sandbox signup, the public account signup is opt-in: it lets
-	// anyone on the network create a tenant. Codes go to the log until the SMTP
-	// transport (7.9) and an SMS provider exist.
+	// anyone on the network create a tenant. SMS codes go to the log until an SMS
+	// provider exists.
 	// The review desk: platform operators approve, reject and suspend accounts.
 	// It is inert until someone invites an operator (POST /v1/platform/operators).
 	api = api.WithBackOffice(app.NewBackOfficeService(store))
-	// Integration secrets (7.9): SMTP, SMS and IPinfo credentials live sealed in the
-	// database; the LEDGERCORE_<PROVIDER>_<KEY> variables stay as the fallback.
-	api = api.WithIntegrations(app.NewIntegrationService(store, masterCipher, cfg.integrationEnv, os.Getenv))
+	api = api.WithIntegrations(integrations)
 	if cfg.onboarding {
 		api = api.WithOnboarding(onboarding)
-		slog.Warn("public account signup is enabled; verification codes are written to this service's log (no SMTP/SMS provider yet)")
+		slog.Warn("public account signup is enabled; SMS codes are written to this service's log (no SMS provider yet)")
 	}
 
 	server := &http.Server{

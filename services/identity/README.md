@@ -150,9 +150,11 @@ se rechaza con `403`.
   sí mismo.
 - **Invitaciones y reset**: tokens de un solo uso (256 bits, se guarda solo el
   SHA-256, se consumen con un `UPDATE` atómico), 7 días y 1 hora. El email sale
-  por la interfaz `app.Mailer`; **hasta el 7.9 (SMTP) la única implementación
-  escribe el mensaje en el log del servicio** (con el enlace): en dev se lee de
-  ahí. "Olvidé mi contraseña" de un usuario que nunca aceptó reenvía la
+  por `app.SMTPMailer`, con la integración `smtp` (host, port, from y, opcional,
+  username/password) que se carga en la pestaña Integraciones del back office o
+  en `LEDGERCORE_SMTP_*`. Gmail: `smtp.gmail.com`, `587`, el correo como
+  username y una contraseña de aplicación. **Sin host configurado el mensaje se
+  escribe en el log del servicio** (con el enlace): en dev se lee de ahí. "Olvidé mi contraseña" de un usuario que nunca aceptó reenvía la
   invitación.
 - **Sesión**: cookie `lc_session` (`HttpOnly; Secure; SameSite=Lax`, solo se
   guarda su hash), `X-CSRF-Token` obligatorio en todo lo que no sea GET, vence a
@@ -224,8 +226,8 @@ se rechaza con `403`.
   una credencial o llave `lk_`, al verificar cada firma y al canjear una llave. Un
   tenant sin fila en `tenant_accounts` no obtiene nada (la migración `0008`
   rellena los existentes). Suspender también pone `tenants.status = suspended`.
-  Los códigos se mandan por `Mailer`/`SMSSender`; solo existen `LogMailer` y
-  `LogSMS` (el log del servicio) hasta el SMTP (7.9) y un proveedor de SMS.
+  Los códigos se mandan por `Mailer`/`SMSSender`: el correo por SMTP si está
+  configurado, el SMS al log (`LogSMS`) hasta que haya un proveedor de SMS.
 - **Back office (7.5, [ADR-025](../../docs/adr/ADR-025-back-office-platform-operators.md))**:
   los operadores de LedgerCore son usuarios del *tenant de plataforma*
   (`domain.PlatformTenantID`, migración `0010`) con el rol `platform_operator`:

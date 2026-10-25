@@ -131,8 +131,9 @@ services:
       LEDGERCORE_SANDBOX_SIGNUPS_PER_DAY: "${LEDGERCORE_SANDBOX_SIGNUPS_PER_DAY:-20}"
       LEDGERCORE_SANDBOX_SWEEP_INTERVAL: "${LEDGERCORE_SANDBOX_SWEEP_INTERVAL:-1h}"
       # The console lives in its own repository (ledgercore-console, on Vercel).
-      # Links in invitation / password-reset emails (no SMTP yet: they go to
-      # the log) and the passkey relying party come from this URL.
+      # Links in invitation / password-reset emails and the passkey relying
+      # party come from this URL. Email goes out once the "smtp" integration is
+      # set in the back office (live environment); until then, to the log.
       LEDGERCORE_CONSOLE_URL: "${LEDGERCORE_CONSOLE_URL:?set the console URL (e.g. https://ledgercore-console.vercel.app)}"
       # Identity is reachable only through the gateway, which overwrites
       # X-Forwarded-For with the real client IP, so the login lockout can key on it.
@@ -140,8 +141,8 @@ services:
       # Shared with the console's server: it reports the browser address from
       # outside the compose network (Vercel).
       LEDGERCORE_CONSOLE_TOKEN: "${LEDGERCORE_CONSOLE_TOKEN:?set the console token shared with the console (openssl rand -hex 32)}"
-      # Public account signup (7.4) stays OFF on the demo: its verification codes
-      # only go to the log until SMTP/SMS providers exist. Opt in explicitly.
+      # Public account signup (7.4) stays OFF on the demo: its SMS codes only go
+      # to the log until an SMS provider exists. Opt in explicitly.
       LEDGERCORE_ONBOARDING: "${LEDGERCORE_ONBOARDING:-false}"
       OTEL_EXPORTER_OTLP_ENDPOINT: "${LEDGERCORE_OTEL_ENDPOINT:-}"
     ports: !override []
