@@ -38,7 +38,8 @@ integration, not retrofit it later.
 
 ## Consequences
 - Rotation needs no deploy or restart; there is a trail of who rotated what.
-- Nothing consumes the resolver yet: the SMTP and SMS transports (the LogMailer
+- Update: `app.SMTPMailer` now resolves `smtp` on every send. Originally:
+  nothing consumed the resolver yet: the SMTP and SMS transports (the LogMailer
   and LogSMS stay) and the IPinfo reader will call it when they land.
 - Reconciliation sources keep their per-source secret as is; folding them into
   this store is optional and not done here.

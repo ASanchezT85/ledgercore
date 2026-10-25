@@ -17,6 +17,14 @@ breaking change; each one is listed here explicitly.
 
 ### Added
 
+- **Email actually goes out (SMTP, roadmap 7.9).** Invitations, password resets
+  and signup verification codes are sent through the `smtp` integration (host,
+  port, from, optional username/password), resolved from the back office's
+  Integrations tab or the `LEDGERCORE_SMTP_*` fallback for the environment of
+  `LEDGERCORE_INTEGRATION_ENV`. STARTTLS when the server offers it, credentials
+  never in clear, 20 s deadline per delivery. Works with Gmail
+  (`smtp.gmail.com:587` and an app password). With no host configured mail is
+  still written to the service log, as before.
 - **Deposit-only API keys** (roadmap scenario "permisos de API keys"). New scope
   `ledger:post`: a credential created with it can book money (transactions and
   their `/post`, movements, holds, posting events and groups) and nothing else
